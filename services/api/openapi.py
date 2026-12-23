@@ -21,7 +21,8 @@ def main(argv: list[str]) -> int:
         api_token=secrets.token_hex(32),
         db_password=secrets.token_hex(8),
     )
-    Path(argv[0]).write_text(json.dumps(app.openapi(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    doc = json.dumps(app.openapi(), indent=2, sort_keys=True) + "\n"
+    Path(argv[0]).write_text(doc, encoding="utf-8", newline="\n")
     return 0
 
 
