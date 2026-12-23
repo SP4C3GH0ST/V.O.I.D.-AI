@@ -1,0 +1,11 @@
+{
+  "name": "void-openclaw-spike-runtime",
+  "private": true,
+  "description": "Pinned OpenClaw install used only for the VOID Phase 0 compatibility spike.",
+  "dependencies": {
+    "openclaw": "2026.12.17"
+  },
+  "allowScripts": {
+    "openclaw": true
+  }
+}

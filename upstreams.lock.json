@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "reviewed_at": "2026-12-23",
+  "upstreams": [
+    {
+      "name": "openclaw",
+      "role": "primary agent runtime",
+      "repository": "https://github.com/openclaw/openclaw",
+      "ref": "v2026.12.17",
+      "commit": "db01929db97d6f868691ec17d4c3dd99125ca9da",
+      "commit_date": "2026-12-21T06:37:40Z",
+      "package": { "registry": "npm", "name": "openclaw", "version": "2026.12.17" },
+      "license": "MIT",
+      "runtime_requirements": { "node": ">=24.16.0 <25 || >=26.1.0" },
+      "phase0_status": "pass_with_limits"
+    },
+    {
+      "name": "ufo",
+      "role": "optional Windows desktop executor (disabled)",
+      "repository": "https://github.com/microsoft/UFO",
+      "ref": "main",
+      "commit": "eae3c0a8d168c47cb10df0652e293e092eda1078",
+      "commit_date": "2026-10-14T12:20:48+08:00",
+      "license": "MIT",
+      "runtime_requirements": { "python": ">=3.10 (docs cite 3.10/3.11)" },
+      "phase0_status": "blocked_needs_isolated_desktop"
+    },
+    {
+      "name": "hermes-agent",
+      "role": "reference (skill learning, approvals)",
+      "repository": "https://github.com/NousResearch/hermes-agent",
+      "ref": "main",
+      "commit": "3178c1b618d5120ddba6535b0c2ee95c5eb05c66",
+      "commit_date": "2026-12-23T10:28:50-08:00",
+      "license": "MIT",
+      "runtime_requirements": { "python": ">=3.11,<3.15", "node": ">=26" },
+      "phase0_status": "audited_not_run"
+    },
+    {
+      "name": "agent-zero",
+      "role": "reference (delegation, extension hooks)",
+      "repository": "https://github.com/agent0ai/agent-zero",
+      "ref": "main",
+      "commit": "a6e41ca5330af21371f15fc62798f09f0393eedb",
+      "commit_date": "2026-11-20T18:05:07+01:00",
+      "license": "MIT",
+      "phase0_status": "audited_not_run"
+    },
+    {
+      "name": "airi",
+      "role": "reference (avatar, lip-sync, transparent window)",
+      "repository": "https://github.com/moeru-ai/airi",
+      "ref": "main",
+      "commit": "964dcdd3f67de5ed8941d409af81836c9950fe56",
+      "commit_date": "2026-12-24T00:42:31+07:00",
+      "license": "MIT (code only; bundled/downloaded avatars and Live2D/Spine runtimes are not MIT)",
+      "phase0_status": "audited_not_run"
+    }
+  ],
+  "models": [
+    { "name": "qwen3:8b", "source": "ollama library", "digest": "500a1f067a9f", "quantization": "Q4_K_M", "role": "default local model" },
+    { "name": "qwen3:14b", "source": "ollama library", "digest": "bdbd181c33f2", "role": "on-demand larger local model" }
+  ],
+  "spike_dependencies": {
+    "three": "0.188.0",
+    "vite": "8.4.5",
+    "websockets (python)": "15.0.1"
+  }
+}

@@ -1,0 +1,71 @@
+// VOID Phase 0 spike profile for OpenClaw 2026.12.17.
+// Loopback only, token from OPENCLAW_GATEWAY_TOKEN, local Ollama only, every host-effect tool denied.
+// The only enabled capability beyond chat is a bounded read-only subagent spawn for spike item 2.
+{
+  gateway: {
+    mode: "local",
+    bind: "loopback",
+    port: 18789,
+    auth: { mode: "token", token: "${OPENCLAW_GATEWAY_TOKEN}" },
+    terminal: { enabled: false },
+    http: {
+      endpoints: {
+        chatCompletions: { enabled: true },
+      },
+    },
+  },
+  discovery: { mdns: { mode: "off" } },
+  models: {
+    providers: {
+      ollama: {
+        baseUrl: "http://127.0.0.1:11434",
+        apiKey: "ollama-local",
+        api: "ollama",
+        timeoutSeconds: 600,
+        models: [
+          {
+            id: "qwen3:8b",
+            name: "qwen3:8b",
+            contextTokens: 32768,
+            params: { num_ctx: 32768, keep_alive: "15m" },
+          },
+          {
+            id: "qwen3:14b",
+            name: "qwen3:14b",
+            contextTokens: 32768,
+            params: { num_ctx: 32768, keep_alive: "15m" },
+          },
+        ],
+      },
+    },
+  },
+  agents: {
+    defaults: {
+      model: { primary: "ollama/qwen3:8b" },
+      subagents: {
+        maxSpawnDepth: 1,
+        maxChildrenPerAgent: 2,
+        maxConcurrent: 2,
+        runTimeoutSeconds: 300,
+      },
+    },
+  },
+  tools: {
+    profile: "minimal",
+    deny: [
+      "group:automation",
+      "group:runtime",
+      "group:fs",
+      "group:ui",
+      "group:nodes",
+      "browser",
+      "sessions_send",
+    ],
+    fs: { workspaceOnly: true },
+    exec: { security: "deny", ask: "always" },
+    elevated: { enabled: false },
+    sessions: { visibility: "agent" },
+    agentToAgent: { enabled: false },
+  },
+  browser: { enabled: false },
+}

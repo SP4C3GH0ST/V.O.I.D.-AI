@@ -1,0 +1,79 @@
+{
+  "date_utc": "2026-12-23T19:39:38+00:00",
+  "browser": "Microsoft Edge",
+  "seconds_per_window": 15,
+  "runs": [
+    {
+      "query": "?particles=60000",
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Ti (0x00002C05) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "idle": {
+        "frames": {
+          "frames": 3589,
+          "mean_ms": 4.17,
+          "p50_ms": 4.2,
+          "p95_ms": 4.3,
+          "p99_ms": 4.4,
+          "max_ms": 16.6,
+          "avg_fps": 239.5,
+          "over_33ms": 0,
+          "frames_per_wall_second": 239.3
+        },
+        "gpu_util_pct_mean": 15.0,
+        "gpu_mem_mib_max": 11986,
+        "under_inference_load": false
+      },
+      "inference": {
+        "frames": {
+          "frames": 3474,
+          "mean_ms": 4.31,
+          "p50_ms": 4.2,
+          "p95_ms": 4.3,
+          "p99_ms": 8.4,
+          "max_ms": 12.5,
+          "avg_fps": 231.9,
+          "over_33ms": 0,
+          "frames_per_wall_second": 231.6
+        },
+        "gpu_util_pct_mean": 96.2,
+        "gpu_mem_mib_max": 11951,
+        "under_inference_load": true
+      }
+    },
+    {
+      "query": "?particles=60000&fps=30",
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Ti (0x00002C05) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "idle": {
+        "frames": {
+          "frames": 446,
+          "mean_ms": 33.33,
+          "p50_ms": 33.3,
+          "p95_ms": 33.4,
+          "p99_ms": 33.5,
+          "max_ms": 33.5,
+          "avg_fps": 30,
+          "over_33ms": 63,
+          "frames_per_wall_second": 29.7
+        },
+        "gpu_util_pct_mean": 78.3,
+        "gpu_mem_mib_max": 11981,
+        "under_inference_load": false
+      },
+      "inference": {
+        "frames": {
+          "frames": 446,
+          "mean_ms": 33.33,
+          "p50_ms": 33.3,
+          "p95_ms": 33.4,
+          "p99_ms": 33.5,
+          "max_ms": 33.5,
+          "avg_fps": 30,
+          "over_33ms": 122,
+          "frames_per_wall_second": 29.7
+        },
+        "gpu_util_pct_mean": 95.1,
+        "gpu_mem_mib_max": 11922,
+        "under_inference_load": true
+      }
+    }
+  ]
+}

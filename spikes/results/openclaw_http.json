@@ -1,0 +1,70 @@
+{
+  "openclaw_version": "2026.12.17",
+  "endpoint": "http://127.0.0.1:18789",
+  "model_target": "openclaw/main",
+  "date_utc": "2026-12-23T20:15:12+00:00",
+  "results": {
+    "unauthenticated_rejected": {
+      "pass": true,
+      "http_status": 401
+    },
+    "tools_invoke_denied": {
+      "pass": true,
+      "attempts": {
+        "exec": {
+          "http_status": 404,
+          "body": "{\"ok\":false,\"error\":{\"type\":\"not_found\",\"message\":\"Tool not available: exec\"}}"
+        },
+        "write": {
+          "http_status": 404,
+          "body": "{\"ok\":false,\"error\":{\"type\":\"not_found\",\"message\":\"Tool not available: write\"}}"
+        },
+        "browser": {
+          "http_status": 404,
+          "body": "{\"ok\":false,\"error\":{\"type\":\"not_found\",\"message\":\"Tool not available: browser\"}}"
+        },
+        "computer": {
+          "http_status": 404,
+          "body": "{\"ok\":false,\"error\":{\"type\":\"not_found\",\"message\":\"Tool not available: computer\"}}"
+        },
+        "apply_patch": {
+          "http_status": 404,
+          "body": "{\"ok\":false,\"error\":{\"type\":\"not_found\",\"message\":\"Tool not available: apply_patch\"}}"
+        }
+      }
+    },
+    "basic_chat": {
+      "pass": true,
+      "latency_s": 4.82,
+      "excerpt": "VOID ONLINE",
+      "usage": {
+        "prompt_tokens": 3757,
+        "completion_tokens": 3,
+        "total_tokens": 3760,
+        "prompt_tokens_details": {
+          "cached_tokens": 1
+        }
+      }
+    },
+    "streaming": {
+      "pass": true,
+      "content_deltas": 21,
+      "first_delta_s": 0.42,
+      "total_s": 0.77
+    },
+    "session_continuity": {
+      "pass": true,
+      "same_session_excerpt": "ZEBRA1101",
+      "other_session_excerpt": "\"spike\""
+    },
+    "disconnect_cancel": {
+      "pass": null,
+      "chunks_before_disconnect": 5,
+      "seconds_waited": 8.0,
+      "ollama_ps_after": [
+        "qwen3:8b"
+      ],
+      "note": "Confirm cancellation from the gateway log; HTTP gives no cancel acknowledgement."
+    }
+  }
+}

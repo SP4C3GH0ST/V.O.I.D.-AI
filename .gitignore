@@ -1,0 +1,45 @@
+# Upstream reference checkouts (pinned in upstreams.lock.json, never committed)
+/references/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*token*.txt
+
+# Runtime state and personal data
+/spikes/.openclaw-state/
+/spikes/results/.openclaw/
+/spikes/results/openclaw_sessions_raw.json
+*.last-good
+/data/
+/artifacts/
+/backups/
+*.sqlite
+*.sqlite-*
+*.db
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node / frontend
+node_modules/
+dist/
+dist-electron/
+.vite/
+*.tsbuildinfo
+
+# Logs
+logs/
+*.log
+
+# OS / editor
+Thumbs.db
+.DS_Store

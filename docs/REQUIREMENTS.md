@@ -1,0 +1,26 @@
+# Requirements map (F01–F20)
+
+Source: [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §1.1. Status reflects evidence, not intent. "Verified basis" means an upstream capability the requirement depends on was demonstrated in Phase 0; no VOID feature exists yet.
+
+| ID | Requirement | Phase | Phase 0 status | Acceptance tests |
+|---|---|---|---|---|
+| F01 | Natural language interaction | 1 | Verified basis: OpenClaw chat, streaming, sessions, disconnect-cancel | T01 |
+| F02 | Reactive 3D identity | 2, 9 | Verified basis: original particle core renders at 30–240 fps under inference | T02, T22 |
+| F03 | Voice | 3 | Not started | T03 |
+| F04 | Computer perception | 3 | Not started | T04, T14 |
+| F05 | Windows control | 3 | Blocked for UFO (needs isolated desktop); narrow bridge planned | T04, T05, T11 |
+| F06 | Web and research | 3, 6 | Not started | T14, T19 |
+| F07 | Dynamic agent factory | 5 | Model-driven spawn failed with local models; VOID-driven runs planned | T06, T07 |
+| F08 | Process factory | 6 | Not started | T08 |
+| F09 | Tool factory | 7 | Not started; Docker installed, engine pending reboot | T15, T16 |
+| F10 | Persistent personal intelligence | 4 | Not started | T13 |
+| F11 | Shared intelligence | 4 | Not started | T13 |
+| F12 | Hybrid intelligence | 4 | Local-only verified; no cloud providers configured | T12, T18 |
+| F13 | Continuous projects | 6 | Not started | T09, T10 |
+| F14 | Background execution | 6 | Not started | T21 |
+| F15 | Self-evaluation | 7 | Not started | T15, T18 |
+| F16 | Remote access | 8 | Not started | T20 |
+| F17 | Research and deliverables | 6 | Not started | T19 |
+| F18 | Control centre | 2 | Not started | T02 |
+| F19 | Installer and maintenance | 8 | Not started | T23, T24 |
+| F20 | Privacy and security | all | Gateway loopback + token + tool denial verified | T05, T11–T17, T20 |
