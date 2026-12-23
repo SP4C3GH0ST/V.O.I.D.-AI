@@ -13,6 +13,61 @@
 
 System Python 3.14 is untouched; project code uses uv-managed Python.
 
+## Running V.O.I.D. (Phase 1)
+
+All commands run from the repository root in Windows PowerShell. `-ExecutionPolicy RemoteSigned` applies to that one process only.
+
+```powershell
+# Once (repeatable): dependencies, secrets in Credential Manager, Postgres, migrations, desktop build
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\setup.ps1
+
+# Read-only health report
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\doctor.ps1
+
+# Start: Postgres -> API (starts and supervises OpenClaw) -> desktop window
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1
+#   -Fixture  labelled echo runtime, no model (window shows FIXTURE MODE)
+#   -NoBuild  skip rebuilding the desktop
+
+# Checks: lint, types, unit + integration tests, desktop tests (-Live adds real OpenClaw/Ollama tests)
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\test.ps1 -Live
+```
+
+What `dev.ps1` does, in order:
+
+1. Stops processes left by a previous session that died (only PIDs recorded in `%LOCALAPPDATA%\VOID\run\dev.json` that are still VOID's).
+2. Starts the Postgres container if it is not healthy.
+3. Builds the desktop shell (unless `-NoBuild`).
+4. Generates a fresh 256-bit owner token for this launch.
+5. Starts the API hidden, waits for `GET /healthz`. The API writes the OpenClaw config and persona files, starts the gateway in a kill-on-close job and waits for its readiness probe in the background; until then the window shows the runtime as starting or degraded.
+6. Opens the desktop window with the token in its environment.
+7. When the window closes (or Ctrl+C), asks the API to shut down gracefully (20 s), then force-stops it. The gateway exits with the API.
+
+Ollama must already be running (tray app) with `qwen3:8b` pulled.
+
+## Troubleshooting (Phase 1)
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Window shows "VOID API is not reachable" | API not running or crashed | Start through `dev.ps1`, not by launching Electron directly; read `%LOCALAPPDATA%\VOID\logs\api.log` |
+| Runtime shows degraded right after launch | Gateway still starting (10–20 s) | Wait; if it stays degraded read `openclaw-gateway.log` |
+| Gateway exits with code 78 | Invalid OpenClaw config | Check `openclaw-gateway.log`; config is regenerated at each start from `void/runtime/openclaw_config.py` |
+| `dev.ps1` says port 8765 or 18789 is in use | Another VOID or OpenClaw instance | Close it; `dev.ps1` only kills processes it recorded |
+| Database unreachable | Docker Desktop not running | Start Docker Desktop, rerun `dev.ps1` |
+| Blank or broken window | Renderer error | Read `%LOCALAPPDATA%\VOID\logs\desktop.log` |
+| Model claims abilities it does not have | Persona files replaced by hand | Restart; VOID rewrites them at every start |
+
+## Logs and runtime data (Phase 1)
+
+| Data | Location | In Git |
+|---|---|---|
+| API log | `%LOCALAPPDATA%\VOID\logs\api.log` | No |
+| Gateway log | `%LOCALAPPDATA%\VOID\logs\openclaw-gateway.log` | No |
+| Desktop main-process log | `%LOCALAPPDATA%\VOID\logs\desktop.log` | No |
+| OpenClaw config, state, persona workspace | `%LOCALAPPDATA%\VOID\openclaw\` | No |
+| Conversations, runs, events, audit | Postgres volume `void-pgdata` | No |
+| Secrets | Windows Credential Manager, service `VOID` | No |
+
 ## Phase 0 smoke demonstration
 
 From the repository root in PowerShell:

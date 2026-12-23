@@ -1,0 +1,19 @@
+{
+  "name": "@void/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TypeScript types generated from the V.O.I.D. API OpenAPI document. Do not edit src/api.ts by hand.",
+  "type": "module",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "uv run --project ../.. python -m services.api.openapi openapi.json && openapi-typescript openapi.json -o src/api.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

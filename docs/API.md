@@ -1,25 +1,49 @@
 # API surface
 
-## VOID API (planned)
+## VOID API (Phase 1, implemented)
 
-The VOID endpoints in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §5 are proposed contracts; **none exist yet**. Phase 1 implements only `GET /api/v1/health`, `GET /api/v1/capabilities`, conversations, runs and cancel, on `127.0.0.1:8765` with local authenticated bootstrap.
+Served by `services/api` on `http://127.0.0.1:8765`. The OpenAPI document is generated into [`packages/contracts/openapi.json`](../packages/contracts/openapi.json) and the desktop's TypeScript types into `packages/contracts/src/api.ts` (`npm run contracts`). CI fails if they drift.
 
-## Upstream calls VOID will make (verified against OpenClaw 2026.12.17)
+Every route except `/healthz` needs `Authorization: Bearer <per-launch token>` and passes the default-deny policy broker. Only the Electron main process holds the token.
+
+| Method and path | Purpose | Notes |
+|---|---|---|
+| `GET /healthz` | Liveness for scripts | No auth; returns `{"ok": true}` only |
+| `GET /v1/health` | Component health: database and runtime (OpenClaw gateway or the labelled fixture) | Real checks on every call; overall `degraded` if any component is not ok |
+| `GET /v1/capabilities` | What works now and why other things don't | Unavailable items carry the phase or flag that enables them |
+| `POST /v1/conversations` | Create a conversation | 201; session key `void-conv-<id>` |
+| `GET /v1/conversations?limit=` | List the owner's conversations | `limit` 1–200 |
+| `GET /v1/conversations/{id}` | One conversation | 404 if not the owner's |
+| `POST /v1/conversations/{id}/messages` | Submit `{"text", "model"?}`; starts a run | 202 with run id; 409 if a run is active in the conversation; 429 at 2 concurrent runs; 422 for a non-local model (audited) or text over 16,000 characters; 413 for bodies over 64,000 bytes |
+| `GET /v1/runs/{id}` | Run status | `queued`, `running`, `succeeded`, `failed`, `cancelled` |
+| `POST /v1/runs/{id}/cancel` | Cancel a run | 202; closes the upstream stream |
+| `GET /v1/events?since=&conversation_id=&limit=` | Event replay page | `limit` 1–1000 |
+| `GET /v1/events/head` | Latest event `seq` | Desktop starts its stream here |
+| `WS /v1/events?since=` | Replay then live events | Frames `{"type":"event","event":{...}}` and one `{"type":"replay.complete","seq":n}`; unauthorized → HTTP 403 before accept; a subscriber that falls 2,000 events behind is closed with code 1013 and should reconnect with its last `seq` |
+| `POST /v1/system/shutdown` | Graceful stop (used by `dev.ps1`) | Owner only, audited |
+
+Event types: `conversation.user_submitted`, `model.stream.delta` (coalesced every 0.1 s or 400 characters), `model.stream.completed`, `run.state.changed`, `system.degraded`. Events have a global, gap-free `seq`.
+
+The remaining endpoints in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §5 (projects, agents, tools, approvals, memory) are not implemented.
+
+## Upstream calls VOID makes (verified against OpenClaw 2026.12.17)
 
 All calls go from the VOID backend to `http://127.0.0.1:18789` with `Authorization: Bearer <gateway token>`. Nothing below is exposed to the renderer or phone.
 
-| Purpose | Call | Verified in Phase 0 |
+| Purpose | Call | Used in Phase 1 |
 |---|---|---|
 | Readiness | `POST /tools/invoke` `{"tool":"session_status","args":{}}` → 200 | Yes |
-| Chat turn | `POST /v1/chat/completions` `{"model":"openclaw/main","user":"<conversation id>","messages":[...]}` | Yes |
+| Chat turn | `POST /v1/chat/completions` `{"model":"openclaw/main","user":"<session key>","messages":[...]}` | Yes |
 | Streaming | same with `"stream": true`; SSE `data:` lines ending `data: [DONE]` | Yes |
-| Session identity | `user` field (or `x-openclaw-session-key` header) → session `agent:main:openai-user:<user>` | Yes |
+| Session identity | `user` field → session `agent:main:openai-user:<user>` | Yes |
 | Model override | header `x-openclaw-model: ollama/qwen3:14b` | Yes |
-| Cancel | close the HTTP stream; gateway aborts the run | Yes (log evidence) |
+| Cancel | close the HTTP stream; gateway aborts the run | Yes |
 | Explicit abort, run IDs, tool events | WebSocket protocol v4: `chat.send`, `chat.abort`, `sessions.abort`, `agent.wait` | No — needs device signing |
+
+Retries: only before any output, on 502/503/504 or connection errors. A stream that breaks after partial output fails the run instead of silently restarting it. 401/403 is never retried.
 
 Upstream references: `references/openclaw/docs/gateway/openai-http-api.md`, `docs/gateway/protocol/`, `docs/gateway/tools-invoke-http-api.md`.
 
-## Ollama (fallback adapter)
+## Ollama (fallback adapter, not wired in Phase 1)
 
 `POST http://127.0.0.1:11434/api/chat` with `tools`, `stream`, `options.num_ctx`. Verified tool calling, streaming, timeout and 404 on unknown model for qwen3:8b and qwen3:14b.

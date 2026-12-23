@@ -1,0 +1,11 @@
+{
+  "name": "void-openclaw-runtime",
+  "private": true,
+  "description": "Pinned OpenClaw install supervised by the VOID API. Not an npm workspace member.",
+  "dependencies": {
+    "openclaw": "2026.12.17"
+  },
+  "allowScripts": {
+    "openclaw": true
+  }
+}

@@ -27,7 +27,8 @@ flowchart TD
 | Concern | Owner | Notes |
 |---|---|---|
 | Projects, tasks, agent definitions, approvals, audit, memory | VOID (PostgreSQL) | Canonical store |
-| Conversation transcripts and model sessions | OpenClaw | VOID stores session keys and selected summaries only |
+| Model sessions | OpenClaw | Session key `void-conv-<conversation id>`; OpenClaw holds the model-side transcript |
+| Conversation display history | VOID (`events` table) | User and assistant text are stored as sequenced events so the desktop can replay after reconnect; audit records never contain message text |
 | Delegation and worker creation | VOID orchestrator | Model-driven `sessions_spawn` is denied (ADR-001) |
 | Host side effects (files, apps, network) | VOID policy broker + typed tools | OpenClaw host tools are denied |
 | Model inference | Ollama via OpenClaw; direct Ollama as fallback | One heavy local generation at a time |
@@ -51,6 +52,24 @@ flowchart TD
 
 Default policy: qwen3:8b; 14B only on request, with reduced context or the renderer in low-power mode.
 
-## Repository layout (target)
+## Repository layout (Phase 1)
 
-See spec §4. Phase 0 adds `spikes/` (throwaway compatibility tests, kept as evidence) and `scripts/phase0-smoke.ps1`. Production modules arrive in Phase 1.
+| Path | Contents |
+|---|---|
+| `void/` | Python core: settings, domain models, secrets, security (path resolver, policy broker), persistence, runtimes, Windows job object |
+| `services/api/` | FastAPI app, run manager, event bus, OpenAPI export |
+| `migrations/` | Alembic migrations (async) |
+| `packages/contracts/` | TypeScript types generated from the API's OpenAPI document |
+| `apps/desktop/` | Electron main + preload, React renderer |
+| `runtime/openclaw/` | Pinned OpenClaw install (lockfile only in Git) |
+| `infra/` | Docker Compose for Postgres + pgvector, loopback only |
+| `scripts/` | `setup.ps1`, `doctor.ps1`, `dev.ps1`, `test.ps1` |
+| `spikes/` | Phase 0 compatibility tests, kept as evidence |
+
+## Phase 1 runtime decisions
+
+- **One event loop type.** psycopg's async driver cannot use Windows' default Proactor loop, so the API, migrations and tests all run on a selector loop (`void/aio.py`). The OpenClaw child process is therefore managed with `subprocess.Popen`, not asyncio subprocesses.
+- **Ordered events.** `append_event` takes a Postgres advisory transaction lock and the API publishes under one writer lock, so live WebSocket order equals `seq` order. Clients reconnect with `?since=<last seq>`; the server replays from the database, then streams live events and drops duplicates.
+- **Gateway lifetime.** The API starts OpenClaw suspended, assigns it to a kill-on-close Windows Job Object, then resumes it. If the API is killed, Windows ends the gateway tree.
+- **Desktop boundary.** The renderer is sandboxed with `connect-src 'none'`; Electron main holds the per-launch API token and does all HTTP and WebSocket traffic. The preload exposes a small typed bridge.
+- **Persona.** VOID writes its own `IDENTITY.md`, `SOUL.md`, `AGENTS.md` and `USER.md` into the OpenClaw workspace at every start (`void/runtime/persona.py`) and disables OpenClaw's stock bootstrap templates, so the model's description of its abilities matches `/v1/capabilities`.

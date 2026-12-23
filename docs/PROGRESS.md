@@ -1,5 +1,29 @@
 # Progress log
 
+## Phase 1: runnable foundation (24 Dec 2026)
+
+**Status:** gate passed 24 Dec 2026; owner approved moving to Phase 2. Evidence: [`acceptance/phase1.md`](acceptance/phase1.md).
+
+### Done
+
+- Monorepo: uv project (Python 3.12, frozen lock), npm workspaces (`packages/contracts`, `apps/desktop`), Postgres 17 + pgvector in Docker on loopback, Alembic migrations.
+- Core: settings with local-only validators, Windows Credential Manager secrets, workspace path resolver, default-deny policy broker, audit.
+- Runtime: `AgentRuntime` interface; OpenClaw HTTP adapter (streaming, bounded retries, cancel, per-conversation sessions); labelled fixture runtime; generated hardened OpenClaw config; gateway supervisor with a kill-on-close job; VOID-owned persona files.
+- API: authenticated loopback FastAPI with health, capabilities, conversations, messages, runs, cancel, sequenced event replay and WebSocket, graceful shutdown ([`API.md`](API.md)).
+- Desktop: Electron with sandboxed renderer, typed preload bridge, chat with streaming and Stop, health pills, capabilities panel, fixture banner.
+- Scripts: `setup.ps1`, `doctor.ps1`, `dev.ps1`, `test.ps1` ([`OPERATIONS.md`](OPERATIONS.md)); CI workflow.
+- Gate: T01, T05 (basic), T12 (local-only part) and T25 pass; live gateway tests 15/15.
+
+### Carried forward
+
+- T12 blocked-provider prompt and cost cap: Phase 4 (model routing).
+- T05 artifact creation: Phase 3 (first file tool).
+- Before Phase 3: create the standard local test account.
+
+### Next: Phase 2, cinematic 3D identity and primary screens
+
+Original Three.js / React Three Fiber neural core driven by the real event stream, orbiting agent satellites, Home / Projects / Agents / Tools / Workflows / Memory / Activity / Approvals / Settings screens (unbuilt functions labelled unavailable), visible stop control, tray/orb mode, reduced-motion and low-power modes. Gate: T02, preliminary T22, visual review at native resolution and DPI scaling.
+
 ## Phase 0: research, architecture and spike (23 Dec 2026)
 
 **Status:** gate passed 23 Dec 2026. No production features were built.

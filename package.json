@@ -1,0 +1,21 @@
+{
+  "name": "void-workspace",
+  "private": true,
+  "description": "V.O.I.D. JavaScript workspaces (desktop shell and generated API contracts).",
+  "workspaces": [
+    "packages/contracts",
+    "apps/desktop"
+  ],
+  "scripts": {
+    "contracts": "npm run generate -w @void/contracts",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=24.16.0"
+  },
+  "allowScripts": {
+    "electron": true
+  }
+}

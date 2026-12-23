@@ -1,0 +1,70 @@
+"""Default-deny policy broker. Every effect is checked here; the model never authorizes anything.
+
+Phase 1 grants only the read-only conversation capabilities. Later phases add scoped grants,
+approvals and budgets behind the same `decide` call.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+from void.domain.models import PolicyDecisionKind
+
+
+class Action(StrEnum):
+    SYSTEM_READ = "system.read"
+    SYSTEM_SHUTDOWN = "system.shutdown"
+    CONVERSATION_CREATE = "conversation.create"
+    CONVERSATION_MESSAGE = "conversation.message"
+    CONVERSATION_READ = "conversation.read"
+    RUN_READ = "run.read"
+    RUN_CANCEL = "run.cancel"
+    EVENTS_READ = "events.read"
+    TOOL_EXECUTE = "tool.execute"
+    FILE_WRITE = "file.write"
+
+
+@dataclass(frozen=True)
+class Principal:
+    id: str
+    device_id: str
+    is_owner: bool
+
+
+@dataclass(frozen=True)
+class Decision:
+    kind: PolicyDecisionKind
+    reason: str
+
+    @property
+    def allowed(self) -> bool:
+        return self.kind is PolicyDecisionKind.ALLOW
+
+
+PHASE1_OWNER_GRANTS: frozenset[Action] = frozenset(
+    {
+        Action.SYSTEM_READ,
+        Action.SYSTEM_SHUTDOWN,
+        Action.CONVERSATION_CREATE,
+        Action.CONVERSATION_MESSAGE,
+        Action.CONVERSATION_READ,
+        Action.RUN_READ,
+        Action.RUN_CANCEL,
+        Action.EVENTS_READ,
+    }
+)
+
+
+class PolicyBroker:
+    def __init__(self, owner_grants: frozenset[Action] = PHASE1_OWNER_GRANTS) -> None:
+        self._owner_grants = owner_grants
+
+    def decide(self, principal: Principal | None, action: Action, resource: str) -> Decision:
+        if principal is None:
+            return Decision(PolicyDecisionKind.DENY, "no authenticated principal")
+        if not principal.is_owner:
+            return Decision(PolicyDecisionKind.DENY, "only the local owner is authorized in Phase 1")
+        if action not in self._owner_grants:
+            return Decision(PolicyDecisionKind.DENY, f"{action} is not granted in this phase")
+        return Decision(PolicyDecisionKind.ALLOW, f"owner grant for {action} on {resource}")

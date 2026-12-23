@@ -1,0 +1,102 @@
+"""Runtime configuration. Values come from environment variables prefixed VOID_; secrets never do."""
+
+from __future__ import annotations
+
+import os
+from enum import StrEnum
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class RuntimeKind(StrEnum):
+    OPENCLAW = "openclaw"
+    FIXTURE = "fixture"
+
+
+def _default_data_dir() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "VOID"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="VOID_", extra="ignore")
+
+    env: Literal["development", "test", "production"] = "development"
+    bind: str = "127.0.0.1"
+    api_port: int = 8765
+    data_dir: Path = Field(default_factory=_default_data_dir)
+    workspace_root: Path | None = None
+
+    db_host: str = "127.0.0.1"
+    db_port: int = 55432
+    db_name: str = "void"
+    db_user: str = "void"
+
+    runtime: RuntimeKind = RuntimeKind.OPENCLAW
+    privacy_mode: Literal["local_only"] = "local_only"
+    default_model: str = "ollama/qwen3:8b"
+    allowed_local_models: tuple[str, ...] = ("ollama/qwen3:8b", "ollama/qwen3:14b")
+
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    openclaw_port: int = 18789
+    openclaw_install_dir: Path = Path(__file__).resolve().parent.parent / "runtime" / "openclaw"
+    openclaw_start_timeout_s: float = 90.0
+    run_timeout_s: float = 600.0
+    max_message_chars: int = 16_000
+    max_concurrent_runs: int = 2
+    max_request_bytes: int = 64_000
+
+    @field_validator("bind")
+    @classmethod
+    def _loopback_only(cls, v: str) -> str:
+        if v not in ("127.0.0.1", "localhost", "::1"):
+            raise ValueError("VOID binds to loopback only until authenticated remote mode exists (Phase 8)")
+        return v
+
+    @field_validator("ollama_base_url")
+    @classmethod
+    def _ollama_loopback(cls, v: str) -> str:
+        host = urlsplit(v).hostname
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            raise ValueError("local_only privacy mode requires a loopback Ollama URL")
+        return v.rstrip("/")
+
+    @model_validator(mode="after")
+    def _local_models_only(self) -> Settings:
+        bad = [
+            m for m in self.allowed_local_models if not m.startswith("ollama/") or len(m) <= len("ollama/")
+        ]
+        if bad:
+            raise ValueError(f"local_only privacy mode allows only ollama/* models, got {bad}")
+        if self.default_model not in self.allowed_local_models:
+            raise ValueError("default_model must be one of allowed_local_models")
+        return self
+
+    @property
+    def openclaw_base_url(self) -> str:
+        return f"http://127.0.0.1:{self.openclaw_port}"
+
+    @property
+    def openclaw_state_dir(self) -> Path:
+        return self.data_dir / "openclaw" / "state"
+
+    @property
+    def openclaw_config_path(self) -> Path:
+        return self.data_dir / "openclaw" / "openclaw.json"
+
+    @property
+    def openclaw_workspace_dir(self) -> Path:
+        return self.data_dir / "openclaw" / "workspace"
+
+    @property
+    def log_dir(self) -> Path:
+        return self.data_dir / "logs"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

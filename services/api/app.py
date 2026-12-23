@@ -1,0 +1,584 @@
+"""V.O.I.D. local API. Loopback only; every request needs the per-launch owner token and passes the policy broker."""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from services.api.events import EventBus, EventWriter, SubscriberOverflow
+from services.api.runs import ACTOR_VOID, RunCapacity, RunConflict, RunManager
+from void.domain.models import (
+    AuditRecord,
+    Capabilities,
+    Capability,
+    ComponentHealth,
+    Conversation,
+    Event,
+    EventType,
+    Health,
+    PolicyDecisionKind,
+    Run,
+    RunStatus,
+)
+from void.persistence import repo
+from void.persistence.db import make_engine, make_sessionmaker
+from void.runtime.base import AgentRuntime, RuntimeUnavailable
+from void.runtime.fixture import FixtureRuntime
+from void.runtime.openclaw import OpenClawRuntime
+from void.runtime.supervisor import GatewaySupervisor
+from void.security.policy import Action, PolicyBroker, Principal
+from void.settings import RuntimeKind, Settings
+
+log = logging.getLogger("void.api")
+
+API_VERSION = "0.1.0"
+MIN_TOKEN_CHARS = 32
+OWNER = Principal(id="owner", device_id="desktop", is_owner=True)
+LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1", "[::1]"]
+WS_POLICY_VIOLATION = 1008
+WS_TRY_AGAIN = 1013
+REPLAY_PAGE = 1000
+
+
+class MessageIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1)
+    model: str | None = None
+
+
+class SubmitOut(BaseModel):
+    run: Run
+
+
+class EventHead(BaseModel):
+    seq: int
+
+
+@dataclass
+class AppState:
+    settings: Settings
+    token: str
+    engine: AsyncEngine
+    sm: async_sessionmaker[AsyncSession]
+    runtime: AgentRuntime
+    supervisor: GatewaySupervisor | None
+    bus: EventBus
+    writer: EventWriter
+    runs: RunManager
+    broker: PolicyBroker
+    runtime_error: str | None = None
+
+
+def build_runtime(
+    settings: Settings, gateway_token: str | None
+) -> tuple[AgentRuntime, GatewaySupervisor | None]:
+    if settings.runtime is RuntimeKind.FIXTURE:
+        return FixtureRuntime(settings.allowed_local_models), None
+    if not gateway_token:
+        raise RuntimeError("OpenClaw runtime needs the gateway token from Windows Credential Manager")
+    runtime = OpenClawRuntime(
+        settings.openclaw_base_url,
+        gateway_token,
+        settings.allowed_local_models,
+        run_timeout_s=settings.run_timeout_s,
+    )
+    return runtime, GatewaySupervisor(settings, gateway_token)
+
+
+def create_app(
+    settings: Settings,
+    *,
+    api_token: str,
+    db_password: str,
+    db_name: str | None = None,
+    runtime: AgentRuntime | None = None,
+    gateway_token: str | None = None,
+    request_shutdown: Callable[[], None] | None = None,
+) -> FastAPI:
+    if len(api_token) < MIN_TOKEN_CHARS:
+        raise RuntimeError("VOID_API_TOKEN is missing or too short; start VOID with scripts/dev.ps1")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        engine = make_engine(settings, db_password, db_name)
+        sm = make_sessionmaker(engine)
+        rt, supervisor = (runtime, None) if runtime is not None else build_runtime(settings, gateway_token)
+        bus = EventBus()
+        writer = EventWriter(sm, bus)
+        state = AppState(
+            settings=settings,
+            token=api_token,
+            engine=engine,
+            sm=sm,
+            runtime=rt,
+            supervisor=supervisor,
+            bus=bus,
+            writer=writer,
+            runs=RunManager(
+                writer, rt, max_concurrent=settings.max_concurrent_runs, timeout_s=settings.run_timeout_s
+            ),
+            broker=PolicyBroker(),
+        )
+        app.state.void = state
+        await _fail_orphaned_runs(state)
+        starter: asyncio.Task[None] | None = None
+        if supervisor is not None and isinstance(rt, OpenClawRuntime):
+            starter = asyncio.create_task(_start_gateway(state, supervisor, rt))
+        try:
+            yield
+        finally:
+            if starter is not None:
+                starter.cancel()
+            await state.runs.shutdown()
+            await rt.aclose()
+            if supervisor is not None:
+                await asyncio.to_thread(supervisor.stop)
+            await engine.dispose()
+
+    app = FastAPI(title="V.O.I.D. API", version=API_VERSION, lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOOPBACK_HOSTS)
+    app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_request_bytes)
+
+    @app.exception_handler(Exception)
+    async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
+        log.exception("unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse({"detail": "internal error"}, status_code=500)
+
+    _routes(app)
+
+    @app.post("/v1/system/shutdown", status_code=status.HTTP_202_ACCEPTED)
+    async def shutdown(
+        request: Request, p: Annotated[Principal, Depends(authorize(Action.SYSTEM_SHUTDOWN))]
+    ) -> dict[str, bool]:
+        if request_shutdown is None:
+            raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED, "shutdown is not available in this process")
+        await _audit(
+            _state(request),
+            p.id,
+            Action.SYSTEM_SHUTDOWN,
+            "api",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            "graceful shutdown requested",
+        )
+        request_shutdown()
+        return {"accepted": True}
+
+    return app
+
+
+async def _fail_orphaned_runs(state: AppState) -> None:
+    async def tx(s: AsyncSession) -> tuple[None, list[Event]]:
+        events: list[Event] = []
+        for run_id in await repo.fail_unfinished_runs(s, "VOID API restarted before the run finished"):
+            run = await repo.get_run(s, run_id)
+            assert run is not None
+            events.append(
+                await repo.append_event(
+                    s,
+                    EventType.RUN_STATE_CHANGED,
+                    actor=ACTOR_VOID,
+                    conversation_id=run.conversation_id,
+                    run_id=run.id,
+                    correlation_id=run.id,
+                    payload={"status": RunStatus.FAILED.value, "error": run.error},
+                )
+            )
+        return None, events
+
+    await state.writer.write(tx)
+
+
+async def _start_gateway(state: AppState, supervisor: GatewaySupervisor, rt: OpenClawRuntime) -> None:
+    try:
+        await asyncio.to_thread(supervisor.start)
+        await supervisor.wait_ready(rt)
+        state.runtime_error = None
+        log.info("OpenClaw gateway ready")
+    except RuntimeUnavailable as e:
+        detail = str(e)
+        state.runtime_error = detail
+        log.error("OpenClaw gateway unavailable: %s", detail)
+
+        async def tx(s: AsyncSession) -> tuple[None, list[Event]]:
+            ev = await repo.append_event(
+                s,
+                EventType.SYSTEM_DEGRADED,
+                actor=ACTOR_VOID,
+                payload={"component": "runtime", "detail": detail},
+            )
+            return None, [ev]
+
+        await state.writer.write(tx)
+
+
+def _state(request: Request) -> AppState:
+    st: AppState = request.app.state.void
+    return st
+
+
+def _token_ok(st: AppState, header: str | None) -> bool:
+    if not header or not header.startswith("Bearer "):
+        return False
+    return hmac.compare_digest(header[7:].encode(), st.token.encode())
+
+
+async def _audit(
+    st: AppState,
+    actor: str,
+    action: Action,
+    scope: str,
+    decision: PolicyDecisionKind,
+    result: Literal["ok", "error", "denied"],
+    summary: str,
+) -> None:
+    record = AuditRecord(
+        actor=actor,
+        action=action.value,
+        scope=scope,
+        policy_decision=decision,
+        result=result,
+        redacted_summary=summary,
+    )
+    async with st.sm.begin() as s:
+        await repo.write_audit(s, record)
+
+
+def authorize(action: Action) -> Callable[[Request], Awaitable[Principal]]:
+    async def dep(request: Request) -> Principal:
+        st = _state(request)
+        principal = OWNER if _token_ok(st, request.headers.get("authorization")) else None
+        decision = st.broker.decide(principal, action, request.url.path)
+        if not decision.allowed:
+            await _audit(
+                st,
+                principal.id if principal else "anonymous",
+                action,
+                request.url.path,
+                PolicyDecisionKind.DENY,
+                "denied",
+                decision.reason,
+            )
+            if principal is None:
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "authentication required")
+            raise HTTPException(status.HTTP_403_FORBIDDEN, decision.reason)
+        assert principal is not None
+        return principal
+
+    return dep
+
+
+def _routes(app: FastAPI) -> None:
+    @app.get("/healthz", include_in_schema=False)
+    async def healthz() -> dict[str, bool]:
+        return {"ok": True}
+
+    @app.get("/v1/health", response_model=Health)
+    async def health(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
+    ) -> Health:
+        st = _state(request)
+        components = [await _db_health(st), await st.runtime.health()]
+        if st.runtime_error and components[1].status != "ok":
+            components[1] = ComponentHealth(name="runtime", status="down", detail=st.runtime_error)
+        overall = "ok" if all(c.status == "ok" for c in components) else "degraded"
+        return Health(status=overall, components=components)
+
+    @app.get("/v1/capabilities", response_model=Capabilities)
+    async def capabilities(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
+    ) -> Capabilities:
+        st = _state(request)
+        rt_health = await st.runtime.health()
+        return Capabilities(
+            runtime=st.runtime.name,
+            runtime_is_fixture=st.runtime.is_fixture,
+            privacy_mode=st.settings.privacy_mode,
+            default_model=st.settings.default_model,
+            allowed_models=list(st.settings.allowed_local_models),
+            items=[
+                Capability(
+                    name="chat",
+                    available=rt_health.status == "ok",
+                    reason=None if rt_health.status == "ok" else rt_health.detail,
+                ),
+                Capability(name="memory", available=False, reason="arrives in Phase 4"),
+                Capability(name="tools", available=False, reason="arrives in Phase 3"),
+                Capability(
+                    name="agents",
+                    available=False,
+                    reason="agent team arrives in Phase 5; orbiting agent visual in Phase 2",
+                ),
+                Capability(name="desktop_control", available=False, reason="disabled (ENABLE_UFO=false)"),
+                Capability(name="voice", available=False, reason="arrives in Phase 3"),
+                Capability(
+                    name="avatar",
+                    available=False,
+                    reason="3D neural core arrives in Phase 2; talking face in Phase 9",
+                ),
+                Capability(name="remote_access", available=False, reason="arrives in Phase 8"),
+            ],
+        )
+
+    @app.post("/v1/conversations", response_model=Conversation, status_code=status.HTTP_201_CREATED)
+    async def create_conversation(
+        request: Request, p: Annotated[Principal, Depends(authorize(Action.CONVERSATION_CREATE))]
+    ) -> Conversation:
+        st = _state(request)
+        async with st.sm.begin() as s:
+            conv = await repo.create_conversation(s, p.id)
+        await _audit(
+            st,
+            p.id,
+            Action.CONVERSATION_CREATE,
+            f"conversation:{conv.id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            "conversation created",
+        )
+        return conv
+
+    @app.get("/v1/conversations", response_model=list[Conversation])
+    async def list_conversations(
+        request: Request,
+        p: Annotated[Principal, Depends(authorize(Action.CONVERSATION_READ))],
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> list[Conversation]:
+        async with _state(request).sm() as s:
+            return await repo.list_conversations(s, p.id, limit)
+
+    @app.get("/v1/conversations/{conversation_id}", response_model=Conversation)
+    async def get_conversation(
+        request: Request,
+        conversation_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.CONVERSATION_READ))],
+    ) -> Conversation:
+        return await _owned_conversation(_state(request), conversation_id, p)
+
+    @app.post(
+        "/v1/conversations/{conversation_id}/messages",
+        response_model=SubmitOut,
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    async def submit_message(
+        request: Request,
+        conversation_id: UUID,
+        body: MessageIn,
+        p: Annotated[Principal, Depends(authorize(Action.CONVERSATION_MESSAGE))],
+    ) -> SubmitOut:
+        st = _state(request)
+        conv = await _owned_conversation(st, conversation_id, p)
+        scope = f"conversation:{conv.id}"
+        model = body.model or st.settings.default_model
+        if model not in st.settings.allowed_local_models:
+            await _audit(
+                st,
+                p.id,
+                Action.CONVERSATION_MESSAGE,
+                scope,
+                PolicyDecisionKind.DENY,
+                "denied",
+                f"model {model!r} outside local_only allowlist",
+            )
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "model is not allowed in local_only mode"
+            )
+        if len(body.text) > st.settings.max_message_chars:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "message too long")
+        try:
+            run = await st.runs.submit(conv, p.id, body.text, model)
+        except RunConflict:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "a run is already active in this conversation"
+            ) from None
+        except RunCapacity:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too many active runs") from None
+        await _audit(
+            st,
+            p.id,
+            Action.CONVERSATION_MESSAGE,
+            scope,
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"run {run.id} queued ({len(body.text)} chars, {model})",
+        )
+        return SubmitOut(run=run)
+
+    @app.get("/v1/runs/{run_id}", response_model=Run)
+    async def get_run(
+        request: Request, run_id: UUID, p: Annotated[Principal, Depends(authorize(Action.RUN_READ))]
+    ) -> Run:
+        return await _owned_run(_state(request), run_id, p)
+
+    @app.post("/v1/runs/{run_id}/cancel", response_model=Run, status_code=status.HTTP_202_ACCEPTED)
+    async def cancel_run(
+        request: Request, run_id: UUID, p: Annotated[Principal, Depends(authorize(Action.RUN_CANCEL))]
+    ) -> Run:
+        st = _state(request)
+        run = await _owned_run(st, run_id, p)
+        cancelled = st.runs.cancel(run.id)
+        await _audit(
+            st,
+            p.id,
+            Action.RUN_CANCEL,
+            f"run:{run.id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            "cancel requested" if cancelled else f"run already {run.status.value}",
+        )
+        if not cancelled and not run.status.terminal:
+            raise HTTPException(status.HTTP_409_CONFLICT, "run is not executing in this API process")
+        return run
+
+    @app.get("/v1/events", response_model=list[Event])
+    async def list_events(
+        request: Request,
+        _: Annotated[Principal, Depends(authorize(Action.EVENTS_READ))],
+        since: Annotated[int, Query(ge=0)] = 0,
+        conversation_id: UUID | None = None,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+    ) -> list[Event]:
+        async with _state(request).sm() as s:
+            return await repo.events_since(s, since, conversation_id=conversation_id, limit=limit)
+
+    @app.get("/v1/events/head", response_model=EventHead)
+    async def events_head(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.EVENTS_READ))]
+    ) -> EventHead:
+        async with _state(request).sm() as s:
+            return EventHead(seq=await repo.latest_seq(s))
+
+    @app.websocket("/v1/events")
+    async def events_ws(websocket: WebSocket, since: Annotated[int, Query(ge=0)] = 0) -> None:
+        st: AppState = websocket.app.state.void
+        principal = OWNER if _token_ok(st, websocket.headers.get("authorization")) else None
+        decision = st.broker.decide(principal, Action.EVENTS_READ, "/v1/events")
+        if not decision.allowed:
+            await _audit(
+                st,
+                "anonymous" if principal is None else principal.id,
+                Action.EVENTS_READ,
+                "/v1/events",
+                PolicyDecisionKind.DENY,
+                "denied",
+                decision.reason,
+            )
+            await websocket.close(code=WS_POLICY_VIOLATION)
+            return
+        await websocket.accept()
+        pump = asyncio.create_task(_pump_events(st, websocket, since))
+        watch = asyncio.create_task(_until_client_closes(websocket))
+        done, pending = await asyncio.wait({pump, watch}, return_when=asyncio.FIRST_COMPLETED)
+        for t in pending:
+            t.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        for t in done:
+            if (
+                not t.cancelled()
+                and (exc := t.exception()) is not None
+                and not isinstance(exc, WebSocketDisconnect)
+            ):
+                raise exc
+
+
+async def _until_client_closes(websocket: WebSocket) -> None:
+    while True:
+        msg = await websocket.receive()
+        if msg["type"] == "websocket.disconnect":
+            return
+
+
+async def _pump_events(st: AppState, websocket: WebSocket, since: int) -> None:
+    """Subscribe first, then replay from the database, then stream live events not already sent."""
+    try:
+        async with st.bus.subscribe() as sub:
+            last = since
+            while True:
+                async with st.sm() as s:
+                    page = await repo.events_since(s, last, limit=REPLAY_PAGE)
+                for e in page:
+                    await websocket.send_text(_frame(e))
+                    last = e.seq
+                if len(page) < REPLAY_PAGE:
+                    break
+            await websocket.send_text(f'{{"type":"replay.complete","seq":{last}}}')
+            while True:
+                e = await sub.get()
+                if e.seq <= last:
+                    continue
+                await websocket.send_text(_frame(e))
+                last = e.seq
+    except SubscriberOverflow:
+        await websocket.close(code=WS_TRY_AGAIN, reason="replay required")
+
+
+def _frame(e: Event) -> str:
+    return '{"type":"event","event":' + e.model_dump_json() + "}"
+
+
+async def _db_health(st: AppState) -> ComponentHealth:
+    try:
+        async with asyncio.timeout(3):
+            async with st.engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+        return ComponentHealth(name="database", status="ok")
+    except Exception as e:
+        return ComponentHealth(name="database", status="down", detail=type(e).__name__)
+
+
+async def _owned_conversation(st: AppState, conversation_id: UUID, p: Principal) -> Conversation:
+    async with st.sm() as s:
+        conv = await repo.get_conversation(s, conversation_id)
+    if conv is None or conv.principal_id != p.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found")
+    return conv
+
+
+async def _owned_run(st: AppState, run_id: UUID, p: Principal) -> Run:
+    async with st.sm() as s:
+        run = await repo.get_run(s, run_id)
+        conv = await repo.get_conversation(s, run.conversation_id) if run else None
+    if run is None or conv is None or conv.principal_id != p.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "run not found")
+    return run
+
+
+class BodyLimitMiddleware:
+    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        declared = dict(scope.get("headers") or []).get(b"content-length")
+        if declared is not None and (not declared.isdigit() or int(declared) > self.max_bytes):
+            await JSONResponse({"detail": "request body too large"}, status_code=413)(scope, receive, send)
+            return
+        seen = 0
+
+        async def limited() -> Message:
+            nonlocal seen
+            msg = await receive()
+            if msg["type"] == "http.request":
+                seen += len(msg.get("body", b""))
+                if seen > self.max_bytes:
+                    raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "request body too large")
+            return msg
+
+        await self.app(scope, limited, send)
