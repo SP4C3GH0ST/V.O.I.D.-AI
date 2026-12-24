@@ -1,4 +1,8 @@
 import type {
+  AgentDefinition,
+  AgentProposalIn,
+  AgentRunIn,
+  AgentRunRecord,
   Approval,
   AuditRecord,
   Capabilities,
@@ -112,6 +116,16 @@ export interface VoidBridge {
   updateMemory(memoryId: string, patch: MemoryPatchIn): Promise<BridgeResult<MemoryItem>>;
   deleteMemory(memoryId: string): Promise<BridgeResult<null>>;
   listModels(): Promise<BridgeResult<ModelCatalogOut>>;
+  listAgents(): Promise<BridgeResult<AgentDefinition[]>>;
+  proposeAgent(input: AgentProposalIn): Promise<BridgeResult<AgentDefinition>>;
+  proposeTrio(topic: string): Promise<BridgeResult<AgentDefinition[]>>;
+  agentLifecycle(
+    agentId: string,
+    action: "activate" | "pause" | "retire",
+  ): Promise<BridgeResult<AgentDefinition>>;
+  createAgentRun(agentId: string, input: AgentRunIn): Promise<BridgeResult<AgentRunRecord>>;
+  listAgentRuns(definitionId?: string): Promise<BridgeResult<AgentRunRecord[]>>;
+  cancelAgentRun(runId: string): Promise<BridgeResult<AgentRunRecord>>;
   reportFrames(report: FrameReport): Promise<BridgeResult<null>>;
   shellInfo(): Promise<BridgeResult<ShellInfo>>;
   setOrb(enabled: boolean): Promise<BridgeResult<boolean>>;
@@ -162,6 +176,13 @@ export const CHANNELS = {
   memoriesUpdate: "void:memories:update",
   memoriesDelete: "void:memories:delete",
   modelsList: "void:models:list",
+  agentsList: "void:agents:list",
+  agentsPropose: "void:agents:propose",
+  agentsTrio: "void:agents:trio",
+  agentsLifecycle: "void:agents:lifecycle",
+  agentRunsCreate: "void:agent-runs:create",
+  agentRunsList: "void:agent-runs:list",
+  agentRunsCancel: "void:agent-runs:cancel",
   reportFrames: "void:telemetry:frames",
   shellInfo: "void:shell:info",
   setOrb: "void:orb:set",

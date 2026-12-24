@@ -36,6 +36,7 @@ from void.runtime.toolbox import LABELS, Toolbox
 log = logging.getLogger("void.runtime")
 
 MAX_STEPS = 6
+HARD_MAX_STEPS = 12
 CONTEXT_TOKENS = 16_384
 HISTORY_CHARS = 16_000
 
@@ -153,13 +154,25 @@ class AssistantRuntime:
             log.info("model not preloaded: %s", e)
 
     async def stream(
-        self, *, session_ref: str, model: str, text: str, reasoning: bool = True
+        self,
+        *,
+        session_ref: str,
+        model: str,
+        text: str,
+        reasoning: bool = True,
+        allowed_tools: Any = None,
+        extra_instruction: str | None = None,
+        max_steps: int | None = None,
     ) -> AsyncIterator[Chunk]:
         if model not in self._allowed:
             raise ModelNotAllowed(f"model {model!r} is not allowed in local_only mode")
-        toolbox = Toolbox(self._workspace, text)
+        toolbox = Toolbox(self._workspace, text, allowed_tools)
+        step_cap = MAX_STEPS if max_steps is None else max(1, min(int(max_steps), HARD_MAX_STEPS))
+        system = system_prompt(datetime.now())
+        if extra_instruction:
+            system += "\n\n# Your role\n" + extra_instruction
         messages: list[Message] = [
-            {"role": "system", "content": system_prompt(datetime.now())},
+            {"role": "system", "content": system},
             *trim_history(await self._load_history(session_ref)),
             {"role": "user", "content": with_time(text, datetime.now())},
         ]
@@ -167,9 +180,9 @@ class AssistantRuntime:
         done: list[str] = []
         retried = False
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
-        for step in range(MAX_STEPS + 1):
+        for step in range(step_cap + 1):
             # The last step gets no tools, so a turn always ends in an answer.
-            tools = toolbox.specs() if step < MAX_STEPS else []
+            tools = toolbox.specs() if step < step_cap else []
             content: list[str] = []
             calls: list[dict[str, Any]] = []
             async for part in self._chat(model, messages, tools, reasoning):

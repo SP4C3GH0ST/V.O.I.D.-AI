@@ -67,6 +67,9 @@ async def engine(migrated_test_db: str, db_password: str) -> AsyncIterator[Async
 async def sessionmaker(engine: AsyncEngine) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     async with engine.begin() as conn:
         await conn.execute(
-            text("TRUNCATE events, runs, conversations, approvals, audit_records RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE events, runs, conversations, approvals, audit_records, "
+                "agent_runs, agent_definitions, memory_grants, memories RESTART IDENTITY CASCADE"
+            )
         )
     yield make_sessionmaker(engine)

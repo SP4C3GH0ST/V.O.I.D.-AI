@@ -1,6 +1,6 @@
 # API surface
 
-## VOID API (Phases 1–3, implemented)
+## VOID API (Phases 1–5, implemented)
 
 Served by `services/api` on `http://127.0.0.1:8765`. The OpenAPI document is generated into [`packages/contracts/openapi.json`](../packages/contracts/openapi.json) and the desktop's TypeScript types into `packages/contracts/src/api.ts` (`npm run contracts`). CI fails if they drift.
 
@@ -37,14 +37,29 @@ Every route except `/healthz` needs `Authorization: Bearer <per-launch token>` a
 | `POST /v1/voice/turn` | One hands-free turn: listen until the owner pauses, return the transcript. `{"conversation": true}` keeps the microphone open afterwards; talking over the reply stops it and emits `voice.state_changed` with `interrupted: true` | Phase 3 |
 | `POST /v1/voice/cancel` | Stop speech and drop any recording, untranscribed | Phase 3 |
 | `POST /v1/voice/mute` | Set mute (`{"muted": true|false}`); muting stops speech and listening | Phase 3 |
+| `GET /v1/memories?q=&scope=&limit=` | List memories, or semantic-search them when `q` is given | Phase 4; pgvector similarity, scope and grant isolation, at most 10 results for search |
+| `POST /v1/memories` | Store a memory `{"content", "scope", "kind", "source", "privacy"}` | Phase 4; 201; secret-looking content rejected with 400 |
+| `PATCH /v1/memories/{id}` | Edit a memory | Phase 4; 404 if not the owner's |
+| `DELETE /v1/memories/{id}` | Forget a memory permanently | Phase 4; 204 |
+| `GET /v1/memories/grants` / `POST /v1/memories/grants` | List or create a scope-sharing grant `{"from_scope", "to_scope"}` | Phase 4 |
+| `GET /v1/models` | Model catalog with privacy mode, VRAM, cost and blocked reasons | Phase 4 |
+| `GET /v1/agents?limit=` | The owner's agent definitions, newest version first per name | Phase 5; drafts, active, paused, retired |
+| `POST /v1/agents/proposals` | Factory-validate a proposal and store it as a draft version | Phase 5; 201; 400 for unknown tools, wildcard scopes, unbounded limits, or secret-bearing instructions |
+| `POST /v1/agents/trio` | Propose the Researcher/Writer/Reviewer trio for `{"topic"}` as drafts | Phase 5; 201 with three definitions |
+| `GET /v1/agents/{id}` | One definition | Phase 5; 404 if not the owner's |
+| `POST /v1/agents/{id}/activate` \| `pause` \| `retire` | Owner lifecycle approval | Phase 5; definitions are immutable, so this is the only change allowed; 409 on an invalid transition; audited |
+| `POST /v1/agents/{id}/runs` | Start one bounded run of an active definition `{"input_text", "parent_run_id"?, "child_tools"?, "child_scopes"?, "child_budget_usd"?}` | Phase 5; 201 queued; 409 when not active, at capacity, over depth/fanout, or widening a parent's permissions; cloud models refused in `local_only` |
+| `GET /v1/agent-runs?definition_id=&limit=` | Agent run history, newest first | Phase 5 |
+| `GET /v1/agent-runs/{id}` | One agent run with output, error and usage | Phase 5 |
+| `POST /v1/agent-runs/{id}/cancel` | Cancel a queued or running agent run | Phase 5; 202; also cancelled by `POST /v1/runs/stop-all` |
 | `GET /v1/events?since=&conversation_id=&limit=` | Event replay page | `limit` 1–1000 |
 | `GET /v1/events/head` | Latest event `seq` | Desktop starts its stream here |
 | `WS /v1/events?since=` | Replay then live events | Frames `{"type":"event","event":{...}}` and one `{"type":"replay.complete","seq":n}`; unauthorized → HTTP 403 before accept; a subscriber that falls 2,000 events behind is closed with code 1013 and should reconnect with its last `seq` |
 | `POST /v1/system/shutdown` | Graceful stop (used by `dev.ps1`) | Owner only, audited |
 
-Event types: `conversation.user_submitted`, `model.stream.delta` (coalesced every 0.1 s or 400 characters), `model.stream.completed`, `run.state.changed`, `system.degraded`, `system.stopped` (payload `{"cancelled_runs": [...]}`). Phase 3 adds `approval.requested`, `approval.decided`, `tool.executed`, `tool.denied` and `voice.state_changed` (state only — never a transcript). Events have a global, gap-free `seq`.
+Event types: `conversation.user_submitted`, `model.stream.delta` (coalesced every 0.1 s or 400 characters), `model.stream.completed`, `run.state.changed`, `system.degraded`, `system.stopped` (payload `{"cancelled_runs": [...]}`). Phase 3 adds `approval.requested`, `approval.decided`, `tool.executed`, `tool.denied` and `voice.state_changed` (state only — never a transcript). Phase 4 adds `memory.updated`. Phase 5 adds `agent.proposed`, `agent.updated`, `agent.run.started` and `agent.run.finished`; agent events carry the agent run id in the payload because `events.run_id` belongs to chat runs. Events have a global, gap-free `seq`.
 
-The remaining endpoints in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §5 (projects, agents, memory) are not implemented.
+Still to come: the projects endpoints in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §5 (Phase 6).
 
 ## Upstream calls VOID makes (verified against OpenClaw 2026.12.17)
 

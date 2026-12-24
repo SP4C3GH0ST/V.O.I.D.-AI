@@ -33,6 +33,9 @@ class Action(StrEnum):
     VOICE_USE = "voice.use"
     MEMORY_READ = "memory.read"
     MEMORY_WRITE = "memory.write"
+    AGENT_READ = "agent.read"
+    AGENT_WRITE = "agent.write"
+    AGENT_RUN = "agent.run"
 
 
 @dataclass(frozen=True)
@@ -73,6 +76,9 @@ PHASE1_OWNER_GRANTS: frozenset[Action] = frozenset(
         Action.VOICE_USE,
         Action.MEMORY_READ,
         Action.MEMORY_WRITE,
+        Action.AGENT_READ,
+        Action.AGENT_WRITE,
+        Action.AGENT_RUN,
     }
 )
 

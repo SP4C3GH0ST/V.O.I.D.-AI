@@ -1,4 +1,4 @@
-import type { ConversationPatch } from "@void/contracts";
+import type { AgentProposalIn, AgentRunIn, ConversationPatch } from "@void/contracts";
 import {
   MAX_COPY_CHARS,
   MAX_MESSAGE_CHARS,
@@ -97,6 +97,93 @@ export function speakText(value: unknown): string {
     throw new InvalidInput("speech text invalid");
   }
   return value;
+}
+
+function stringList(value: unknown, name: string, maxItems: number, maxLen: number): string[] {
+  if (!Array.isArray(value) || value.length > maxItems) throw new InvalidInput(`${name} invalid`);
+  for (const item of value) {
+    if (typeof item !== "string" || item.length === 0 || item.length > maxLen) {
+      throw new InvalidInput(`${name} invalid`);
+    }
+  }
+  return value as string[];
+}
+
+function boundedText(value: unknown, name: string, max: number): string {
+  if (typeof value !== "string" || !value.trim() || value.length > max) throw new InvalidInput(`${name} invalid`);
+  return value.trim();
+}
+
+function boundedInt(value: unknown, name: string, min: number, max: number, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    throw new InvalidInput(`${name} out of range`);
+  }
+  return value;
+}
+
+function boundedFloat(value: unknown, name: string, min: number, max: number, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
+    throw new InvalidInput(`${name} out of range`);
+  }
+  return value;
+}
+
+/** Shape only; the factory validates tools, scopes, caps, and secret-bearing text again server-side. */
+export function agentProposal(value: unknown): AgentProposalIn {
+  const v = record(value, "agent proposal");
+  const lifecycle = v.lifecycle === undefined ? "persistent" : v.lifecycle;
+  if (lifecycle !== "persistent" && lifecycle !== "temporary") throw new InvalidInput("lifecycle invalid");
+  const modelPolicy = v.model_policy_id === undefined ? "local-default" : v.model_policy_id;
+  if (typeof modelPolicy !== "string" || modelPolicy.length > 128) throw new InvalidInput("model policy invalid");
+  const model = v.model === undefined ? "" : v.model;
+  if (typeof model !== "string" || model.length > 128) throw new InvalidInput("model invalid");
+  return {
+    name: boundedText(v.name, "name", 80),
+    purpose: boundedText(v.purpose, "purpose", 500),
+    instruction: boundedText(v.instruction, "instruction", 4_000),
+    tool_allowlist: stringList(v.tool_allowlist, "tool allowlist", 16, 64),
+    memory_scopes:
+      v.memory_scopes === undefined ? [] : stringList(v.memory_scopes, "memory scopes", 16, 128),
+    lifecycle,
+    timeout_seconds: boundedInt(v.timeout_seconds, "timeout", 1, 600, 300),
+    max_steps: boundedInt(v.max_steps, "max steps", 1, 12, 6),
+    max_children: boundedInt(v.max_children, "max children", 0, 3, 0),
+    cost_budget_usd: boundedFloat(v.cost_budget_usd, "cost budget", 0, 10, 0),
+    model_policy_id: modelPolicy,
+    model,
+  };
+}
+
+export function trioTopic(value: unknown): string {
+  return boundedText(value, "topic", 120);
+}
+
+export function agentAction(value: unknown): "activate" | "pause" | "retire" {
+  if (value !== "activate" && value !== "pause" && value !== "retire") {
+    throw new InvalidInput("agent action invalid");
+  }
+  return value;
+}
+
+/** Shape only; the agent service re-checks depth, fanout, and parent intersections. */
+export function agentRunInput(value: unknown): AgentRunIn {
+  const v = record(value, "agent run");
+  const out: AgentRunIn = { input_text: boundedText(v.input_text, "task", 20_000) };
+  if (v.parent_run_id !== undefined && v.parent_run_id !== null) {
+    out.parent_run_id = uuid(v.parent_run_id, "parent run id");
+  }
+  if (v.child_tools !== undefined && v.child_tools !== null) {
+    out.child_tools = stringList(v.child_tools, "child tools", 16, 64);
+  }
+  if (v.child_scopes !== undefined && v.child_scopes !== null) {
+    out.child_scopes = stringList(v.child_scopes, "child scopes", 16, 128);
+  }
+  if (v.child_budget_usd !== undefined && v.child_budget_usd !== null) {
+    out.child_budget_usd = boundedFloat(v.child_budget_usd, "child budget", 0, 10, 0);
+  }
+  return out;
 }
 
 export function bool(value: unknown, name: string): boolean {

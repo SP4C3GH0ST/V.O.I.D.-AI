@@ -18,6 +18,9 @@ import { ApiClient, EventStream, VOICE_TURN_TIMEOUT_MS } from "./api";
 import { CHANNELS, RECENT_EVENTS, type BridgeResult, type ConnectionState } from "./bridge";
 import { animateIcon } from "./icon";
 import {
+  agentAction,
+  agentProposal,
+  agentRunInput,
   bool,
   conversationPatch,
   copyText,
@@ -30,6 +33,7 @@ import {
   speakText,
   toolExecuteRequest,
   toolRequest,
+  trioTopic,
   uuid,
   workspacePath,
 } from "./validate";
@@ -170,6 +174,27 @@ function registerIpc(client: ApiClient): void {
     client.request("DELETE", `/v1/memories/${uuid(id, "memory id")}`),
   );
   handle(CHANNELS.modelsList, () => client.request("GET", "/v1/models"));
+  handle(CHANNELS.agentsList, () => client.request("GET", "/v1/agents?limit=200"));
+  handle(CHANNELS.agentsPropose, (input) =>
+    client.request("POST", "/v1/agents/proposals", agentProposal(input)),
+  );
+  handle(CHANNELS.agentsTrio, (topic) => client.request("POST", "/v1/agents/trio", { topic: trioTopic(topic) }));
+  handle(CHANNELS.agentsLifecycle, (id, action) =>
+    client.request("POST", `/v1/agents/${uuid(id, "agent id")}/${agentAction(action)}`),
+  );
+  handle(CHANNELS.agentRunsCreate, (id, input) =>
+    client.request("POST", `/v1/agents/${uuid(id, "agent id")}/runs`, agentRunInput(input)),
+  );
+  handle(CHANNELS.agentRunsList, (definitionId) => {
+    const params = new URLSearchParams({ limit: "200" });
+    if (definitionId !== undefined && definitionId !== null) {
+      params.set("definition_id", uuid(definitionId, "agent id"));
+    }
+    return client.request("GET", `/v1/agent-runs?${params.toString()}`);
+  });
+  handle(CHANNELS.agentRunsCancel, (id) =>
+    client.request("POST", `/v1/agent-runs/${uuid(id, "agent run id")}/cancel`),
+  );
   handle(CHANNELS.reportFrames, async (report) => {
     const r = frameReport(report);
     log(

@@ -1,5 +1,28 @@
 # Progress log
 
+## Phase 5: dynamic agent factory (24 Dec 2026)
+
+**Status:** implemented and gated; owner review pending. Evidence: [`acceptance/phase5.md`](acceptance/phase5.md).
+
+- **Factory (`void/agents/factory.py`):** proposals are plain validated data. Unknown tools, wildcard memory scopes, unbounded budgets, fanout over 3, timeouts over 600 s, steps over 12, and secret-bearing instructions are rejected before storage. `propose_trio(topic)` designs a read-only Researcher, a Writer, and a Reviewer as drafts; researchers and reviewers can only read public sources.
+- **Persistence (migration `d5b1c8e4a207`):** versioned `agent_definitions` and bounded `agent_runs`. Definitions are immutable once created; the owner moves them draft -> active/paused/retired, and changes are new versions.
+- **Execution (`services/api/agent_service.py`):** VOID starts runs itself (ADR-001) — the model cannot self-provision. Each run gets only its definition's tool allowlist, memory scopes (injected as labelled quoted data, capped), step cap and timeout, routed through the Phase 4 model router so `local_only` refuses cloud models with no fallback. Child runs inherit only the intersection of parent and child permissions, depth at most 2, fanout at most the parent's `max_children`. Runs are single-attempt, cancellable, audited, and failed honestly if the API restarts mid-run. Stop-all now cancels agent runs too.
+- **Runtime restrictions:** `stream()` accepts `allowed_tools`, `extra_instruction` and `max_steps`; the toolbox enforces the allowlist even if the model asks for a disallowed tool. The OpenClaw runtime refuses restricted runs (fail closed).
+- **Desktop Agents screen:** factory form (tools, scopes, lifecycle, limits), one-click trio creation, Activate/Pause/Retire, a run panel for active specialists, and an agent-runs table with status, depth, usage, errors and expandable output. It refreshes live on `agent.*` events. The active chat-runs list stays at the bottom.
+- **Gate `scripts\test.ps1 -Ui`:** all green — ruff, mypy strict (74 files), pytest 173 passed / 1 skipped, UI harness 24 passed / 9 skipped (including the new Agents flow and axe checks), TypeScript clean, vitest 40. Live assistant tests 3/3 against real Ollama. Live voice NOT RUN this phase (voice code unchanged).
+
+Honest limits: child runs are started from the API/UI linked to a parent run, not spawned by the model mid-run (ADR-001); agent runs do not orbit the brain (`events.run_id` belongs to chat runs) — they show live on the Agents screen instead; citation quality of the researcher with a real model was not measured this phase, only the mechanism and the labelled fixture output.
+
+## Phase 4: memory and model routing (24 Dec 2026)
+
+**Status:** implemented and gated at commit `d768bf1`; recorded here retrospectively. Evidence: [`acceptance/phase4.md`](acceptance/phase4.md).
+
+- **Memory:** canonical PostgreSQL + pgvector store (`memories`, `memory_grants`) with scopes, sharing grants, edit and forget; secret-looking content is rejected; embeddings are local and deterministic. The Memory screen manages it.
+- **Model router:** privacy-aware routing with VRAM and cost constraints; in `local_only` cloud models are blocked with no fallback. Catalog at `GET /v1/models`.
+- **Ollama auto-start:** after a reboot the API degraded because Ollama was never started or waited for. `scripts/lib.ps1` now starts it if needed and waits, and the launcher splash shows "Starting Ollama..." before the API starts.
+- **Backups:** `scripts/backup-db.ps1` dumps the database to `%LOCALAPPDATA%\VOID\backups`, pruning entries older than 14 days.
+- **Gate at `d768bf1`:** pytest 142 passed / 1 skipped, UI harness 23 passed / 9 skipped, vitest 40. Live voice/chat NOT RUN for this phase.
+
 ## Conversation mode and the person (24 Dec 2026)
 
 **Status:** implemented and gated; owner review pending.

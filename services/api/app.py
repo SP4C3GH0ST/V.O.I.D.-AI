@@ -23,9 +23,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from services.api.agent_service import AgentCapacity, AgentRunRejected, AgentService
 from services.api.events import EventBus, EventWriter, SubscriberOverflow
 from services.api.runs import ACTOR_VOID, ConversationGone, RunCapacity, RunConflict, RunManager
 from services.api.voice_service import VoiceBusy, VoiceError, VoiceMuted, VoiceService
+from void.agents.factory import ProposalRejected, propose_trio, validate_proposal
 from void.control import documents
 from void.control.approvals import APPROVAL_TTL, approval_hash
 from void.control.tools import (
@@ -37,6 +39,10 @@ from void.control.tools import (
     preview_tool,
 )
 from void.domain.models import (
+    AgentDefinition,
+    AgentLifecycle,
+    AgentRunRecord,
+    AgentStatus,
     Approval,
     ApprovalStatus,
     AuditRecord,
@@ -56,7 +62,7 @@ from void.domain.models import (
     RunStatus,
     utcnow,
 )
-from void.persistence import memory_repo, repo
+from void.persistence import agent_repo, memory_repo, repo
 from void.persistence.db import make_engine, make_sessionmaker
 from void.runtime.assistant import AssistantRuntime
 from void.runtime.base import AgentRuntime, RuntimeUnavailable
@@ -189,6 +195,36 @@ class ModelCatalogOut(BaseModel):
     models: list[dict[str, Any]]
 
 
+class AgentProposalIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+    purpose: str = Field(min_length=1, max_length=500)
+    instruction: str = Field(min_length=1, max_length=4_000)
+    tool_allowlist: list[str] = Field(min_length=1, max_length=16)
+    memory_scopes: list[str] = Field(default_factory=list, max_length=16)
+    lifecycle: AgentLifecycle = AgentLifecycle.PERSISTENT
+    timeout_seconds: int = Field(default=300, ge=1, le=600)
+    max_steps: int = Field(default=6, ge=1, le=12)
+    max_children: int = Field(default=0, ge=0, le=3)
+    cost_budget_usd: float = Field(default=0.0, ge=0.0, le=10.0)
+    model_policy_id: str = Field(default="local-default", max_length=128)
+    model: str = Field(default="", max_length=128)
+
+
+class AgentTrioIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    topic: str = Field(min_length=1, max_length=120)
+
+
+class AgentRunIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    input_text: str = Field(min_length=1, max_length=20_000)
+    parent_run_id: UUID | None = None
+    child_tools: list[str] | None = Field(default=None, max_length=16)
+    child_scopes: list[str] | None = Field(default=None, max_length=16)
+    child_budget_usd: float | None = Field(default=None, ge=0.0, le=10.0)
+
+
 class VoiceStatusOut(BaseModel):
     muted: bool
     listening: bool
@@ -243,6 +279,7 @@ class AppState:
     bus: EventBus
     writer: EventWriter
     runs: RunManager
+    agents: AgentService
     broker: PolicyBroker
     voice: VoiceService
     runtime_error: str | None = None
@@ -318,6 +355,13 @@ def create_app(
                 timeout_s=settings.run_timeout_s,
                 voice=voice,
             ),
+            agents=AgentService(
+                writer,
+                rt,
+                max_concurrent=settings.max_concurrent_runs,
+                router=ModelRouter(privacy_mode=settings.privacy_mode),
+                default_model=settings.default_model,
+            ),
             broker=PolicyBroker(),
             voice=voice,
         )
@@ -331,6 +375,7 @@ def create_app(
             if isinstance(rt, AssistantRuntime):
                 warming = asyncio.create_task(rt.warm_up(settings.default_model))
         await _fail_orphaned_runs(state)
+        await state.agents.fail_orphaned()
         starter: asyncio.Task[None] | None = None
         if supervisor is not None and isinstance(rt, OpenClawRuntime):
             starter = asyncio.create_task(_start_gateway(state, supervisor, rt))
@@ -341,6 +386,7 @@ def create_app(
                 starter.cancel()
             if warming is not None:
                 warming.cancel()
+            await state.agents.shutdown()
             await state.runs.shutdown()
             await state.voice.shutdown()
             await rt.aclose()
@@ -551,8 +597,8 @@ def _routes(app: FastAPI) -> None:
                 ),
                 Capability(
                     name="agents",
-                    available=False,
-                    reason="agent team arrives in Phase 5",
+                    available=True,
+                    reason="owner-approved specialists: bounded tools, memory scopes, timeouts and budgets",
                 ),
                 Capability(
                     name="desktop_control",
@@ -740,6 +786,7 @@ def _routes(app: FastAPI) -> None:
         st = _state(request)
         await st.voice.cancel()
         stopped = await st.runs.stop_all(p.id)
+        agent_stopped = await st.agents.cancel_all()
         await _audit(
             st,
             p.id,
@@ -747,7 +794,7 @@ def _routes(app: FastAPI) -> None:
             "runs:*",
             PolicyDecisionKind.ALLOW,
             "ok",
-            f"stop: {len(stopped)} run(s)",
+            f"stop: {len(stopped)} run(s), {len(agent_stopped)} agent run(s)",
         )
         return StopOut(cancelled_runs=stopped)
 
@@ -1416,6 +1463,240 @@ def _routes(app: FastAPI) -> None:
         )
         return grant
 
+    @app.get("/v1/agents", response_model=list[AgentDefinition])
+    async def list_agents(
+        request: Request,
+        p: Annotated[Principal, Depends(authorize(Action.AGENT_READ))],
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ) -> list[AgentDefinition]:
+        async with _state(request).sm() as s:
+            return await agent_repo.list_definitions(s, principal_id=p.id, limit=limit)
+
+    @app.post("/v1/agents/proposals", response_model=AgentDefinition, status_code=status.HTTP_201_CREATED)
+    async def propose_agent(
+        request: Request,
+        body: AgentProposalIn,
+        p: Annotated[Principal, Depends(authorize(Action.AGENT_WRITE))],
+    ) -> AgentDefinition:
+        """The factory validates the proposal; nothing runs until the owner activates the draft."""
+        st = _state(request)
+        try:
+            spec = validate_proposal(
+                name=body.name,
+                purpose=body.purpose,
+                instruction=body.instruction,
+                tool_allowlist=body.tool_allowlist,
+                memory_scopes=body.memory_scopes,
+                lifecycle=body.lifecycle,
+                timeout_seconds=body.timeout_seconds,
+                max_steps=body.max_steps,
+                max_children=body.max_children,
+                cost_budget_usd=body.cost_budget_usd,
+                model_policy_id=body.model_policy_id,
+                model=body.model,
+            )
+        except ProposalRejected as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+
+        async def tx(s: AsyncSession) -> tuple[AgentDefinition, list[Event]]:
+            definition = await agent_repo.create_definition(
+                s, principal_id=p.id, created_by=p.id, spec=spec, default_model=st.settings.default_model
+            )
+            ev = await repo.append_event(
+                s,
+                EventType.AGENT_PROPOSED,
+                actor=p.id,
+                correlation_id=definition.id,
+                payload={
+                    "definition_id": str(definition.id),
+                    "name": definition.name,
+                    "version": definition.version,
+                    "lifecycle": definition.lifecycle.value,
+                    "tools": definition.tool_allowlist,
+                },
+            )
+            return definition, [ev]
+
+        definition = await st.writer.write(tx)
+        await _audit(
+            st,
+            p.id,
+            Action.AGENT_WRITE,
+            f"agent:{definition.id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"proposed {definition.name} v{definition.version} (draft)",
+        )
+        return definition
+
+    @app.post("/v1/agents/trio", response_model=list[AgentDefinition], status_code=status.HTTP_201_CREATED)
+    async def propose_agent_trio(
+        request: Request,
+        body: AgentTrioIn,
+        p: Annotated[Principal, Depends(authorize(Action.AGENT_WRITE))],
+    ) -> list[AgentDefinition]:
+        """Design the read-only Researcher/Writer/Reviewer trio for a topic. All start as drafts."""
+        st = _state(request)
+        try:
+            specs = propose_trio(body.topic)
+        except ProposalRejected as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+
+        async def tx(s: AsyncSession) -> tuple[list[AgentDefinition], list[Event]]:
+            created: list[AgentDefinition] = []
+            events: list[Event] = []
+            for spec in specs:
+                definition = await agent_repo.create_definition(
+                    s, principal_id=p.id, created_by=p.id, spec=spec, default_model=st.settings.default_model
+                )
+                created.append(definition)
+                events.append(
+                    await repo.append_event(
+                        s,
+                        EventType.AGENT_PROPOSED,
+                        actor=p.id,
+                        correlation_id=definition.id,
+                        payload={
+                            "definition_id": str(definition.id),
+                            "name": definition.name,
+                            "version": definition.version,
+                            "lifecycle": definition.lifecycle.value,
+                            "tools": definition.tool_allowlist,
+                        },
+                    )
+                )
+            return created, events
+
+        definitions = await st.writer.write(tx)
+        await _audit(
+            st,
+            p.id,
+            Action.AGENT_WRITE,
+            "agent:trio",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"proposed trio for {body.topic!r}: " + ", ".join(d.name for d in definitions),
+        )
+        return definitions
+
+    @app.get("/v1/agents/{agent_id}", response_model=AgentDefinition)
+    async def get_agent(
+        request: Request,
+        agent_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.AGENT_READ))],
+    ) -> AgentDefinition:
+        return await _owned_definition(_state(request), agent_id, p)
+
+    @app.post("/v1/agents/{agent_id}/activate", response_model=AgentDefinition)
+    async def activate_agent(
+        request: Request,
+        agent_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.AGENT_WRITE))],
+    ) -> AgentDefinition:
+        return await _agent_lifecycle(request, agent_id, p, AgentStatus.ACTIVE, "activate")
+
+    @app.post("/v1/agents/{agent_id}/pause", response_model=AgentDefinition)
+    async def pause_agent(
+        request: Request,
+        agent_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.AGENT_WRITE))],
+    ) -> AgentDefinition:
+        return await _agent_lifecycle(request, agent_id, p, AgentStatus.PAUSED, "pause")
+
+    @app.post("/v1/agents/{agent_id}/retire", response_model=AgentDefinition)
+    async def retire_agent(
+        request: Request,
+        agent_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.AGENT_WRITE))],
+    ) -> AgentDefinition:
+        return await _agent_lifecycle(request, agent_id, p, AgentStatus.RETIRED, "retire")
+
+    @app.post(
+        "/v1/agents/{agent_id}/runs", response_model=AgentRunRecord, status_code=status.HTTP_201_CREATED
+    )
+    async def start_agent_run(
+        request: Request,
+        agent_id: UUID,
+        body: AgentRunIn,
+        p: Annotated[Principal, Depends(authorize(Action.AGENT_RUN))],
+    ) -> AgentRunRecord:
+        st = _state(request)
+        definition = await _owned_definition(st, agent_id, p)
+        parent_run: AgentRunRecord | None = None
+        parent_definition: AgentDefinition | None = None
+        if body.parent_run_id is not None:
+            parent_run = await _owned_agent_run(st, body.parent_run_id, p)
+            parent_definition = await _owned_definition(st, parent_run.definition_id, p)
+        try:
+            run = await st.agents.start_run(
+                principal_id=p.id,
+                definition=definition,
+                input_text=body.input_text,
+                parent_run=parent_run,
+                parent_definition=parent_definition,
+                child_tools=body.child_tools,
+                child_scopes=body.child_scopes,
+                child_budget_usd=body.child_budget_usd,
+            )
+        except AgentCapacity as e:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "agent runs are at capacity; try again shortly"
+            ) from e
+        except AgentRunRejected as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        await _audit(
+            st,
+            p.id,
+            Action.AGENT_RUN,
+            f"agent-run:{run.id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"started {definition.name} v{definition.version} on {run.model}",
+        )
+        return run
+
+    @app.get("/v1/agent-runs", response_model=list[AgentRunRecord])
+    async def list_agent_runs_ep(
+        request: Request,
+        p: Annotated[Principal, Depends(authorize(Action.AGENT_READ))],
+        definition_id: UUID | None = None,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ) -> list[AgentRunRecord]:
+        async with _state(request).sm() as s:
+            return await agent_repo.list_agent_runs(
+                s, principal_id=p.id, definition_id=definition_id, limit=limit
+            )
+
+    @app.get("/v1/agent-runs/{run_id}", response_model=AgentRunRecord)
+    async def get_agent_run_ep(
+        request: Request,
+        run_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.AGENT_READ))],
+    ) -> AgentRunRecord:
+        return await _owned_agent_run(_state(request), run_id, p)
+
+    @app.post(
+        "/v1/agent-runs/{run_id}/cancel", response_model=AgentRunRecord, status_code=status.HTTP_202_ACCEPTED
+    )
+    async def cancel_agent_run_ep(
+        request: Request,
+        run_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.AGENT_RUN))],
+    ) -> AgentRunRecord:
+        st = _state(request)
+        run = await _owned_agent_run(st, run_id, p)
+        st.agents.cancel(run.id)
+        await _audit(
+            st,
+            p.id,
+            Action.AGENT_RUN,
+            f"agent-run:{run.id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            "cancel requested",
+        )
+        return await _owned_agent_run(st, run_id, p)
+
     @app.get("/v1/models", response_model=ModelCatalogOut)
     async def list_models(
         request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
@@ -1541,6 +1822,75 @@ async def _owned_run(st: AppState, run_id: UUID, p: Principal) -> Run:
     if run is None or conv is None or conv.principal_id != p.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "run not found")
     return run
+
+
+async def _owned_definition(st: AppState, definition_id: UUID, p: Principal) -> AgentDefinition:
+    async with st.sm() as s:
+        definition = await agent_repo.get_definition(s, principal_id=p.id, definition_id=definition_id)
+    if definition is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "agent definition not found")
+    return definition
+
+
+async def _owned_agent_run(st: AppState, run_id: UUID, p: Principal) -> AgentRunRecord:
+    async with st.sm() as s:
+        run = await agent_repo.get_agent_run(s, principal_id=p.id, run_id=run_id)
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "agent run not found")
+    return run
+
+
+_AGENT_TRANSITIONS: dict[AgentStatus, frozenset[AgentStatus]] = {
+    AgentStatus.ACTIVE: frozenset({AgentStatus.DRAFT, AgentStatus.PAUSED}),
+    AgentStatus.PAUSED: frozenset({AgentStatus.ACTIVE}),
+    AgentStatus.RETIRED: frozenset({AgentStatus.DRAFT, AgentStatus.ACTIVE, AgentStatus.PAUSED}),
+}
+
+
+async def _agent_lifecycle(
+    request: Request, agent_id: UUID, p: Principal, target: AgentStatus, verb: str
+) -> AgentDefinition:
+    st = _state(request)
+    current = await _owned_definition(st, agent_id, p)
+    if current.status is AgentStatus.RETIRED or current.status not in _AGENT_TRANSITIONS[target]:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"cannot {verb} an agent that is {current.status.value}",
+        )
+
+    async def tx(s: AsyncSession) -> tuple[AgentDefinition | None, list[Event]]:
+        updated = await agent_repo.set_definition_status(
+            s, principal_id=p.id, definition_id=agent_id, status=target
+        )
+        if updated is None:
+            return None, []
+        ev = await repo.append_event(
+            s,
+            EventType.AGENT_UPDATED,
+            actor=p.id,
+            correlation_id=updated.id,
+            payload={
+                "definition_id": str(updated.id),
+                "name": updated.name,
+                "version": updated.version,
+                "status": target.value,
+            },
+        )
+        return updated, [ev]
+
+    updated = await st.writer.write(tx)
+    if updated is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "agent definition not found")
+    await _audit(
+        st,
+        p.id,
+        Action.AGENT_WRITE,
+        f"agent:{updated.id}",
+        PolicyDecisionKind.ALLOW,
+        "ok",
+        f"{verb}: {updated.name} v{updated.version} -> {target.value}",
+    )
+    return updated
 
 
 class BodyLimitMiddleware:

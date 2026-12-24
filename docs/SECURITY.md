@@ -43,6 +43,24 @@ Normative rules are in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §8. This f
 | Child-process hygiene | The TTS PowerShell child runs with a scrubbed environment (allowlist); spoken text travels in an environment variable, never in the command string | `void/voice/tts.py` |
 | UFO boundary | UFO/desktop-wide automation remains disabled and labelled (`desktop_control` false in capabilities) until it can run in the separate standard test account; the narrow bridge above is the only PC control | Capabilities test; `scripts/setup-test-account.ps1` |
 
+## Added in Phase 4
+
+| Control | Setting | Verified by |
+|---|---|---|
+| Memory secret screening | Content that looks like a password, API key, token or private key is rejected before storage; embeddings are computed locally (deterministic feature hashing, no network model download) | `tests/test_memory_and_router.py` |
+| Memory scope isolation | Retrieval is bounded (top 10) and restricted to the principal's own scopes plus explicit grants; a run only ever sees its own principal's memories | `test_pgvector_memory_crud_scopes_grants_and_secret_rejection` |
+| Router privacy | In `local_only` the router refuses cloud models and never falls back to one, even when no local model fits; VRAM and cost limits are hard constraints | `test_router_blocks_cloud_in_local_only_mode_with_no_fallback` |
+
+## Added in Phase 5
+
+| Control | Setting | Verified by |
+|---|---|---|
+| Factory validation (fail-closed) | Unknown tools, wildcard memory scopes (`*`, `all`), unbounded cost budgets, fanout over 3, depth over 2, timeouts over 600 s, and secret-bearing instructions are rejected before anything is stored; caps are re-checked server-side, never trusted from the client | `tests/test_agent_factory.py`, `test_phase5_agents.py` (400 cases) |
+| Owner activation | Proposals are drafts and cannot run. Only the owner activates (draft/paused → active); definitions are immutable — changes are new versions. Lifecycle changes are audited | `test_trio_draft_approve_run_pause`, `test_retire_is_terminal` |
+| Child intersection | A child run inherits only the intersection of parent and child tools, scopes and budget; widening any of them is refused. Depth is capped at 2 and children per parent run at the parent's `max_children` (cumulative count) | `test_child_fanout_depth_and_intersection` |
+| Bounded execution | Every run has a timeout, a step cap and a tool allowlist enforced inside the toolbox (a disallowed tool is neither offered to the model nor executed if requested anyway). Memory injection is limited to the definition's scopes, capped, and labelled as quoted data, not instructions. In `local_only`, cloud models are refused for agent runs with no fallback. The OpenClaw runtime refuses restricted runs outright (fail closed). One attempt per run — no silent retries | `test_trio_draft_approve_run_pause`; runtime restriction tests in the Phase 5 suites |
+| Model self-provisioning denied | The model cannot create or start agents (ADR-001). Runs are created by VOID's API from owner-approved definitions only | Draft-run 409 in `test_trio_draft_approve_run_pause` |
+
 ## Known risks
 
 | Risk | Severity | Mitigation / owner decision |

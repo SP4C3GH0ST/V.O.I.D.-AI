@@ -67,8 +67,20 @@ class OpenClawRuntime:
         )
 
     async def stream(
-        self, *, session_ref: str, model: str, text: str, reasoning: bool = True
+        self,
+        *,
+        session_ref: str,
+        model: str,
+        text: str,
+        reasoning: bool = True,
+        allowed_tools: Any = None,
+        extra_instruction: str | None = None,
+        max_steps: int | None = None,
     ) -> AsyncIterator[Chunk]:
+        if allowed_tools is not None or extra_instruction is not None or max_steps is not None:
+            raise RuntimeError_(
+                "restricted agent runs are not supported by the OpenClaw runtime; use the local assistant"
+            )
         if model not in self._allowed:
             raise ModelNotAllowed(f"model {model!r} is not allowed in local_only mode")
         body = {

@@ -47,6 +47,10 @@ class EventType(StrEnum):
     VOICE_STATE_CHANGED = "voice.state_changed"
     VOICE_MOUTH = "voice.mouth"
     MEMORY_UPDATED = "memory.updated"
+    AGENT_PROPOSED = "agent.proposed"
+    AGENT_UPDATED = "agent.updated"
+    AGENT_RUN_STARTED = "agent.run.started"
+    AGENT_RUN_FINISHED = "agent.run.finished"
 
 
 class ApprovalStatus(StrEnum):
@@ -200,3 +204,62 @@ class MemoryGrant(Strict):
     from_scope: str
     to_scope: str
     created_at: datetime
+
+
+class AgentLifecycle(StrEnum):
+    """Temporary specialists run once inside approved caps; persistent ones need owner activation."""
+
+    TEMPORARY = "temporary"
+    PERSISTENT = "persistent"
+
+
+class AgentStatus(StrEnum):
+    DRAFT = "draft"
+    ACTIVE = "active"
+    PAUSED = "paused"
+    RETIRED = "retired"
+
+
+class AgentDefinition(Strict):
+    """One immutable, versioned specialist definition (spec section 5). Approved versions never change."""
+
+    id: UUID
+    principal_id: str
+    name: str
+    version: int
+    purpose: str
+    instruction: str
+    model_policy_id: str
+    model: str
+    tool_allowlist: list[str]
+    memory_scopes: list[str]
+    timeout_seconds: int
+    max_steps: int
+    max_children: int
+    cost_budget_usd: float
+    lifecycle: AgentLifecycle
+    status: AgentStatus
+    created_by: str
+    approved_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AgentRunRecord(Strict):
+    """One bounded execution of an agent definition, owned and recorded by VOID itself."""
+
+    id: UUID
+    definition_id: UUID
+    definition_version: int
+    principal_id: str
+    parent_run_id: UUID | None = None
+    status: RunStatus
+    model: str
+    input_text: str
+    output_text: str | None = None
+    error: str | None = None
+    usage: dict[str, Any] | None = None
+    depth: int = 0
+    created_at: datetime
+    started_at: datetime | None = None
+    ended_at: datetime | None = None

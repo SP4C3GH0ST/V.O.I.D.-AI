@@ -133,19 +133,31 @@ def _has_amount(value: Any) -> bool:
 
 
 class Toolbox:
-    """Tools for one turn. Create a new one per message: what it allows depends on that message."""
+    """Tools for one turn. Create a new one per message: what it allows depends on that message.
 
-    def __init__(self, workspace: Path, owner_text: str) -> None:
+    `allowed_tools` narrows the turn further (agent runs): a tool outside the allowlist is neither
+    offered to the model nor executed if the model asks for it anyway.
+    """
+
+    def __init__(self, workspace: Path, owner_text: str, allowed_tools: Any = None) -> None:
         self._workspace = workspace
+        self._allowed: set[str] | None = set(allowed_tools) if allowed_tools is not None else None
         self._screenshot_asked = bool(_WANTS_SCREENSHOT.search(owner_text))
         self._readable = {u.rstrip(".,;:!?") for u in _URL.findall(owner_text)}
 
     def specs(self) -> list[dict[str, Any]]:
-        return [s for name, s in SPECS.items() if name != "take_screenshot" or self._screenshot_asked]
+        return [
+            s
+            for name, s in SPECS.items()
+            if (name != "take_screenshot" or self._screenshot_asked)
+            and (self._allowed is None or name in self._allowed)
+        ]
 
     def run(self, name: str, args: dict[str, Any]) -> ToolResult:
         """Blocking; call from a worker thread. Failures come back as unverified results."""
         try:
+            if self._allowed is not None and name not in self._allowed:
+                raise ToolRefused(f"{name} is not in this agent's tool allowlist")
             match name:
                 case "web_search":
                     return self._search(args)

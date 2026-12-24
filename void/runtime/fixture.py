@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from typing import Any
 
 from void.domain.models import ComponentHealth
 from void.runtime.base import Chunk, Completed, Delta, ModelNotAllowed
@@ -24,7 +25,15 @@ class FixtureRuntime:
         return ComponentHealth(name="runtime", status="ok", detail="fixture runtime: no model is called")
 
     async def stream(
-        self, *, session_ref: str, model: str, text: str, reasoning: bool = True
+        self,
+        *,
+        session_ref: str,
+        model: str,
+        text: str,
+        reasoning: bool = True,
+        allowed_tools: Any = None,
+        extra_instruction: str | None = None,
+        max_steps: int | None = None,
     ) -> AsyncIterator[Chunk]:
         if model not in self._allowed:
             raise ModelNotAllowed(f"model {model!r} is not allowed in local_only mode")

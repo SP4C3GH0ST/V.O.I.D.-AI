@@ -33,6 +33,13 @@ export type MemoryGrant = Schemas["MemoryGrant"];
 export type MemoryCreateIn = Schemas["MemoryCreateIn"];
 export type MemoryPatchIn = Schemas["MemoryPatchIn"];
 export type ModelCatalogOut = Schemas["ModelCatalogOut"];
+export type AgentDefinition = Schemas["AgentDefinition"];
+export type AgentRunRecord = Schemas["AgentRunRecord"];
+export type AgentStatus = Schemas["AgentStatus"];
+export type AgentLifecycle = Schemas["AgentLifecycle"];
+export type AgentProposalIn = Schemas["AgentProposalIn"];
+export type AgentTrioIn = Schemas["AgentTrioIn"];
+export type AgentRunIn = Schemas["AgentRunIn"];
 
 /** Frames sent by `WS /v1/events`. Not part of OpenAPI, which does not describe WebSockets. */
 export type EventFrame =

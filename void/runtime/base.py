@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -62,7 +62,15 @@ class AgentRuntime(Protocol):
     async def health(self) -> ComponentHealth: ...
 
     def stream(
-        self, *, session_ref: str, model: str, text: str, reasoning: bool = True
+        self,
+        *,
+        session_ref: str,
+        model: str,
+        text: str,
+        reasoning: bool = True,
+        allowed_tools: Collection[str] | None = None,
+        extra_instruction: str | None = None,
+        max_steps: int | None = None,
     ) -> AsyncIterator[Chunk]:
         """Yield zero or more `Delta`s then exactly one `Completed`, or raise `RuntimeError_`."""
         ...

@@ -61,6 +61,11 @@ class EventWriter:
         self._bus = bus
         self._lock = asyncio.Lock()
 
+    @property
+    def sm(self) -> async_sessionmaker[AsyncSession]:
+        """Session factory for read-only lookups outside an event-writing transaction."""
+        return self._sm
+
     async def write(self, fn: Callable[[AsyncSession], Awaitable[tuple[T, list[Event]]]]) -> T:
         async with self._lock:
             async with self._sm.begin() as s:
