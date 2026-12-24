@@ -2,7 +2,7 @@
 
 Normative rules are in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §8. This file records what is enforced today and the known gaps.
 
-## Enforced in Phase 1
+## Enforced since Phase 1
 
 | Control | Setting | Verified by |
 |---|---|---|
@@ -21,6 +21,16 @@ Normative rules are in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §8. This f
 | Electron | `sandbox`, `contextIsolation`, no `nodeIntegration`, CSP `connect-src 'none'`, permission requests denied, navigation / `window.open` / webviews blocked, IPC sender checked, inputs validated in main | Code review; manual run |
 | Child process | Gateway runs with a minimal environment in a kill-on-close Job Object | `test_winjob.py`, manual hard-kill check |
 
+## Added in Phase 2
+
+| Control | Setting | Verified by |
+|---|---|---|
+| Global stop | `POST /v1/runs/stop-all` needs `run:cancel`, is audited (scope `runs:*`) and emits `system.stopped`; reachable from the top bar, Ctrl+Shift+S and the tray menu | `test_active_runs_and_stop_all`, UI harness T02 |
+| Audit visibility | `GET /v1/audit` needs the new `audit:read` grant (owner only); summaries stay redacted | `test_active_runs_and_stop_all` |
+| Second window (orb) | Same sandboxed preferences and CSP as the main window; loads only the bundled renderer (`index.html#orb`); IPC sender check accepts only VOID's two windows with the bundled URL | Code review; UI harness orb test |
+| Renderer telemetry | Frame reports validated in main (numeric ranges, printable ASCII, length caps) before logging; no message text in any log | `validate.ts`, code review |
+| UI harness isolation | Runs its own API (port 8775/8776, temp data dir) against `void_test`, never the owner's `void` database; Electron uses a throwaway `--user-data-dir`; fresh token per run | `e2e/harness.ts` |
+
 ## Known risks
 
 | Risk | Severity | Mitigation / owner decision |
@@ -31,6 +41,7 @@ Normative rules are in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §8. This f
 | UFO confirmation depends on the model labelling actions | High | UFO disabled; only in an isolated account/VM with whole-task approval |
 | Local models mis-select tools | Medium | VOID creates workers deterministically; model spawn denied |
 | AIRI default avatars and Live2D/Spine runtimes are not MIT | Legal | Do not ship; original procedural core only |
+| Deleting a chat removes it from VOID's database, but OpenClaw's local session file under `%LOCALAPPDATA%\VOID\openclaw\state` remains | Medium (privacy, local only) | Documented; remove the session file too when session lifecycle is built (Phase 4) |
 | Spike state (`spikes/.openclaw-state`) contains session transcripts of synthetic prompts | Low | Git-ignored; deletable |
 
 ## Reporting

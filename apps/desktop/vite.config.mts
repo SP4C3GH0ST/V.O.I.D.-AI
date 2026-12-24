@@ -8,6 +8,8 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: false,
+    // Loaded from local disk by Electron, so the web-oriented 500 kB warning does not apply.
+    chunkSizeWarningLimit: 2000,
   },
   test: {
     environment: "node",

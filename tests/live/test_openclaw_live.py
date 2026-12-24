@@ -10,8 +10,8 @@ import pytest
 
 from void.runtime.base import Completed, Delta
 from void.runtime.openclaw import OpenClawRuntime
+from void.runtime.prompting import compose, normalize
 from void.runtime.supervisor import GatewaySupervisor
-from void.secrets import ensure_secret
 from void.settings import Settings
 
 pytestmark = pytest.mark.live
@@ -26,7 +26,8 @@ async def gateway(tmp_path_factory: pytest.TempPathFactory) -> AsyncIterator[tup
     except httpx.HTTPError:
         pytest.skip("Ollama is not running")
     settings = Settings(data_dir=Path(tmp_path_factory.mktemp("void-live")))
-    token = ensure_secret("openclaw-gateway-token")
+    # Throwaway: a failing test prints its fixtures, so the owner's stored token must never be one of them.
+    token = secrets.token_hex(32)
     sup = GatewaySupervisor(settings, token)
     _LOG[:] = [sup.log_path]
     rt = OpenClawRuntime(settings.openclaw_base_url, token, settings.allowed_local_models, run_timeout_s=300)
@@ -40,10 +41,11 @@ async def gateway(tmp_path_factory: pytest.TempPathFactory) -> AsyncIterator[tup
         print(f"\ngateway log: {sup.log_path}")
 
 
-async def _reply(rt: OpenClawRuntime, session: str, text: str) -> tuple[str, int]:
+async def _reply(rt: OpenClawRuntime, session: str, text: str, *, reasoning: bool = True) -> tuple[str, int]:
     deltas = 0
     final = ""
-    async for c in rt.stream(session_ref=session, model="ollama/qwen3:8b", text=text):
+    stream = rt.stream(session_ref=session, model="ollama/qwen3:8b", text=text, reasoning=reasoning)
+    async for c in stream:
         if isinstance(c, Delta):
             deltas += 1
         elif isinstance(c, Completed):
@@ -81,6 +83,26 @@ async def test_session_continuity(gateway: tuple[OpenClawRuntime, str]) -> None:
     )
     assert word in same
     assert word not in other
+
+
+@pytest.mark.parametrize("reasoning", [True, False])
+@pytest.mark.parametrize(
+    "prompt", ["hi, how are you?", "Write a three-sentence story about a lighthouse keeper."]
+)
+async def test_repeated_prompt_gets_fresh_replies(
+    gateway: tuple[OpenClawRuntime, str], prompt: str, reasoning: bool
+) -> None:
+    rt, _ = gateway
+    session = f"void-live-{secrets.token_hex(4)}"
+    replies: list[str] = []
+    for _ in range(4):
+        composed, repeated = compose(prompt, [prompt] * len(replies))
+        text, _n = await _reply(rt, session, composed, reasoning=reasoning or repeated)
+        assert "<think>" not in text
+        replies.append(text)
+    print("", *replies, sep="\n * ")
+    assert len({normalize(r) for r in replies}) == len(replies), replies
+    assert not any("how can i assist" in r.lower() or "how can i help" in r.lower() for r in replies)
 
 
 async def test_persona_is_void_and_honest(gateway: tuple[OpenClawRuntime, str]) -> None:

@@ -18,9 +18,12 @@ class Action(StrEnum):
     CONVERSATION_CREATE = "conversation.create"
     CONVERSATION_MESSAGE = "conversation.message"
     CONVERSATION_READ = "conversation.read"
+    CONVERSATION_UPDATE = "conversation.update"
+    CONVERSATION_DELETE = "conversation.delete"
     RUN_READ = "run.read"
     RUN_CANCEL = "run.cancel"
     EVENTS_READ = "events.read"
+    AUDIT_READ = "audit.read"
     TOOL_EXECUTE = "tool.execute"
     FILE_WRITE = "file.write"
 
@@ -49,9 +52,12 @@ PHASE1_OWNER_GRANTS: frozenset[Action] = frozenset(
         Action.CONVERSATION_CREATE,
         Action.CONVERSATION_MESSAGE,
         Action.CONVERSATION_READ,
+        Action.CONVERSATION_UPDATE,
+        Action.CONVERSATION_DELETE,
         Action.RUN_READ,
         Action.RUN_CANCEL,
         Action.EVENTS_READ,
+        Action.AUDIT_READ,
     }
 )
 

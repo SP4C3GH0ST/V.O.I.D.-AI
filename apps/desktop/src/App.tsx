@@ -1,213 +1,152 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import type { Capabilities, Conversation, Health } from "@void/contracts";
-import type { ConnectionState } from "../electron/bridge";
-import { activeRunId, addEvents, foldMessages, type ChatMessage, type EventStore } from "./chat";
+import {
+  Activity as ActivityIcon,
+  Bot,
+  BrainCircuit,
+  FolderKanban,
+  MessageCircle,
+  Settings as SettingsIcon,
+  ShieldCheck,
+  Square,
+  Workflow,
+  Wrench,
+} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { STATUS_LABEL } from "./core/state";
+import { Activity } from "./screens/Activity";
+import { Agents } from "./screens/Agents";
+import { Home } from "./screens/Home";
+import { Settings } from "./screens/Settings";
+import { PLANNED, PlannedScreenView } from "./screens/Unavailable";
+import { useAppearance } from "./settings";
+import { useVoid } from "./useVoid";
 
-const POLL_MS = 5000;
-const MAX_CHARS = 16_000;
+const SCREENS = [
+  { id: "home", label: "Home", icon: MessageCircle },
+  { id: "projects", label: "Projects", icon: FolderKanban },
+  { id: "agents", label: "Agents", icon: Bot },
+  { id: "tools", label: "Tools", icon: Wrench },
+  { id: "workflows", label: "Workflows", icon: Workflow },
+  { id: "memory", label: "Memory", icon: BrainCircuit },
+  { id: "activity", label: "Activity", icon: ActivityIcon },
+  { id: "approvals", label: "Approvals", icon: ShieldCheck },
+  { id: "settings", label: "Settings", icon: SettingsIcon },
+] as const;
+
+type ScreenId = (typeof SCREENS)[number]["id"];
+const LIVE: ReadonlySet<ScreenId> = new Set(["home", "agents", "activity", "settings"]);
 
 export function App() {
-  const [health, setHealth] = useState<Health | null>(null);
-  const [caps, setCaps] = useState<Capabilities | null>(null);
-  const [apiError, setApiError] = useState<string | null>(null);
-  const [connection, setConnection] = useState<ConnectionState>("connecting");
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [store, setStore] = useState<EventStore>(new Map());
-  const [draft, setDraft] = useState("");
-  const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [showCaps, setShowCaps] = useState(false);
+  const state = useVoid();
+  const [appearance, setAppearance] = useAppearance();
+  const [screen, setScreen] = useState<ScreenId>("home");
+  const [orbEnabled, setOrbEnabled] = useState(false);
+  const [stopNotice, setStopNotice] = useState<string | null>(null);
 
-  const refreshStatus = useCallback(async () => {
-    const [h, c] = await Promise.all([window.void.health(), window.void.capabilities()]);
-    if (h.ok) setHealth(h.value);
-    if (c.ok) setCaps(c.value);
-    setApiError(h.ok ? null : h.error);
+  useEffect(() => window.void.onOrb(setOrbEnabled), []);
+  useEffect(() => {
+    document.documentElement.dataset.palette = appearance.palette;
+  }, [appearance.palette]);
+
+  const stopAll = useCallback(async () => {
+    const r = await window.void.stopAll();
+    setStopNotice(r.ok ? `Stopped: ${r.value.cancelled_runs.length} run(s) cancelled` : `Stop failed: ${r.error}`);
+    setTimeout(() => setStopNotice(null), 5000);
   }, []);
 
   useEffect(() => {
-    void refreshStatus();
-    const timer = setInterval(() => void refreshStatus(), POLL_MS);
-    return () => clearInterval(timer);
-  }, [refreshStatus]);
-
-  useEffect(() => {
-    const offEvent = window.void.onEvent((frame) => {
-      if (frame.type === "event") setStore((s) => addEvents(s, [frame.event]));
-    });
-    const offConn = window.void.onConnection(setConnection);
-    return () => {
-      offEvent();
-      offConn();
-    };
-  }, []);
-
-  useEffect(() => {
-    void window.void.listConversations().then((r) => {
-      if (!r.ok) return;
-      setConversations(r.value);
-      setSelected((cur) => cur ?? r.value[0]?.id ?? null);
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!selected) return;
-    void window.void.listEvents(selected).then((r) => {
-      if (r.ok) setStore((s) => addEvents(s, r.value));
-      else setNotice(r.error);
-    });
-  }, [selected]);
-
-  const messages = useMemo(() => foldMessages(selected ? store.get(selected) : undefined), [store, selected]);
-  const runId = activeRunId(messages);
-
-  const newConversation = async () => {
-    const r = await window.void.createConversation();
-    if (!r.ok) return setNotice(r.error);
-    setConversations((cs) => [r.value, ...cs]);
-    setSelected(r.value.id);
-  };
-
-  const send = async (e?: FormEvent) => {
-    e?.preventDefault();
-    const text = draft.trim();
-    if (!text || busy || runId) return;
-    setBusy(true);
-    setNotice(null);
-    let conversationId = selected;
-    if (!conversationId) {
-      const created = await window.void.createConversation();
-      if (!created.ok) {
-        setBusy(false);
-        return setNotice(created.error);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void stopAll();
       }
-      setConversations((cs) => [created.value, ...cs]);
-      setSelected(created.value.id);
-      conversationId = created.value.id;
-    }
-    const r = await window.void.sendMessage(conversationId, text);
-    setBusy(false);
-    if (r.ok) setDraft("");
-    else setNotice(r.error);
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [stopAll]);
+
+  const setOrb = async (enabled: boolean) => {
+    const r = await window.void.setOrb(enabled);
+    if (r.ok) setOrbEnabled(r.value);
   };
 
-  const cancel = async () => {
-    if (!runId) return;
-    const r = await window.void.cancelRun(runId);
-    if (!r.ok) setNotice(r.error);
-  };
-
-  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      void send();
-    }
-  };
-
-  const chatAvailable = caps?.items.find((i) => i.name === "chat")?.available ?? false;
+  const runs = state.core.runs.length;
+  const fixture = state.caps?.runtime_is_fixture ?? false;
 
   return (
-    <div className="shell">
+    <div className="shell" data-status={state.core.status}>
       <header className="topbar">
-        <div className="brand">
+        <div className="brand" title="Virtual Orchestration Intelligence Daemon">
           <span className="mark" aria-hidden />
           <span className="name">V.O.I.D.</span>
-          <span className="tagline">Virtual Orchestration Intelligence Daemon</span>
         </div>
         <div className="status">
-          <StatusPill label="API" state={apiError ? "down" : health ? "ok" : "pending"} />
-          {health?.components.map((c) => (
+          <span className={`state-chip ${state.core.status}`} title={state.core.detail}>
+            {STATUS_LABEL[state.core.status]}
+            {runs > 0 ? ` · ${runs} run${runs === 1 ? "" : "s"}` : ""}
+          </span>
+          <div className="pills">
+            <StatusPill label="API" state={state.apiError ? "down" : state.health ? "ok" : "pending"} />
+          {state.health?.components.map((c) => (
             <StatusPill key={c.name} label={c.name} state={c.status} title={c.detail ?? undefined} />
           ))}
-          <StatusPill label="events" state={connection === "connected" ? "ok" : "degraded"} title={connection} />
-          <button className="ghost" onClick={() => setShowCaps((v) => !v)}>
-            {showCaps ? "Hide" : "Capabilities"}
+          <StatusPill label="events" state={state.connection === "connected" ? "ok" : "degraded"} title={state.connection} />
+          </div>
+          <button className="stop" onClick={() => void stopAll()} title="Cancel every running task (Ctrl+Shift+S)" data-testid="stop-all">
+            <Square size={11} fill="currentColor" aria-hidden />
+            Stop
           </button>
         </div>
       </header>
 
-      {caps?.runtime_is_fixture && (
+      {fixture && (
         <div className="banner fixture" role="status">
           FIXTURE MODE: replies are generated by a test fixture. No model is called.
         </div>
       )}
-      {apiError && (
+      {state.apiError && (
         <div className="banner error" role="alert">
-          {apiError}
+          {state.apiError}. Start V.O.I.D. with scripts\dev.ps1; this window reconnects automatically.
+        </div>
+      )}
+      {stopNotice && (
+        <div className="banner stopped" role="status">
+          {stopNotice}
         </div>
       )}
 
       <div className="body">
-        <aside className="sidebar">
-          <button className="primary wide" onClick={() => void newConversation()}>
-            New conversation
-          </button>
-          <nav className="conversations">
-            {conversations.map((c) => (
-              <button
-                key={c.id}
-                className={c.id === selected ? "conversation active" : "conversation"}
-                onClick={() => setSelected(c.id)}
-              >
-                {new Date(c.created_at).toLocaleString()}
-              </button>
-            ))}
-            {conversations.length === 0 && <p className="muted">No conversations yet.</p>}
-          </nav>
-          {caps && (
-            <footer className="meta">
-              <div>
-                runtime <b>{caps.runtime}</b>
-              </div>
-              <div>
-                model <b>{caps.default_model}</b>
-              </div>
-              <div>
-                privacy <b>{caps.privacy_mode}</b>
-              </div>
-            </footer>
-          )}
-        </aside>
-
-        <main className="chat">
-          {showCaps && caps && <CapabilityPanel caps={caps} />}
-          <section className="messages" aria-live="polite">
-            {messages.length === 0 && <EmptyState available={chatAvailable} />}
-            {messages.map((m) => (
-              <MessageView key={m.key} message={m} />
-            ))}
-            <ScrollAnchor dep={messages} />
-          </section>
-          {notice && (
-            <div className="notice" role="alert">
-              {notice}
-              <button className="ghost small" onClick={() => setNotice(null)}>
-                Dismiss
-              </button>
-            </div>
-          )}
-          <form className="composer" onSubmit={(e) => void send(e)}>
-            <textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={onKey}
-              placeholder={chatAvailable ? "Message V.O.I.D." : "Runtime unavailable; see status above"}
-              maxLength={MAX_CHARS}
-              rows={3}
+        <nav className="rail" aria-label="Screens">
+          {SCREENS.map((s) => (
+            <button
+              key={s.id}
+              className={`rail-item ${screen === s.id ? "active" : ""} ${LIVE.has(s.id) ? "" : "soon"}`}
+              title={LIVE.has(s.id) ? s.label : `${s.label} (not available yet)`}
+              aria-current={screen === s.id ? "page" : undefined}
+              onClick={() => setScreen(s.id)}
+            >
+              <s.icon size={19} strokeWidth={1.75} aria-hidden />
+              {s.label}
+              {!LIVE.has(s.id) && <span className="sr-only"> (not available yet)</span>}
+            </button>
+          ))}
+        </nav>
+        <main className="outlet">
+          {/* Stays mounted so the open chat, drafts and scroll positions survive a visit to another screen. */}
+          <Home state={state} appearance={appearance} visible={screen === "home"} />
+          {screen === "agents" && <Agents state={state} />}
+          {screen === "activity" && <Activity state={state} />}
+          {screen === "settings" && (
+            <Settings
+              state={state}
+              appearance={appearance}
+              setAppearance={setAppearance}
+              orbEnabled={orbEnabled}
+              setOrb={(v) => void setOrb(v)}
             />
-            <div className="actions">
-              {runId ? (
-                <button type="button" className="danger" onClick={() => void cancel()}>
-                  Stop
-                </button>
-              ) : (
-                <button type="submit" className="primary" disabled={!draft.trim() || busy}>
-                  Send
-                </button>
-              )}
-            </div>
-          </form>
+          )}
+          {(screen === "projects" || screen === "tools" || screen === "workflows" || screen === "memory" || screen === "approvals") && (
+            <PlannedScreenView screen={PLANNED[screen]} />
+          )}
         </main>
       </div>
     </div>
@@ -217,58 +156,9 @@ export function App() {
 function StatusPill({ label, state, title }: { label: string; state: string; title?: string }) {
   return (
     <span className={`pill ${state}`} title={title ?? state}>
-      <span className="dot" />
+      <span className="dot" aria-hidden />
       {label}
+      <span className="sr-only">: {state}</span>
     </span>
   );
-}
-
-function MessageView({ message }: { message: ChatMessage }) {
-  const pending = message.role === "assistant" && !message.text && message.status !== "failed";
-  return (
-    <article className={`message ${message.role}`}>
-      <div className="bubble">
-        {pending ? <span className="typing">thinking...</span> : message.text}
-        {message.status && message.status !== "succeeded" && message.role === "assistant" && (
-          <div className={`run-status ${message.status}`}>
-            {message.status}
-            {message.error ? `: ${message.error}` : ""}
-          </div>
-        )}
-      </div>
-    </article>
-  );
-}
-
-function EmptyState({ available }: { available: boolean }) {
-  return (
-    <div className="empty">
-      <div className="orb" aria-hidden />
-      <h1>V.O.I.D.</h1>
-      <p className="muted">
-        {available ? "Local model ready. Everything stays on this machine." : "Waiting for the local runtime..."}
-      </p>
-    </div>
-  );
-}
-
-function CapabilityPanel({ caps }: { caps: Capabilities }) {
-  return (
-    <section className="caps">
-      {caps.items.map((i) => (
-        <div key={i.name} className={i.available ? "cap on" : "cap off"}>
-          <b>{i.name.replace("_", " ")}</b>
-          <span>{i.available ? "available" : (i.reason ?? "unavailable")}</span>
-        </div>
-      ))}
-    </section>
-  );
-}
-
-function ScrollAnchor({ dep }: { dep: unknown }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    void ref.current?.scrollIntoView({ block: "end" });
-  }, [dep]);
-  return <div ref={ref} />;
 }

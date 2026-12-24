@@ -20,7 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from services.api.events import EventBus, EventWriter, SubscriberOverflow
-from services.api.runs import ACTOR_VOID, RunCapacity, RunConflict, RunManager
+from services.api.runs import ACTOR_VOID, ConversationGone, RunCapacity, RunConflict, RunManager
 from void.domain.models import (
     AuditRecord,
     Capabilities,
@@ -58,14 +58,26 @@ class MessageIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1)
     model: str | None = None
+    reasoning: bool = True
+
+
+class ConversationPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    pinned: bool | None = None
 
 
 class SubmitOut(BaseModel):
     run: Run
+    conversation: Conversation
 
 
 class EventHead(BaseModel):
     seq: int
+
+
+class StopOut(BaseModel):
+    cancelled_runs: list[UUID]
 
 
 @dataclass
@@ -321,14 +333,14 @@ def _routes(app: FastAPI) -> None:
                 Capability(
                     name="agents",
                     available=False,
-                    reason="agent team arrives in Phase 5; orbiting agent visual in Phase 2",
+                    reason="agent team arrives in Phase 5",
                 ),
                 Capability(name="desktop_control", available=False, reason="disabled (ENABLE_UFO=false)"),
                 Capability(name="voice", available=False, reason="arrives in Phase 3"),
                 Capability(
                     name="avatar",
                     available=False,
-                    reason="3D neural core arrives in Phase 2; talking face in Phase 9",
+                    reason="talking face arrives in Phase 9",
                 ),
                 Capability(name="remote_access", available=False, reason="arrives in Phase 8"),
             ],
@@ -357,9 +369,10 @@ def _routes(app: FastAPI) -> None:
         request: Request,
         p: Annotated[Principal, Depends(authorize(Action.CONVERSATION_READ))],
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        q: Annotated[str | None, Query(max_length=200)] = None,
     ) -> list[Conversation]:
         async with _state(request).sm() as s:
-            return await repo.list_conversations(s, p.id, limit)
+            return await repo.list_conversations(s, p.id, limit, q.strip() if q else None)
 
     @app.get("/v1/conversations/{conversation_id}", response_model=Conversation)
     async def get_conversation(
@@ -368,6 +381,68 @@ def _routes(app: FastAPI) -> None:
         p: Annotated[Principal, Depends(authorize(Action.CONVERSATION_READ))],
     ) -> Conversation:
         return await _owned_conversation(_state(request), conversation_id, p)
+
+    @app.patch("/v1/conversations/{conversation_id}", response_model=Conversation)
+    async def update_conversation(
+        request: Request,
+        conversation_id: UUID,
+        body: ConversationPatch,
+        p: Annotated[Principal, Depends(authorize(Action.CONVERSATION_UPDATE))],
+    ) -> Conversation:
+        st = _state(request)
+        await _owned_conversation(st, conversation_id, p)
+        async with st.sm.begin() as s:
+            conv = await repo.update_conversation(s, conversation_id, title=body.title, pinned=body.pinned)
+        if conv is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found")
+        await _audit(
+            st,
+            p.id,
+            Action.CONVERSATION_UPDATE,
+            f"conversation:{conversation_id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"changed: {', '.join(sorted(body.model_fields_set)) or 'nothing'}",
+        )
+        return conv
+
+    @app.delete("/v1/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+    async def delete_conversation(
+        request: Request,
+        conversation_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.CONVERSATION_DELETE))],
+    ) -> None:
+        st = _state(request)
+        await _owned_conversation(st, conversation_id, p)
+        async with st.sm.begin() as s:
+            # Lock first, so a message submitted at the same moment either blocks the delete or gets a 404.
+            await repo.update_conversation(s, conversation_id)
+            if await repo.active_run_for_conversation(s, conversation_id) is not None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "stop the reply before deleting this conversation"
+                )
+            await repo.delete_conversation(s, conversation_id)
+        await _audit(
+            st,
+            p.id,
+            Action.CONVERSATION_DELETE,
+            f"conversation:{conversation_id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            "conversation deleted with its runs and events",
+        )
+
+    @app.get("/v1/conversations/{conversation_id}/history", response_model=list[Event])
+    async def conversation_history(
+        request: Request,
+        conversation_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.CONVERSATION_READ))],
+        limit: Annotated[int, Query(ge=1, le=5000)] = 2000,
+    ) -> list[Event]:
+        st = _state(request)
+        await _owned_conversation(st, conversation_id, p)
+        async with st.sm() as s:
+            return await repo.conversation_history(s, conversation_id, limit)
 
     @app.post(
         "/v1/conversations/{conversation_id}/messages",
@@ -400,7 +475,9 @@ def _routes(app: FastAPI) -> None:
         if len(body.text) > st.settings.max_message_chars:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "message too long")
         try:
-            run = await st.runs.submit(conv, p.id, body.text, model)
+            run, conv = await st.runs.submit(conv, p.id, body.text, model, reasoning=body.reasoning)
+        except ConversationGone:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found") from None
         except RunConflict:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "a run is already active in this conversation"
@@ -414,9 +491,33 @@ def _routes(app: FastAPI) -> None:
             scope,
             PolicyDecisionKind.ALLOW,
             "ok",
-            f"run {run.id} queued ({len(body.text)} chars, {model})",
+            f"run {run.id} queued ({len(body.text)} chars, {model}, reasoning={body.reasoning})",
         )
-        return SubmitOut(run=run)
+        return SubmitOut(run=run, conversation=conv)
+
+    @app.get("/v1/runs", response_model=list[Run])
+    async def list_active_runs(
+        request: Request, p: Annotated[Principal, Depends(authorize(Action.RUN_READ))]
+    ) -> list[Run]:
+        async with _state(request).sm() as s:
+            return await repo.list_active_runs(s, p.id)
+
+    @app.post("/v1/runs/stop-all", response_model=StopOut, status_code=status.HTTP_202_ACCEPTED)
+    async def stop_all_runs(
+        request: Request, p: Annotated[Principal, Depends(authorize(Action.RUN_CANCEL))]
+    ) -> StopOut:
+        st = _state(request)
+        stopped = await st.runs.stop_all(p.id)
+        await _audit(
+            st,
+            p.id,
+            Action.RUN_CANCEL,
+            "runs:*",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"stop: {len(stopped)} run(s)",
+        )
+        return StopOut(cancelled_runs=stopped)
 
     @app.get("/v1/runs/{run_id}", response_model=Run)
     async def get_run(
@@ -454,6 +555,15 @@ def _routes(app: FastAPI) -> None:
     ) -> list[Event]:
         async with _state(request).sm() as s:
             return await repo.events_since(s, since, conversation_id=conversation_id, limit=limit)
+
+    @app.get("/v1/audit", response_model=list[AuditRecord])
+    async def list_audit(
+        request: Request,
+        _: Annotated[Principal, Depends(authorize(Action.AUDIT_READ))],
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ) -> list[AuditRecord]:
+        async with _state(request).sm() as s:
+            return await repo.list_audit(s, limit)
 
     @app.get("/v1/events/head", response_model=EventHead)
     async def events_head(

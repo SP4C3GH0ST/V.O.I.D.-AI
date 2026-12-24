@@ -29,14 +29,31 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1
 #   -Fixture  labelled echo runtime, no model (window shows FIXTURE MODE)
 #   -NoBuild  skip rebuilding the desktop
 
-# Checks: lint, types, unit + integration tests, desktop tests (-Live adds real OpenClaw/Ollama tests)
-powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\test.ps1 -Live
+# Checks: lint, types, unit + integration tests, desktop tests
+#   -Live  real OpenClaw/Ollama tests
+#   -Ui    desktop UI harness (Playwright + Electron, fixture runtime, void_test database); opens
+#          windows for about a minute, leave them alone; screenshots in apps\desktop\test-results\screens
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\test.ps1 -Live -Ui
+
+# T22 performance measurement (needs Ollama with qwen3:8b; about 4 minutes; results in
+# apps\desktop\test-results\t22.json). Runs its own API on 8776 and gateway on 18789.
+cd apps\desktop; $env:VOID_LIVE = '1'; npx playwright test t22; Remove-Item Env:VOID_LIVE
 ```
+
+## Using the desktop (Phase 2)
+
+- **Stop:** the red Stop button in the top bar, **Ctrl+Shift+S** anywhere in the window, or "Stop all runs" in the tray menu cancels every active run. The core shows STOPPED for a few seconds.
+- **Neural core states:** IDLE (slow sway), QUEUED (pulses between API and database), EXECUTING (pulses along the routes in use; one orbiting light per active run, listed under the brain), ERROR (red), STOPPED (grey, almost still), DISCONNECTED (grey; the API or event stream is down). Listening, speaking and approval states arrive with voice and approvals in Phase 3.
+- **Tray:** left-click shows the window; the menu has Show, Ambient orb, Stop all runs and Quit. Closing the main window quits V.O.I.D.
+- **Brain tile** (Home, top right): drag to turn, scroll to zoom, double-click to reset; arrow keys, + and - work when it has focus. Hover or click a region for what it is. Below it: active runs (click to open the chat, square to stop) and the state of each part.
+- **Ambient orb:** Settings → Ambient orb (or the tray menu). A 220 px always-on-top core in the bottom-right corner; drag it anywhere; hover for Open and Hide.
+- **Appearance** (Settings, saved per Windows user): 3D on/off, motion (follow Windows / reduced / full), 30 or 60 fps cap, low-power core during runs (default on: 30 fps and half the particles while the model works), colour (cyan or amber), intensity.
+- **Diagnostics** (Settings): health of each component, event stream state, measured core frame rate, GPU, log folder. Every 10 s the core also writes a `frames ...` line to `desktop.log`.
 
 What `dev.ps1` does, in order:
 
 1. Stops processes left by a previous session that died (only PIDs recorded in `%LOCALAPPDATA%\VOID\run\dev.json` that are still VOID's).
-2. Starts the Postgres container if it is not healthy.
+2. Starts the Postgres container if it is not healthy, then applies any pending database migrations (`alembic upgrade head`).
 3. Builds the desktop shell (unless `-NoBuild`).
 4. Generates a fresh 256-bit owner token for this launch.
 5. Starts the API hidden, waits for `GET /healthz`. The API writes the OpenClaw config and persona files, starts the gateway in a kill-on-close job and waits for its readiness probe in the background; until then the window shows the runtime as starting or degraded.
@@ -56,6 +73,9 @@ Ollama must already be running (tray app) with `qwen3:8b` pulled.
 | Database unreachable | Docker Desktop not running | Start Docker Desktop, rerun `dev.ps1` |
 | Blank or broken window | Renderer error | Read `%LOCALAPPDATA%\VOID\logs\desktop.log` |
 | Model claims abilities it does not have | Persona files replaced by hand | Restart; VOID rewrites them at every start |
+| Core area is empty, caption shows "3D view unavailable" | WebGL could not start (driver or remote session) | Status still shows as text; turn 3D off in Settings to hide the message; update the GPU driver |
+| Core looks dim | Intensity set low or amber palette on a dim monitor | Settings → Visual intensity |
+| UI harness fails while you use the PC | Its windows are visible and real; clicks or covering them change the result | Rerun without touching the windows |
 
 ## Logs and runtime data (Phase 1)
 

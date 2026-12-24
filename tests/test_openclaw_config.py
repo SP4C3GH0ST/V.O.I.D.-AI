@@ -17,7 +17,12 @@ def _settings(tmp_path: Path, **kw: object) -> Settings:
 def test_only_ollama_provider_on_loopback(tmp_path: Path) -> None:
     cfg = build_config(_settings(tmp_path))
     providers = cfg["models"]["providers"]
-    assert list(providers) == ["ollama"]
+    assert list(providers) == ["ollama", "ollama-quick"]
+    for p in providers.values():
+        assert p["api"] == "ollama" and p["baseUrl"] == "http://127.0.0.1:11434"
+        assert all(m["compat"]["supportsTools"] is False for m in p["models"])
+    assert all(m["reasoning"] is True for m in providers["ollama"]["models"])
+    assert all(m["reasoning"] is False for m in providers["ollama-quick"]["models"])
     assert providers["ollama"]["baseUrl"] == "http://127.0.0.1:11434"
     assert [m["id"] for m in providers["ollama"]["models"]] == ["qwen3:8b", "qwen3:14b"]
     assert all(m["compat"]["supportsTools"] is False for m in providers["ollama"]["models"])

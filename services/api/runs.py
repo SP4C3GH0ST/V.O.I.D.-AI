@@ -14,6 +14,7 @@ from services.api.events import EventWriter
 from void.domain.models import Conversation, Event, EventType, Run, RunStatus
 from void.persistence import repo
 from void.runtime.base import AgentRuntime, Completed, Delta, RuntimeError_, RuntimeUnavailable
+from void.runtime.prompting import compose, title_from
 
 log = logging.getLogger("void.runs")
 
@@ -28,6 +29,10 @@ class RunConflict(Exception):
 
 
 class RunCapacity(Exception):
+    pass
+
+
+class ConversationGone(Exception):
     pass
 
 
@@ -46,13 +51,22 @@ class RunManager:
     def active(self) -> int:
         return len(self._tasks)
 
-    async def submit(self, conversation: Conversation, actor: str, text: str, model: str) -> Run:
+    async def submit(
+        self, conversation: Conversation, actor: str, text: str, model: str, *, reasoning: bool = True
+    ) -> tuple[Run, Conversation]:
         if len(self._tasks) >= self._max:
             raise RunCapacity
 
-        async def tx(s: AsyncSession) -> tuple[Run, list[Event]]:
+        async def tx(s: AsyncSession) -> tuple[tuple[Run, Conversation, str, bool], list[Event]]:
+            # The row lock also serialises this against deletion of the conversation.
+            conv = await repo.touch_conversation(s, conversation.id, title_from(text))
+            if conv is None:
+                raise ConversationGone
             if await repo.active_run_for_conversation(s, conversation.id) is not None:
                 raise RunConflict
+            prompt, repeated = compose(text, await repo.user_messages(s, conversation.id))
+            # Without reasoning qwen3 often copies its earlier reply word for word, so a repeat always reasons.
+            reasons = reasoning or repeated
             run = await repo.create_run(s, conversation.id, model, self._runtime.name)
             submitted = await repo.append_event(
                 s,
@@ -61,18 +75,18 @@ class RunManager:
                 conversation_id=conversation.id,
                 run_id=run.id,
                 correlation_id=run.id,
-                payload={"text": text, "model": model},
+                payload={"text": text, "model": model, "reasoning": reasons},
             )
             state = await _state_event(s, run, RunStatus.QUEUED)
-            return run, [submitted, state]
+            return (run, conv, prompt, reasons), [submitted, state]
 
-        run = await self._writer.write(tx)
+        run, conv, prompt, reasons = await self._writer.write(tx)
         task = asyncio.create_task(
-            self._execute(run, conversation.runtime_session_ref, text), name=f"run-{run.id}"
+            self._execute(run, conv.runtime_session_ref, prompt, reasons), name=f"run-{run.id}"
         )
         self._tasks[run.id] = task
         task.add_done_callback(lambda t: self._on_done(run, t))
-        return run
+        return run, conv
 
     def _on_done(self, run: Run, task: asyncio.Task[None]) -> None:
         self._tasks.pop(run.id, None)
@@ -89,6 +103,27 @@ class RunManager:
         task.cancel()
         return True
 
+    async def stop_all(self, actor: str) -> list[UUID]:
+        """Cancel every executing run, wait for their final events, then record one `system.stopped` event."""
+        tasks = dict(self._tasks)
+        for t in tasks.values():
+            t.cancel()
+        await asyncio.gather(*tasks.values(), return_exceptions=True)
+        await asyncio.gather(*list(self._finalizers), return_exceptions=True)
+        stopped = list(tasks)
+
+        async def tx(s: AsyncSession) -> tuple[None, list[Event]]:
+            e = await repo.append_event(
+                s,
+                EventType.SYSTEM_STOPPED,
+                actor=actor,
+                payload={"cancelled_runs": [str(r) for r in stopped]},
+            )
+            return None, [e]
+
+        await self._writer.write(tx)
+        return stopped
+
     async def shutdown(self) -> None:
         tasks = list(self._tasks.values())
         for t in tasks:
@@ -96,7 +131,7 @@ class RunManager:
         await asyncio.gather(*tasks, return_exceptions=True)
         await asyncio.gather(*list(self._finalizers), return_exceptions=True)
 
-    async def _execute(self, run: Run, session_ref: str, text: str) -> None:
+    async def _execute(self, run: Run, session_ref: str, prompt: str, reasoning: bool) -> None:
         buffer: list[str] = []
         last_flush = time.monotonic()
 
@@ -125,7 +160,10 @@ class RunManager:
         try:
             await self._transition(run, RunStatus.RUNNING)
             async with asyncio.timeout(self._timeout):
-                async for chunk in self._runtime.stream(session_ref=session_ref, model=run.model, text=text):
+                stream = self._runtime.stream(
+                    session_ref=session_ref, model=run.model, text=prompt, reasoning=reasoning
+                )
+                async for chunk in stream:
                     if isinstance(chunk, Delta):
                         buffer.append(chunk.text)
                         if (

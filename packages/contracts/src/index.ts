@@ -7,6 +7,7 @@ export type ComponentHealth = Schemas["ComponentHealth"];
 export type Capabilities = Schemas["Capabilities"];
 export type Capability = Schemas["Capability"];
 export type Conversation = Schemas["Conversation"];
+export type ConversationPatch = Schemas["ConversationPatch"];
 export type Run = Schemas["Run"];
 export type RunStatus = Schemas["RunStatus"];
 export type VoidEvent = Schemas["Event"];
@@ -14,6 +15,8 @@ export type EventType = Schemas["EventType"];
 export type SubmitOut = Schemas["SubmitOut"];
 export type MessageIn = Schemas["MessageIn"];
 export type EventHead = Schemas["EventHead"];
+export type StopOut = Schemas["StopOut"];
+export type AuditRecord = Schemas["AuditRecord"];
 
 /** Frames sent by `WS /v1/events`. Not part of OpenAPI, which does not describe WebSockets. */
 export type EventFrame =

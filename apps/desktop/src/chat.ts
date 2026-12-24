@@ -9,6 +9,11 @@ export interface ChatMessage {
   runId: string | null;
   status?: MessageStatus;
   error?: string;
+  /** Assistant replies: which model answered, whether it reasoned first, and when the run began and ended. */
+  model?: string;
+  reasoning?: boolean;
+  startedAt?: number;
+  endedAt?: number;
 }
 
 /** Events per conversation keyed by seq: duplicates collapse and late history merges in order. */
@@ -42,7 +47,16 @@ export function foldMessages(events: ReadonlyMap<number, VoidEvent> | undefined)
       case "conversation.user_submitted": {
         messages.push({ key: e.id, role: "user", text: String(p.text ?? ""), runId });
         if (runId) {
-          const reply: ChatMessage = { key: `reply-${runId}`, role: "assistant", text: "", runId, status: "queued" };
+          const reply: ChatMessage = {
+            key: `reply-${runId}`,
+            role: "assistant",
+            text: "",
+            runId,
+            status: "queued",
+            startedAt: Date.parse(e.timestamp),
+            ...(typeof p.model === "string" ? { model: p.model } : {}),
+            ...(typeof p.reasoning === "boolean" ? { reasoning: p.reasoning } : {}),
+          };
           assistant.set(runId, reply);
           messages.push(reply);
         }
@@ -66,6 +80,7 @@ export function foldMessages(events: ReadonlyMap<number, VoidEvent> | undefined)
         const status = String(p.status) as RunStatus;
         if (reply && !(status === "running" && reply.status === "streaming")) reply.status = status;
         if (reply && typeof p.error === "string") reply.error = p.error;
+        if (reply && TERMINAL.has(status)) reply.endedAt = Date.parse(e.timestamp);
         break;
       }
       case "system.degraded": {
@@ -83,4 +98,19 @@ export function activeRunId(messages: readonly ChatMessage[]): string | null {
     if (m?.role === "assistant" && m.runId && m.status && !TERMINAL.has(m.status)) return m.runId;
   }
   return null;
+}
+
+/** Drop a deleted conversation's events. */
+export function removeConversation(store: EventStore, conversationId: string): EventStore {
+  if (!store.has(conversationId)) return store;
+  const next = new Map(store);
+  next.delete(conversationId);
+  return next;
+}
+
+export function toMarkdown(title: string, messages: readonly ChatMessage[]): string {
+  const turns = messages
+    .filter((m) => m.role !== "system" && m.text)
+    .map((m) => `**${m.role === "user" ? "You" : "V.O.I.D."}**\n\n${m.text}`);
+  return [`# ${title}`, ...turns].join("\n\n") + "\n";
 }

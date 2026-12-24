@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, ClassVar
 from uuid import UUID
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, Index, String, Text
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, Index, String, Text, false
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -24,7 +24,10 @@ class ConversationRow(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True)
     principal_id: Mapped[str] = mapped_column(String(128))
     runtime_session_ref: Mapped[str] = mapped_column(String(256), unique=True)
+    title: Mapped[str | None] = mapped_column(String(120))
+    pinned: Mapped[bool] = mapped_column(server_default=false())
     created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
 
 
 class RunRow(Base):

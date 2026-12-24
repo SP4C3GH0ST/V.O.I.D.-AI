@@ -16,6 +16,19 @@ from void.settings import Settings
 
 TOKEN_ENV = "OPENCLAW_GATEWAY_TOKEN"  # noqa: S105
 CONTEXT_TOKENS = 32768
+# The same local Ollama under a second provider id, with reasoning off. OpenClaw fixes reasoning per model
+# entry, so this is how one chat can switch between reasoning and quick replies.
+QUICK_PROVIDER = "ollama-quick"
+
+# qwen3 tends to copy its previous reply from the chat history, above all with reasoning off. A penalty that
+# reaches back over earlier replies helps; `void.runtime.prompting` handles repeated prompts.
+SAMPLING: dict[str, float | int] = {
+    "temperature": 0.8,
+    "top_p": 0.9,
+    "top_k": 40,
+    "repeat_penalty": 1.1,
+    "repeat_last_n": 1024,
+}
 
 DENIED_PLUGINS = ("skill-workshop", "memory-core", "github")
 
@@ -46,8 +59,27 @@ DENIED_TOOLS = (
 )
 
 
+def _provider(settings: Settings, *, reasoning: bool) -> dict[str, Any]:
+    return {
+        "baseUrl": settings.ollama_base_url,
+        "apiKey": "ollama-local",
+        "api": "ollama",
+        "timeoutSeconds": int(settings.run_timeout_s),
+        "models": [
+            {
+                "id": m,
+                "name": m,
+                "reasoning": reasoning,
+                "contextTokens": CONTEXT_TOKENS,
+                "params": {"num_ctx": CONTEXT_TOKENS, "keep_alive": "30m", **SAMPLING},
+                "compat": {"supportsTools": False},
+            }
+            for m in (name.removeprefix("ollama/") for name in settings.allowed_local_models)
+        ],
+    }
+
+
 def build_config(settings: Settings) -> dict[str, Any]:
-    models = [m.removeprefix("ollama/") for m in settings.allowed_local_models]
     return {
         "gateway": {
             "mode": "local",
@@ -71,27 +103,14 @@ def build_config(settings: Settings) -> dict[str, Any]:
         "models": {
             "catalogRefresh": {"enabled": False},
             "providers": {
-                "ollama": {
-                    "baseUrl": settings.ollama_base_url,
-                    "apiKey": "ollama-local",
-                    "api": "ollama",
-                    "timeoutSeconds": int(settings.run_timeout_s),
-                    "models": [
-                        {
-                            "id": m,
-                            "name": m,
-                            "contextTokens": CONTEXT_TOKENS,
-                            "params": {"num_ctx": CONTEXT_TOKENS, "keep_alive": "15m"},
-                            "compat": {"supportsTools": False},
-                        }
-                        for m in models
-                    ],
-                }
+                "ollama": _provider(settings, reasoning=True),
+                QUICK_PROVIDER: _provider(settings, reasoning=False),
             },
         },
         "agents": {
             "defaults": {
                 "model": {"primary": settings.default_model},
+                "thinkingDefault": "medium",
                 "workspace": str(settings.openclaw_workspace_dir),
                 # VOID writes its own persona files (void.runtime.persona); OpenClaw's templates are not seeded.
                 "skipBootstrap": True,

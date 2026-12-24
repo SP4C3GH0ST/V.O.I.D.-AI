@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { VoidEvent } from "@void/contracts";
-import { activeRunId, addEvents, foldMessages, type EventStore } from "./chat";
+import { activeRunId, addEvents, foldMessages, removeConversation, toMarkdown, type EventStore } from "./chat";
 
 const CONV = "11111111-1111-1111-1111-111111111111";
 const RUN = "22222222-2222-2222-2222-222222222222";
@@ -63,6 +63,31 @@ describe("chat event folding", () => {
   it("keeps an unchanged store identity when nothing is new", () => {
     const store = addEvents(new Map(), RUN_EVENTS);
     expect(addEvents(store, RUN_EVENTS)).toBe(store);
+  });
+
+  it("rebuilds a finished reply from history without its deltas", () => {
+    const history = RUN_EVENTS.filter((e) => e.type !== "model.stream.delta");
+    expect(foldMessages(addEvents(new Map(), history).get(CONV))[1]).toMatchObject({ text: "Hello", status: "succeeded" });
+  });
+
+  it("records the model and duration", () => {
+    const end = { ...RUN_EVENTS[6]!, timestamp: "2026-12-24T00:00:04Z" };
+    const reply = foldMessages(addEvents(new Map(), [...RUN_EVENTS.slice(0, 6), end]).get(CONV))[1];
+    expect(reply?.model).toBe("ollama/qwen3:8b");
+    expect(reply!.endedAt! - reply!.startedAt!).toBe(4000);
+  });
+
+  it("events of one conversation leave another conversation's events untouched", () => {
+    const before = addEvents(new Map(), RUN_EVENTS);
+    const other = { ...ev(9, "model.stream.delta", { delta: "x" }), conversation_id: "33333333-3333-3333-3333-333333333333" };
+    expect(addEvents(before, [other]).get(CONV)).toBe(before.get(CONV));
+  });
+
+  it("exports Markdown and removes a conversation", () => {
+    const store = addEvents(new Map(), RUN_EVENTS);
+    expect(toMarkdown("T", foldMessages(store.get(CONV)))).toBe("# T\n\n**You**\n\nhi\n\n**V.O.I.D.**\n\nHello\n");
+    expect(removeConversation(store, CONV).size).toBe(0);
+    expect(removeConversation(store, "nope")).toBe(store);
   });
 
   it("reports the active run and a failure reason", () => {

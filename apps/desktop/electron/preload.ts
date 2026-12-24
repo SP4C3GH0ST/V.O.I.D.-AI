@@ -11,13 +11,27 @@ function subscribe<T>(channel: string, listener: (value: T) => void): () => void
 const bridge: VoidBridge = {
   health: () => ipcRenderer.invoke(CHANNELS.health),
   capabilities: () => ipcRenderer.invoke(CHANNELS.capabilities),
-  listConversations: () => ipcRenderer.invoke(CHANNELS.listConversations),
+  listConversations: (query) => ipcRenderer.invoke(CHANNELS.listConversations, query),
   createConversation: () => ipcRenderer.invoke(CHANNELS.createConversation),
-  listEvents: (conversationId) => ipcRenderer.invoke(CHANNELS.listEvents, conversationId),
-  sendMessage: (conversationId, text) => ipcRenderer.invoke(CHANNELS.sendMessage, conversationId, text),
+  updateConversation: (conversationId, patch) => ipcRenderer.invoke(CHANNELS.updateConversation, conversationId, patch),
+  deleteConversation: (conversationId) => ipcRenderer.invoke(CHANNELS.deleteConversation, conversationId),
+  history: (conversationId) => ipcRenderer.invoke(CHANNELS.history, conversationId),
+  recentEvents: () => ipcRenderer.invoke(CHANNELS.recentEvents),
+  sendMessage: (conversationId, text, options) =>
+    ipcRenderer.invoke(CHANNELS.sendMessage, conversationId, text, options),
+  copyText: (text) => ipcRenderer.invoke(CHANNELS.copyText, text),
   cancelRun: (runId) => ipcRenderer.invoke(CHANNELS.cancelRun, runId),
+  activeRuns: () => ipcRenderer.invoke(CHANNELS.activeRuns),
+  stopAll: () => ipcRenderer.invoke(CHANNELS.stopAll),
+  audit: () => ipcRenderer.invoke(CHANNELS.audit),
+  reportFrames: (report) => ipcRenderer.invoke(CHANNELS.reportFrames, report),
+  shellInfo: () => ipcRenderer.invoke(CHANNELS.shellInfo),
+  setOrb: (enabled) => ipcRenderer.invoke(CHANNELS.setOrb, enabled),
+  showMain: () => ipcRenderer.invoke(CHANNELS.showMain),
+  connectionState: () => ipcRenderer.invoke(CHANNELS.connectionState),
   onEvent: (listener) => subscribe<EventFrame>(CHANNELS.event, listener),
   onConnection: (listener) => subscribe<ConnectionState>(CHANNELS.connection, listener),
+  onOrb: (listener) => subscribe<boolean>(CHANNELS.orb, listener),
 };
 
 contextBridge.exposeInMainWorld("void", bridge);

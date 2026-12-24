@@ -35,6 +35,8 @@ dist/
 dist-electron/
 .vite/
 *.tsbuildinfo
+test-results/
+playwright-report/
 
 # Logs
 logs/

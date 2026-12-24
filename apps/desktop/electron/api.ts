@@ -12,7 +12,7 @@ export class ApiClient {
     private readonly token: string,
   ) {}
 
-  async request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<BridgeResult<T>> {
+  async request<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<BridgeResult<T>> {
     let response: Response;
     try {
       response = await fetch(new URL(path, this.base), {

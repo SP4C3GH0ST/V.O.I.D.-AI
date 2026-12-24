@@ -1,10 +1,33 @@
-import { app, BrowserWindow, ipcMain, Menu, session, shell, type IpcMainInvokeEvent } from "electron";
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  ipcMain,
+  Menu,
+  nativeImage,
+  screen,
+  session,
+  shell,
+  Tray,
+  type IpcMainInvokeEvent,
+} from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { ApiClient, EventStream } from "./api";
-import { CHANNELS, type BridgeResult } from "./bridge";
-import { InvalidInput, loopbackUrl, messageText, uuid } from "./validate";
+import { CHANNELS, RECENT_EVENTS, type BridgeResult, type ConnectionState } from "./bridge";
+import {
+  bool,
+  conversationPatch,
+  copyText,
+  frameReport,
+  InvalidInput,
+  loopbackUrl,
+  messageText,
+  searchQuery,
+  sendOptions,
+  uuid,
+} from "./validate";
 
 // The token arrives from scripts/dev.ps1 and is removed from the environment so no child process inherits it.
 const token = process.env.VOID_API_TOKEN ?? "";
@@ -13,23 +36,30 @@ const apiBase = loopbackUrl(process.env.VOID_API_URL ?? "http://127.0.0.1:8765")
 
 const rendererIndex = path.join(__dirname, "..", "dist", "index.html");
 const rendererUrl = pathToFileURL(rendererIndex).href;
+const assets = path.join(__dirname, "..", "assets");
 
-const logFile = path.join(process.env.LOCALAPPDATA ?? app.getPath("userData"), "VOID", "logs", "desktop.log");
+const logDir = path.join(process.env.LOCALAPPDATA ?? app.getPath("userData"), "VOID", "logs");
+const logFile = path.join(logDir, "desktop.log");
 
 /** Windows GUI processes have no console, so diagnostics go to a file. Never log tokens or message text. */
 function log(line: string): void {
   try {
-    fs.mkdirSync(path.dirname(logFile), { recursive: true });
-    fs.appendFileSync(logFile, `${new Date().toISOString()} ${line}\n`);
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.appendFileSync(logFile, `${new Date().toISOString()} [${process.pid}] ${line}\n`);
   } catch {
     // Logging must never take the shell down.
   }
 }
 
 let win: BrowserWindow | null = null;
+let orb: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let connection: ConnectionState = "connecting";
 
 function fromOurRenderer(event: IpcMainInvokeEvent): boolean {
-  return win !== null && event.sender === win.webContents && event.senderFrame?.url === rendererUrl;
+  const ours = [win, orb].some((w) => w !== null && !w.isDestroyed() && event.sender === w.webContents);
+  const url = event.senderFrame?.url.split("#")[0];
+  return ours && url === rendererUrl;
 }
 
 function handle(channel: string, fn: (...args: unknown[]) => Promise<BridgeResult<unknown>>): void {
@@ -44,18 +74,71 @@ function handle(channel: string, fn: (...args: unknown[]) => Promise<BridgeResul
   });
 }
 
+function broadcast(channel: string, value: unknown): void {
+  for (const w of [win, orb]) if (w && !w.isDestroyed()) w.webContents.send(channel, value);
+}
+
 function registerIpc(client: ApiClient): void {
   handle(CHANNELS.health, () => client.request("GET", "/v1/health"));
   handle(CHANNELS.capabilities, () => client.request("GET", "/v1/capabilities"));
-  handle(CHANNELS.listConversations, () => client.request("GET", "/v1/conversations"));
+  handle(CHANNELS.listConversations, (query) => {
+    const q = searchQuery(query);
+    return client.request("GET", `/v1/conversations?limit=200${q ? `&q=${encodeURIComponent(q)}` : ""}`);
+  });
   handle(CHANNELS.createConversation, () => client.request("POST", "/v1/conversations"));
-  handle(CHANNELS.listEvents, (id) =>
-    client.request("GET", `/v1/events?limit=1000&conversation_id=${uuid(id, "conversation id")}`),
+  handle(CHANNELS.updateConversation, (id, patch) =>
+    client.request("PATCH", `/v1/conversations/${uuid(id, "conversation id")}`, conversationPatch(patch)),
   );
-  handle(CHANNELS.sendMessage, (id, text) =>
-    client.request("POST", `/v1/conversations/${uuid(id, "conversation id")}/messages`, { text: messageText(text) }),
+  handle(CHANNELS.deleteConversation, (id) =>
+    client.request("DELETE", `/v1/conversations/${uuid(id, "conversation id")}`),
+  );
+  handle(CHANNELS.history, (id) =>
+    client.request("GET", `/v1/conversations/${uuid(id, "conversation id")}/history?limit=5000`),
+  );
+  handle(CHANNELS.copyText, async (text) => {
+    clipboard.writeText(copyText(text));
+    return { ok: true, value: null };
+  });
+  handle(CHANNELS.recentEvents, async () => {
+    const head = await client.request<{ seq: number }>("GET", "/v1/events/head");
+    if (!head.ok) return head;
+    const since = Math.max(0, head.value.seq - RECENT_EVENTS);
+    return client.request("GET", `/v1/events?since=${since}&limit=${RECENT_EVENTS}`);
+  });
+  handle(CHANNELS.sendMessage, (id, text, options) =>
+    client.request("POST", `/v1/conversations/${uuid(id, "conversation id")}/messages`, {
+      text: messageText(text),
+      ...sendOptions(options),
+    }),
   );
   handle(CHANNELS.cancelRun, (id) => client.request("POST", `/v1/runs/${uuid(id, "run id")}/cancel`));
+  handle(CHANNELS.activeRuns, () => client.request("GET", "/v1/runs"));
+  handle(CHANNELS.stopAll, () => stopAll(client));
+  handle(CHANNELS.audit, () => client.request("GET", "/v1/audit?limit=200"));
+  handle(CHANNELS.reportFrames, async (report) => {
+    const r = frameReport(report);
+    log(
+      `frames view=${r.view} status=${r.status} fps=${r.avgFps} p50=${r.p50Ms}ms p95=${r.p95Ms}ms ` +
+        `particles=${r.particles} quality=${r.quality} gpu="${r.gpu}"`,
+    );
+    return { ok: true, value: null };
+  });
+  handle(CHANNELS.shellInfo, async () => ({
+    ok: true,
+    value: { logDir, version: app.getVersion(), electron: process.versions.electron },
+  }));
+  handle(CHANNELS.setOrb, async (enabled) => ({ ok: true, value: setOrb(bool(enabled, "enabled")) }));
+  handle(CHANNELS.showMain, async () => {
+    showMain();
+    return { ok: true, value: null };
+  });
+  handle(CHANNELS.connectionState, async () => ({ ok: true, value: connection }));
+}
+
+async function stopAll(client: ApiClient): Promise<BridgeResult<unknown>> {
+  const r = await client.request<{ cancelled_runs: string[] }>("POST", "/v1/runs/stop-all");
+  log(r.ok ? `stop requested: ${r.value.cancelled_runs.length} run(s) cancelled` : `stop failed: ${r.error}`);
+  return r;
 }
 
 function harden(): void {
@@ -76,46 +159,126 @@ function harden(): void {
   });
 }
 
+const WEB_PREFERENCES = {
+  preload: path.join(__dirname, "preload.js"),
+  contextIsolation: true,
+  sandbox: true,
+  nodeIntegration: false,
+  nodeIntegrationInWorker: false,
+  webSecurity: true,
+  allowRunningInsecureContent: false,
+  spellcheck: false,
+  devTools: !app.isPackaged,
+} as const;
+
+function watchRenderer(window: BrowserWindow, name: string): void {
+  const wc = window.webContents;
+  wc.on("preload-error", (_e, file, error) => log(`${name} preload failed (${file}): ${error.message}`));
+  wc.on("did-fail-load", (_e, code, description, url) => log(`${name} load failed ${code} ${description} ${url}`));
+  wc.on("render-process-gone", (_e, details) => log(`${name} renderer gone: ${details.reason}`));
+  wc.on("console-message", (event) => {
+    if (event.level === "error" || event.level === "warning") log(`${name} ${event.level}: ${event.message}`);
+  });
+}
+
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
-    width: 1180,
-    height: 780,
-    minWidth: 820,
-    minHeight: 560,
-    backgroundColor: "#07080c",
+    width: 1360,
+    height: 860,
+    minWidth: 900,
+    minHeight: 600,
+    backgroundColor: "#05070a",
     title: "V.O.I.D.",
+    icon: path.join(assets, "icon.png"),
     show: false,
-    webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
-      nodeIntegrationInWorker: false,
-      webSecurity: true,
-      allowRunningInsecureContent: false,
-      spellcheck: false,
-      devTools: !app.isPackaged,
-    },
+    webPreferences: WEB_PREFERENCES,
   });
   window.once("ready-to-show", () => window.show());
-  const wc = window.webContents;
-  wc.on("preload-error", (_e, file, error) => log(`renderer preload failed (${file}): ${error.message}`));
-  wc.on("did-fail-load", (_e, code, description, url) => log(`renderer load failed ${code} ${description} ${url}`));
-  wc.on("render-process-gone", (_e, details) => log(`renderer process gone: ${details.reason}`));
-  wc.on("console-message", (event) => {
-    if (event.level === "error" || event.level === "warning") log(`renderer ${event.level}: ${event.message}`);
+  watchRenderer(window, "main");
+  // The main window is the app: closing it quits, which tells dev.ps1 to stop the API.
+  window.on("closed", () => {
+    win = null;
+    app.quit();
   });
   void window.loadFile(rendererIndex);
   return window;
 }
 
+const ORB_SIZE = 220;
+
+function setOrb(enabled: boolean): boolean {
+  if (enabled && !orb) {
+    const area = screen.getPrimaryDisplay().workArea;
+    orb = new BrowserWindow({
+      width: ORB_SIZE,
+      height: ORB_SIZE,
+      x: area.x + area.width - ORB_SIZE - 24,
+      y: area.y + area.height - ORB_SIZE - 24,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      hasShadow: false,
+      title: "V.O.I.D. ambient orb",
+      show: false,
+      webPreferences: WEB_PREFERENCES,
+    });
+    orb.setAlwaysOnTop(true, "floating");
+    orb.once("ready-to-show", () => orb?.showInactive());
+    watchRenderer(orb, "orb");
+    orb.on("closed", () => {
+      orb = null;
+      broadcast(CHANNELS.orb, false);
+      refreshTray();
+    });
+    void orb.loadFile(rendererIndex, { hash: "orb" });
+  } else if (!enabled && orb) {
+    orb.close();
+  }
+  const state = enabled;
+  broadcast(CHANNELS.orb, state);
+  refreshTray();
+  return state;
+}
+
+function showMain(): void {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+let trayClient: ApiClient | null = null;
+
+function refreshTray(): void {
+  if (!tray) return;
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Show V.O.I.D.", click: showMain },
+      { label: "Ambient orb", type: "checkbox", checked: orb !== null, click: (item) => setOrb(item.checked) },
+      { type: "separator" },
+      { label: "Stop all runs", click: () => trayClient && void stopAll(trayClient) },
+      { type: "separator" },
+      { label: "Quit V.O.I.D.", click: () => app.quit() },
+    ]),
+  );
+}
+
+function createTray(client: ApiClient): void {
+  trayClient = client;
+  tray = new Tray(nativeImage.createFromPath(path.join(assets, "tray.png")));
+  tray.setToolTip("V.O.I.D.");
+  tray.on("click", showMain);
+  refreshTray();
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    if (win?.isMinimized()) win.restore();
-    win?.focus();
-  });
+  app.on("second-instance", showMain);
   app.whenReady().then(() => {
     if (token.length < 32) {
       console.error("VOID_API_TOKEN is missing; start V.O.I.D. with scripts/dev.ps1");
@@ -127,17 +290,24 @@ if (!app.requestSingleInstanceLock()) {
     const client = new ApiClient(apiBase, token);
     registerIpc(client);
     win = createWindow();
+    createTray(client);
     const stream = new EventStream(
       apiBase,
       token,
-      (frame) => win?.webContents.send(CHANNELS.event, frame),
-      (state) => win?.webContents.send(CHANNELS.connection, state),
+      (frame) => broadcast(CHANNELS.event, frame),
+      (state) => {
+        connection = state;
+        broadcast(CHANNELS.connection, state);
+      },
     );
     win.webContents.once("did-finish-load", async () => {
       const head = await client.request<{ seq: number }>("GET", "/v1/events/head");
       stream.start(head.ok ? head.value.seq : 0);
     });
-    app.on("before-quit", () => stream.stop());
+    app.on("before-quit", () => {
+      stream.stop();
+      tray?.destroy();
+    });
   });
   app.on("window-all-closed", () => app.quit());
 }

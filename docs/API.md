@@ -1,6 +1,6 @@
 # API surface
 
-## VOID API (Phase 1, implemented)
+## VOID API (Phases 1–2, implemented)
 
 Served by `services/api` on `http://127.0.0.1:8765`. The OpenAPI document is generated into [`packages/contracts/openapi.json`](../packages/contracts/openapi.json) and the desktop's TypeScript types into `packages/contracts/src/api.ts` (`npm run contracts`). CI fails if they drift.
 
@@ -12,17 +12,23 @@ Every route except `/healthz` needs `Authorization: Bearer <per-launch token>` a
 | `GET /v1/health` | Component health: database and runtime (OpenClaw gateway or the labelled fixture) | Real checks on every call; overall `degraded` if any component is not ok |
 | `GET /v1/capabilities` | What works now and why other things don't | Unavailable items carry the phase or flag that enables them |
 | `POST /v1/conversations` | Create a conversation | 201; session key `void-conv-<id>` |
-| `GET /v1/conversations?limit=` | List the owner's conversations | `limit` 1–200 |
+| `GET /v1/conversations?limit=&q=` | List the owner's conversations, pinned first, then most recently used | `limit` 1–200; `q` searches titles, owner messages and finished replies (case-insensitive, wildcards literal) |
 | `GET /v1/conversations/{id}` | One conversation | 404 if not the owner's |
-| `POST /v1/conversations/{id}/messages` | Submit `{"text", "model"?}`; starts a run | 202 with run id; 409 if a run is active in the conversation; 429 at 2 concurrent runs; 422 for a non-local model (audited) or text over 16,000 characters; 413 for bodies over 64,000 bytes |
+| `PATCH /v1/conversations/{id}` | Change `{"title"?, "pinned"?}` | Title 1–120 characters; audited without the title text |
+| `DELETE /v1/conversations/{id}` | Delete a conversation with its runs and events | 204; 409 while a run is active; audited. OpenClaw's own session file is not removed (see SECURITY) |
+| `GET /v1/conversations/{id}/history?limit=` | Newest events in order, without the deltas of succeeded runs | `limit` 1–5000 |
+| `POST /v1/conversations/{id}/messages` | Submit `{"text", "model"?, "reasoning"?}`; starts a run | 202 with the run and the conversation (titled from its first message); `reasoning` defaults to true and is forced on for a repeated message; 409 if a run is active in the conversation; 429 at 2 concurrent runs; 422 for a non-local model (audited) or text over 16,000 characters; 413 for bodies over 64,000 bytes |
 | `GET /v1/runs/{id}` | Run status | `queued`, `running`, `succeeded`, `failed`, `cancelled` |
 | `POST /v1/runs/{id}/cancel` | Cancel a run | 202; closes the upstream stream |
+| `GET /v1/runs` | The owner's active runs (`queued` or `running`), oldest first | Phase 2; the desktop seeds the core's satellites from this after every (re)connect |
+| `POST /v1/runs/stop-all` | Cancel every active run | Phase 2; 202 with `{"cancelled_runs": [...]}`; emits `system.stopped`; audited with scope `runs:*` |
+| `GET /v1/audit?limit=` | Audit records, newest first | Phase 2; `limit` 1–500 (default 100); summaries are redacted and never contain message text |
 | `GET /v1/events?since=&conversation_id=&limit=` | Event replay page | `limit` 1–1000 |
 | `GET /v1/events/head` | Latest event `seq` | Desktop starts its stream here |
 | `WS /v1/events?since=` | Replay then live events | Frames `{"type":"event","event":{...}}` and one `{"type":"replay.complete","seq":n}`; unauthorized → HTTP 403 before accept; a subscriber that falls 2,000 events behind is closed with code 1013 and should reconnect with its last `seq` |
 | `POST /v1/system/shutdown` | Graceful stop (used by `dev.ps1`) | Owner only, audited |
 
-Event types: `conversation.user_submitted`, `model.stream.delta` (coalesced every 0.1 s or 400 characters), `model.stream.completed`, `run.state.changed`, `system.degraded`. Events have a global, gap-free `seq`.
+Event types: `conversation.user_submitted`, `model.stream.delta` (coalesced every 0.1 s or 400 characters), `model.stream.completed`, `run.state.changed`, `system.degraded`, `system.stopped` (payload `{"cancelled_runs": [...]}`). Events have a global, gap-free `seq`.
 
 The remaining endpoints in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §5 (projects, agents, tools, approvals, memory) are not implemented.
 

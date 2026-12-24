@@ -1,0 +1,146 @@
+import { useEffect, useState, type ReactNode } from "react";
+import type { ShellInfo } from "../../electron/bridge";
+import { latestFrames, onFrames, type FrameSnapshot } from "../core/frames";
+import { usePrefersReducedMotion, type Appearance } from "../settings";
+import type { VoidState } from "../useVoid";
+import { Unavailable } from "./Unavailable";
+
+function Row({ k, children }: { k: string; children: ReactNode }) {
+  return (
+    <div className="kv-row">
+      <dt>{k}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+interface Props {
+  state: VoidState;
+  appearance: Appearance;
+  setAppearance: (patch: Partial<Appearance>) => void;
+  orbEnabled: boolean;
+  setOrb: (enabled: boolean) => void;
+}
+
+export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb }: Props) {
+  const [frames, setFrames] = useState<FrameSnapshot | null>(latestFrames());
+  const [info, setInfo] = useState<ShellInfo | null>(null);
+  const systemReduced = usePrefersReducedMotion();
+  useEffect(() => onFrames(setFrames), []);
+  useEffect(() => {
+    void window.void.shellInfo().then((r) => r.ok && setInfo(r.value));
+  }, []);
+  const caps = state.caps;
+
+  return (
+    <div className="screen">
+      <header className="screen-head">
+        <h1>Settings</h1>
+      </header>
+
+      <section className="card" aria-labelledby="appearance-h">
+        <h2 id="appearance-h">Appearance</h2>
+        <div className="form-grid">
+          <label className="check">
+            <input type="checkbox" checked={appearance.enable3d} onChange={(e) => setAppearance({ enable3d: e.target.checked })} />
+            3D brain
+          </label>
+          <span className="hint">Off shows status as text only and uses no GPU.</span>
+
+          <label htmlFor="motion">Motion</label>
+          <select id="motion" value={appearance.motion} onChange={(e) => setAppearance({ motion: e.target.value as Appearance["motion"] })}>
+            <option value="system">Follow Windows ({systemReduced ? "reduced" : "full"})</option>
+            <option value="reduced">Reduced: redraw only on state change</option>
+            <option value="full">Full animation</option>
+          </select>
+
+          <label htmlFor="fps">Frame rate cap</label>
+          <select id="fps" value={appearance.fps} onChange={(e) => setAppearance({ fps: Number(e.target.value) === 60 ? 60 : 30 })}>
+            <option value={30}>30 fps</option>
+            <option value={60}>60 fps</option>
+          </select>
+
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={appearance.lowPowerDuringRuns}
+              onChange={(e) => setAppearance({ lowPowerDuringRuns: e.target.checked })}
+            />
+            Low-power brain while the model is working
+          </label>
+          <span className="hint">30 fps and half the particles during runs, leaving the GPU to Ollama.</span>
+
+          <label htmlFor="palette">Colour</label>
+          <select id="palette" value={appearance.palette} onChange={(e) => setAppearance({ palette: e.target.value === "amber" ? "amber" : "cyan" })}>
+            <option value="cyan">Cyan</option>
+            <option value="amber">Amber</option>
+          </select>
+
+          <label htmlFor="intensity">Visual intensity</label>
+          <input
+            id="intensity"
+            type="range"
+            min={0.2}
+            max={1}
+            step={0.05}
+            value={appearance.intensity}
+            onChange={(e) => setAppearance({ intensity: Number(e.target.value) })}
+          />
+
+          <label className="check">
+            <input type="checkbox" checked={orbEnabled} onChange={(e) => setOrb(e.target.checked)} />
+            Ambient orb
+          </label>
+          <span className="hint">A small always-on-top brain in the corner of the screen. Also in the tray menu.</span>
+        </div>
+      </section>
+
+      <section className="card" aria-labelledby="models-h">
+        <h2 id="models-h">Models and privacy</h2>
+        {caps ? (
+          <dl className="kv">
+            <Row k="Runtime">
+              {caps.runtime}
+              {caps.runtime_is_fixture ? " (fixture: no model is called)" : ""}
+            </Row>
+            <Row k="Default model">{caps.default_model}</Row>
+            <Row k="Allowed models">{caps.allowed_models.join(", ")}</Row>
+            <Row k="Privacy mode">{caps.privacy_mode}: models run only on this PC through local Ollama</Row>
+          </dl>
+        ) : (
+          <p className="muted">Unavailable while the API is unreachable.</p>
+        )}
+        <p className="hint">Choose Quick, Balanced or Deep under the message box. Cloud routing arrives in Phase 4.</p>
+      </section>
+
+      <section className="card" aria-labelledby="diag-h">
+        <h2 id="diag-h">Diagnostics</h2>
+        <dl className="kv">
+          <Row k="API">{state.apiError ?? (state.health ? state.health.status : "checking")}</Row>
+          {state.health?.components.map((c) => (
+            <Row key={c.name} k={c.name}>
+              {c.status}
+              {c.detail ? `: ${c.detail}` : ""}
+            </Row>
+          ))}
+          <Row k="Event stream">{state.connection}</Row>
+          <Row k="Core frame rate">
+            {frames
+              ? `${frames.avgFps} fps average, p95 ${frames.p95Ms} ms, ${frames.particles.toLocaleString()} particles (measured ${new Date(frames.at).toLocaleTimeString()})`
+              : appearance.enable3d
+                ? "No measurement yet (first window is 10 s; reduced motion does not measure)"
+                : "3D core is off"}
+          </Row>
+          <Row k="GPU">{frames?.gpu ?? "unknown until the core renders"}</Row>
+          <Row k="Desktop shell">{info ? `V.O.I.D. ${info.version}, Electron ${info.electron}` : "-"}</Row>
+          <Row k="Logs">
+            <code>{info?.logDir ?? "-"}</code>
+          </Row>
+        </dl>
+      </section>
+
+      <Unavailable title="Audio" phase="Phase 3" summary="Push-to-talk speech recognition and local voice output, with mute and an explicit listening indicator." />
+      <Unavailable title="Remote access" phase="Phase 8" summary="Phone access over a private network with separate device credentials." />
+    </div>
+  );
+}

@@ -1,5 +1,30 @@
 # Progress log
 
+## Phase 2: 3D identity and primary screens (24 Dec 2026)
+
+**Status:** gate passed 24 Dec 2026; owner reviewed the brain tile and approved moving to Phase 3. Evidence: [`acceptance/phase2.md`](acceptance/phase2.md).
+
+### Done
+
+- API: `GET /v1/runs` (active runs), `POST /v1/runs/stop-all` (audited, emits `system.stopped`), `GET /v1/audit` (new `audit:read` grant); contracts regenerated.
+- Core state model driven only by the event stream, with status priority, short STOPPED/ERROR holds, DISCONNECTED override and run reseeding after reconnect.
+- Original React Three Fiber neural core: particles, node network, shell, one satellite per active run; state-specific animation; 30/60 fps cap, pause when hidden, reduced motion, low-power mode during runs, adaptive quality, frame statistics logged.
+- Screens: Home, Agents (active runs), Activity (events and audit), Settings (appearance, models, diagnostics); Projects, Tools, Workflows, Memory, Approvals labelled with their phase.
+- Global Stop (button, Ctrl+Shift+S, tray), tray icon, opt-in ambient orb window.
+- Playwright Electron harness (`scripts\test.ps1 -Ui`): T02, screenshots at 1080p, 150% and native resolution, axe checks. Opt-in live T22 measurement.
+- Gate: T02 pass; T22 preliminary pass; visual review screenshots recorded.
+- After review: repeated and canned replies fixed (reasoning by default, per-turn prompt), independent scrolling per chat, full history for long chats, redesigned chat with titles, search, pin, rename, delete, modes and formatted replies. Measurements in the acceptance document.
+- After review: the abstract core is replaced by an interactive brain in a top-right tile, with real parts as regions and event-driven pulses along the routes between them.
+
+### Carried forward
+
+- Approval, listening and speaking core states: Phase 3. Worker-team satellites: Phase 5.
+- Harness-created test conversations in the owner's database can be deleted from the chat list.
+- Deleting a chat leaves OpenClaw's local session file: Phase 4.
+- Before Phase 3: create the standard local test account.
+
+### Next: Phase 3, voice, vision and safe PC control
+
 ## Phase 1: runnable foundation (24 Dec 2026)
 
 **Status:** gate passed 24 Dec 2026; owner approved moving to Phase 2. Evidence: [`acceptance/phase1.md`](acceptance/phase1.md).

@@ -21,6 +21,7 @@ from void.domain.models import RunStatus
 from void.persistence import repo
 from void.persistence.tables import AuditRow
 from void.runtime.fixture import FIXTURE_PREFIX, FixtureRuntime
+from void.runtime.prompting import STYLE
 from void.settings import RuntimeKind, Settings
 
 pytestmark = pytest.mark.integration
@@ -172,6 +173,145 @@ async def test_cancel_mid_run(api: Api) -> None:
     assert all(e["type"] != "model.stream.completed" for e in events)
     assert (await api.http.get(f"/v1/runs/{run_id}")).json()["status"] == "cancelled"
     assert (await api.http.post(f"/v1/runs/{run_id}/cancel")).status_code == 202
+
+
+async def test_active_runs_and_stop_all(api: Api) -> None:
+    convs = [await _new_conversation(api), await _new_conversation(api)]
+    ws = await _ws(api)
+    runs = [(await _send(api, c, " ".join(["word"] * 80))).json()["run"]["id"] for c in convs]
+    active = (await api.http.get("/v1/runs")).json()
+    assert sorted(r["id"] for r in active) == sorted(runs)
+
+    r = await api.http.post("/v1/runs/stop-all")
+    assert r.status_code == 202
+    assert sorted(r.json()["cancelled_runs"]) == sorted(runs)
+    assert (await api.http.get("/v1/runs")).json() == []
+
+    seen: list[dict[str, Any]] = []
+    while not any(e["type"] == "system.stopped" for e in seen):
+        frame = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+        if frame["type"] == "event":
+            seen.append(frame["event"])
+    await ws.close()
+    cancelled = {
+        e["run_id"]
+        for e in seen
+        if e["type"] == "run.state.changed" and e["payload"]["status"] == "cancelled"
+    }
+    assert cancelled == set(runs)
+    stopped = next(e for e in seen if e["type"] == "system.stopped")
+    assert stopped["seq"] > max(e["seq"] for e in seen if e["run_id"] in runs)
+    assert sorted(stopped["payload"]["cancelled_runs"]) == sorted(runs)
+
+    async with api.sm() as s:
+        actions = (await s.scalars(select(AuditRow.redacted_summary).where(AuditRow.scope == "runs:*"))).all()
+    assert actions == ["stop: 2 run(s)"]
+    # Stopping with nothing running is harmless and still recorded.
+    assert (await api.http.post("/v1/runs/stop-all")).json() == {"cancelled_runs": []}
+    audit = (await api.http.get("/v1/audit", params={"limit": 5})).json()
+    assert audit[0]["redacted_summary"] == "stop: 0 run(s)"
+    assert audit[0]["action"] == "run.cancel" and audit[0]["policy_decision"] == "allow"
+
+
+async def _finish(api: Api, conv: str, text: str) -> None:
+    ws = await _ws(api, since=(await api.http.get("/v1/events/head")).json()["seq"])
+    run_id = (await _send(api, conv, text)).json()["run"]["id"]
+    await _read_until(ws, run_id)
+    await ws.close()
+
+
+async def test_titles_pin_rename_search_and_order(api: Api) -> None:
+    a, b = await _new_conversation(api), await _new_conversation(api)
+    r = await _send(api, a, "Plan a trip to Kyoto\nin spring", reasoning=False)
+    assert r.json()["conversation"]["title"] == "Plan a trip to Kyoto"
+    await _finish(api, b, "100% cotton_shirt")
+    listed = (await api.http.get("/v1/conversations")).json()
+    assert [c["id"] for c in listed] == [b, a]
+
+    r = await api.http.patch(f"/v1/conversations/{a}", json={"title": "  Japan  ", "pinned": True})
+    assert r.status_code == 200 and r.json()["title"] == "Japan" and r.json()["pinned"] is True
+    assert [c["id"] for c in (await api.http.get("/v1/conversations")).json()] == [a, b]
+
+    async def search(q: str) -> list[str]:
+        return [c["id"] for c in (await api.http.get("/v1/conversations", params={"q": q})).json()]
+
+    assert await search("japan") == [a]
+    assert await search("KYOTO") == [a]  # message text, not only the title
+    assert await search("0% cotton_") == [b]
+    assert await search("%") == [b]  # wildcards are literal
+    assert await search("nothing like this") == []
+    for bad in ({"title": "   "}, {"title": "x" * 121}, {"principal_id": "x"}):
+        assert (await api.http.patch(f"/v1/conversations/{a}", json=bad)).status_code == 422
+    async with api.sm() as s:
+        audit = (await s.scalars(select(AuditRow).where(AuditRow.action == "conversation.update"))).all()
+    assert [r.redacted_summary for r in audit] == ["changed: pinned, title"]
+
+
+async def test_delete_conversation(api: Api) -> None:
+    conv = await _new_conversation(api)
+    ws = await _ws(api)
+    run_id = (await _send(api, conv, " ".join(["word"] * 60))).json()["run"]["id"]
+    assert (await api.http.delete(f"/v1/conversations/{conv}")).status_code == 409
+    await api.http.post(f"/v1/runs/{run_id}/cancel")
+    await _read_until(ws, run_id)
+    await ws.close()
+    assert (await api.http.delete(f"/v1/conversations/{conv}")).status_code == 204
+    assert (await api.http.get(f"/v1/conversations/{conv}")).status_code == 404
+    assert (await api.http.get(f"/v1/runs/{run_id}")).status_code == 404
+    assert (await api.http.get("/v1/events", params={"conversation_id": conv})).json() == []
+    assert (await _send(api, conv, "hi")).status_code == 404
+    assert (await api.http.delete(f"/v1/conversations/{conv}")).status_code == 404
+
+
+async def test_history_returns_newest_without_finished_deltas(api: Api) -> None:
+    conv = await _new_conversation(api)
+    for text in ("first message", "second message", "third message"):
+        await _finish(api, conv, text)
+    path = f"/v1/conversations/{conv}/history"
+    full = (await api.http.get(path)).json()
+    assert [e["seq"] for e in full] == sorted(e["seq"] for e in full)
+    assert all(e["type"] != "model.stream.delta" for e in full)
+    done = [e["payload"]["text"] for e in full if e["type"] == "model.stream.completed"]
+    assert done == [f"{FIXTURE_PREFIX}echo: {t} message" for t in ("first", "second", "third")]
+    assert (await api.http.get(path, params={"limit": 4})).json() == full[-4:]
+
+
+async def test_repeated_message_asks_for_a_fresh_answer(
+    sessionmaker: async_sessionmaker[AsyncSession], db_password: str, migrated_test_db: str, tmp_path: Any
+) -> None:
+    calls: list[tuple[bool, str]] = []
+
+    class Spy(FixtureRuntime):
+        async def stream(self, **kw: Any) -> AsyncIterator[Any]:
+            calls.append((kw["reasoning"], kw["text"]))
+            async for c in super().stream(**kw):
+                yield c
+
+    app = create_app(
+        Settings(runtime=RuntimeKind.FIXTURE, data_dir=tmp_path),
+        api_token=TOKEN,
+        db_password=db_password,
+        db_name=migrated_test_db,
+        runtime=Spy(MODELS, delay_s=0),
+    )
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1", headers=headers) as c:
+            conv = (await c.post("/v1/conversations")).json()["id"]
+            for body in [{"text": t, "reasoning": False} for t in ("Hi there", "hi there!", "bye")]:
+                assert (await c.post(f"/v1/conversations/{conv}/messages", json=body)).status_code == 202
+                async with asyncio.timeout(10):
+                    while (await c.get("/v1/runs")).json():  # noqa: ASYNC110
+                        await asyncio.sleep(0.02)
+            shown = (await c.get(f"/v1/conversations/{conv}/history")).json()
+    # Quick replies are honoured, except for a repeat, which always reasons.
+    assert [r for r, _ in calls] == [False, True, False]
+    assert ["1 time(s)" in text for _, text in calls] == [False, True, False]
+    # What VOID adds for the model never appears in the owner's history.
+    typed = [e["payload"]["text"] for e in shown if e["type"] == "conversation.user_submitted"]
+    assert typed == ["Hi there", "hi there!", "bye"]
+    assert all(STYLE in text for _, text in calls) and STYLE not in str(shown)
 
 
 async def test_health_and_capabilities_label_fixture(api: Api) -> None:

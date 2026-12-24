@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 
 from void.domain.models import ComponentHealth
 from void.runtime.base import Chunk, Completed, Delta, ModelNotAllowed
+from void.runtime.prompting import STYLE
 
 FIXTURE_PREFIX = "[FIXTURE] "
 
@@ -22,10 +23,12 @@ class FixtureRuntime:
     async def health(self) -> ComponentHealth:
         return ComponentHealth(name="runtime", status="ok", detail="fixture runtime: no model is called")
 
-    async def stream(self, *, session_ref: str, model: str, text: str) -> AsyncIterator[Chunk]:
+    async def stream(
+        self, *, session_ref: str, model: str, text: str, reasoning: bool = True
+    ) -> AsyncIterator[Chunk]:
         if model not in self._allowed:
             raise ModelNotAllowed(f"model {model!r} is not allowed in local_only mode")
-        reply = f"{FIXTURE_PREFIX}echo: {text}"
+        reply = f"{FIXTURE_PREFIX}echo: {text.split(STYLE)[0].rstrip()}"
         parts = reply.split(" ")
         out: list[str] = []
         for i, word in enumerate(parts):

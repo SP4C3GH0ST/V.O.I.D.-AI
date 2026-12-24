@@ -63,7 +63,7 @@ Default policy: qwen3:8b; 14B only on request, with reduced context or the rende
 | `apps/desktop/` | Electron main + preload, React renderer |
 | `runtime/openclaw/` | Pinned OpenClaw install (lockfile only in Git) |
 | `infra/` | Docker Compose for Postgres + pgvector, loopback only |
-| `scripts/` | `setup.ps1`, `doctor.ps1`, `dev.ps1`, `test.ps1` |
+| `scripts/` | `setup.ps1`, `doctor.ps1`, `dev.ps1`, `test.ps1`, `reset_test_db.py` (UI harness), `make_icons.py` (procedural tray and window icons) |
 | `spikes/` | Phase 0 compatibility tests, kept as evidence |
 
 ## Phase 1 runtime decisions
@@ -72,4 +72,14 @@ Default policy: qwen3:8b; 14B only on request, with reduced context or the rende
 - **Ordered events.** `append_event` takes a Postgres advisory transaction lock and the API publishes under one writer lock, so live WebSocket order equals `seq` order. Clients reconnect with `?since=<last seq>`; the server replays from the database, then streams live events and drops duplicates.
 - **Gateway lifetime.** The API starts OpenClaw suspended, assigns it to a kill-on-close Windows Job Object, then resumes it. If the API is killed, Windows ends the gateway tree.
 - **Desktop boundary.** The renderer is sandboxed with `connect-src 'none'`; Electron main holds the per-launch API token and does all HTTP and WebSocket traffic. The preload exposes a small typed bridge.
+- **Reasoning and quick replies.** OpenClaw fixes reasoning per model entry, so the generated config lists the same local Ollama twice: `ollama` (reasoning on) and `ollama-quick` (off). The adapter picks one per run. The UI offers them as Quick (8b, off), Balanced (8b, on, default) and Deep (14b, on).
+- **Per-turn prompt.** `void/runtime/prompting.py` adds one style line beside each message and, for a repeated message, a request for a different answer. In the system prompt the same words were ignored by qwen3. The event log and UI keep only the owner's text; OpenClaw's transcript contains the added lines.
 - **Persona.** VOID writes its own `IDENTITY.md`, `SOUL.md`, `AGENTS.md` and `USER.md` into the OpenClaw workspace at every start (`void/runtime/persona.py`) and disables OpenClaw's stock bootstrap templates, so the model's description of its abilities matches `/v1/capabilities`.
+
+## Phase 2 desktop decisions
+
+- **State comes only from the event stream.** `src/core/state.ts` is a pure reducer: run events build the active-run set; `system.stopped` and failed runs set short-lived STOPPED and ERROR holds; connection state and API reachability override everything with DISCONNECTED. After every (re)connect the run list is reseeded from `GET /v1/runs`, so a missed event cannot leave a satellite orbiting forever. States without a backend yet (listening, speaking, approval) are not modelled. Unit tests cover the priority order.
+- **Original procedural brain.** `src/core/brain.ts` generates the brain from formulas and `src/core/NeuralCore.tsx` draws it with small custom shaders; no external models, textures or movie assets. `src/core/routes.ts` maps each event to the route it took between V.O.I.D.'s parts, and only those signals move; the test fixture never lights the model. `src/core/BrainPanel.tsx` holds the tile, its controls and the list of runs and parts. Visual targets per state are blended each frame (`src/core/visual.ts`).
+- **Render budget.** `frameloop="demand"`: a requestAnimationFrame ticker requests frames at the 30/60 fps cap and stops while the window is hidden. Reduced motion renders only on state change. Low-power mode (default on) caps runs at 30 fps and half the particles. A quality governor lowers the particle count when frames miss the budget and climbs back slowly. Frame statistics are reported to main every 10 s and logged.
+- **Two windows, one renderer bundle.** The ambient orb is a second sandboxed window loading `index.html#orb`; main broadcasts events and connection state to both, and each window asks main for the current connection state on start.
+- **UI harness.** `apps/desktop/e2e` drives the built Electron app with Playwright against an isolated fixture API (`void_test` database, own port and profile). `t22.live.spec.ts` measures the real stack and is opt-in.

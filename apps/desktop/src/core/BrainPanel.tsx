@@ -1,0 +1,212 @@
+import { RotateCcw, Square, ZoomIn, ZoomOut } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import type { Appearance } from "../settings";
+import type { VoidState } from "../useVoid";
+import { CoreStage } from "./CoreStage";
+import { HOME_VIEW, newBrainView } from "./NeuralCore";
+import { elapsed, HUBS, hubStates, type HubId } from "./routes";
+import { satelliteColor } from "./visual";
+
+const RATE_WINDOW_MS = 2000;
+const RESUME_AFTER_MS = 6000;
+
+interface Props {
+  state: VoidState;
+  appearance: Appearance;
+  titleFor: (conversationId: string | null) => string;
+  onOpen: (conversationId: string) => void;
+  onStop: (runId: string) => void;
+}
+
+/** The brain tile and, under it, what is running. */
+export function BrainPanel({ state, appearance, titleFor, onOpen, onStop }: Props) {
+  const [view] = useState(newBrainView);
+  const [labels] = useState(() => new Map<HubId, HTMLElement>());
+  const [hovered, setHovered] = useState<HubId | null>(null);
+  const [picked, setPicked] = useState<HubId | null>(null);
+  const [rate, setRate] = useState(0);
+  const drag = useRef<{ x: number; y: number } | null>(null);
+  const runs = state.core.runs;
+  const shown = hovered ?? picked;
+
+  // Reply updates per second, counted from events that actually arrived.
+  useEffect(() => {
+    let times: number[] = [];
+    const off = state.subscribe((e) => {
+      if (e.type === "model.stream.delta") times.push(performance.now());
+    });
+    const timer = setInterval(() => {
+      const from = performance.now() - RATE_WINDOW_MS;
+      times = times.filter((t) => t > from);
+      setRate(times.length / (RATE_WINDOW_MS / 1000));
+    }, 500);
+    return () => {
+      off();
+      clearInterval(timer);
+    };
+  }, [state.subscribe]);
+
+  const hubs = useMemo(
+    () =>
+      hubStates({
+        connection: state.connection,
+        apiError: state.apiError,
+        health: state.health,
+        runs,
+        fixture: state.caps?.runtime_is_fixture ?? false,
+        rate,
+      }),
+    [state.connection, state.apiError, state.health, state.caps, runs, rate],
+  );
+
+  const touch = () => {
+    view.resumeAt = performance.now() + RESUME_AFTER_MS;
+    view.redraw();
+  };
+  const turn = (dx: number, dy: number) => {
+    view.yaw += dx;
+    view.pitch = Math.min(1.3, Math.max(-1.3, view.pitch + dy));
+    touch();
+  };
+  const zoom = (factor: number) => {
+    view.zoom = Math.min(2.4, Math.max(0.7, view.zoom * factor));
+    touch();
+  };
+  const reset = () => {
+    Object.assign(view, HOME_VIEW);
+    touch();
+  };
+
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || (e.target as Element).closest("button")) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, y: e.clientY };
+    view.held = true;
+  };
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    turn((e.clientX - drag.current.x) * 0.009, (e.clientY - drag.current.y) * 0.009);
+    drag.current = { x: e.clientX, y: e.clientY };
+  };
+  const release = () => {
+    drag.current = null;
+    view.held = false;
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const moves: Record<string, () => void> = {
+      ArrowLeft: () => turn(-0.15, 0),
+      ArrowRight: () => turn(0.15, 0),
+      ArrowUp: () => turn(0, -0.15),
+      ArrowDown: () => turn(0, 0.15),
+      "+": () => zoom(1.15),
+      "=": () => zoom(1.15),
+      "-": () => zoom(1 / 1.15),
+    };
+    const move = moves[e.key];
+    if (!move || e.ctrlKey) return;
+    e.preventDefault();
+    move();
+  };
+
+  const about = HUBS.find((h) => h.id === shown);
+  return (
+    <aside className="brain-panel" aria-label="System activity">
+      <div
+        className="brain-tile"
+        role="group"
+        aria-label="3D brain. Arrow keys turn it, plus and minus zoom."
+        tabIndex={appearance.enable3d ? 0 : -1}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={release}
+        onPointerCancel={release}
+        onDoubleClick={(e) => !(e.target as Element).closest("button") && reset()}
+        onWheel={(e) => zoom(Math.exp(-e.deltaY * 0.001))}
+        onKeyDown={onKeyDown}
+      >
+        <CoreStage state={state} appearance={appearance} view={view} selected={shown} labels={labels}>
+          {appearance.enable3d && (
+            <>
+              {HUBS.map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  ref={(el) => {
+                    if (el) labels.set(h.id, el);
+                    else labels.delete(h.id);
+                  }}
+                  className={`hub ${hubs[h.id].level} ${shown === h.id ? "shown" : ""}`}
+                  aria-pressed={picked === h.id}
+                  onClick={() => setPicked((p) => (p === h.id ? null : h.id))}
+                  onPointerEnter={() => {
+                    setHovered(h.id);
+                    view.held = true;
+                  }}
+                  onPointerLeave={() => {
+                    setHovered(null);
+                    view.held = false;
+                  }}
+                >
+                  <i aria-hidden />
+                  {h.label}
+                </button>
+              ))}
+              <div className="brain-tools">
+                <button type="button" className="icon-btn" aria-label="Zoom in" title="Zoom in" onClick={() => zoom(1.2)}>
+                  <ZoomIn size={15} aria-hidden />
+                </button>
+                <button type="button" className="icon-btn" aria-label="Zoom out" title="Zoom out" onClick={() => zoom(1 / 1.2)}>
+                  <ZoomOut size={15} aria-hidden />
+                </button>
+                <button type="button" className="icon-btn" aria-label="Reset brain view" title="Reset view (double-click)" onClick={reset}>
+                  <RotateCcw size={14} aria-hidden />
+                </button>
+              </div>
+            </>
+          )}
+        </CoreStage>
+      </div>
+
+      <div className="processes">
+        <h2>Running now</h2>
+        {runs.length === 0 ? (
+          <p className="muted">Nothing is running.</p>
+        ) : (
+          <ul aria-label="Active runs">
+            {runs.map((r) => (
+              <li key={r.id} className="process-run">
+                <span className="sat" style={{ background: satelliteColor(r.id) }} aria-hidden />
+                <button
+                  type="button"
+                  className="process-open"
+                  disabled={!r.conversationId}
+                  title={`Open chat (run ${r.id.slice(0, 8)})`}
+                  onClick={() => r.conversationId && onOpen(r.conversationId)}
+                >
+                  {titleFor(r.conversationId)}
+                </button>
+                <span className="muted">
+                  {r.status === "streaming" ? "writing" : r.status === "running" ? "thinking" : "queued"} · {elapsed(r.since, Date.now())}
+                </span>
+                <button type="button" className="icon-btn" aria-label={`Stop run ${r.id.slice(0, 8)}`} title="Stop" onClick={() => onStop(r.id)}>
+                  <Square size={11} fill="currentColor" aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <h2>Systems</h2>
+        <ul aria-label="Systems">
+          {HUBS.map((h) => (
+            <li key={h.id} className={`process-hub ${hubs[h.id].level} ${shown === h.id ? "shown" : ""}`}>
+              <i aria-hidden />
+              <span>{h.label}</span>
+              <span className="muted">{hubs[h.id].detail}</span>
+            </li>
+          ))}
+        </ul>
+        {about && <p className="hub-about">{about.about}</p>}
+      </div>
+    </aside>
+  );
+}

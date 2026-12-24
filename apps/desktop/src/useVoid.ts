@@ -1,0 +1,97 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Capabilities, Health, VoidEvent } from "@void/contracts";
+import type { ConnectionState } from "../electron/bridge";
+import { applyEvents, deriveView, EMPTY_MODEL, seedRuns, type CoreModel, type CoreView } from "./core/state";
+
+const POLL_MS = 5000;
+const CLOCK_MS = 1000;
+
+export interface VoidState {
+  health: Health | null;
+  caps: Capabilities | null;
+  apiError: string | null;
+  connection: ConnectionState;
+  core: CoreView;
+  refresh: () => Promise<void>;
+  /** Live events as they arrive, for screens that keep their own views (chat, activity). */
+  subscribe: (fn: (e: VoidEvent) => void) => () => void;
+}
+
+type Listener = (e: VoidEvent) => void;
+
+/** Status shared by the main window and the ambient orb. Everything comes from the API; nothing is simulated. */
+export function useVoid(): VoidState {
+  const [health, setHealth] = useState<Health | null>(null);
+  const [caps, setCaps] = useState<Capabilities | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [connection, setConnection] = useState<ConnectionState>("connecting");
+  const [model, setModel] = useState<CoreModel>(EMPTY_MODEL);
+  const [now, setNow] = useState(() => Date.now());
+  const [listeners] = useState(() => new Set<Listener>());
+
+  const refresh = useCallback(async () => {
+    const [h, c] = await Promise.all([window.void.health(), window.void.capabilities()]);
+    if (h.ok) setHealth(h.value);
+    if (c.ok) setCaps(c.value);
+    setApiError(h.ok ? null : h.error);
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => void refresh(), POLL_MS);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  useEffect(() => {
+    const clock = setInterval(() => setNow(Date.now()), CLOCK_MS);
+    return () => clearInterval(clock);
+  }, []);
+
+  useEffect(() => {
+    const offEvent = window.void.onEvent((frame) => {
+      if (frame.type !== "event") return;
+      setModel((m) => applyEvents(m, [frame.event]));
+      setNow(Date.now());
+      for (const fn of listeners) fn(frame.event);
+    });
+    let pushed = false;
+    const onState = (state: ConnectionState) => {
+      setConnection(state);
+      // After any (re)connect, the run list is the source of truth for what is still active.
+      if (state === "connected") {
+        void window.void.activeRuns().then((r) => {
+          if (r.ok) setModel((m) => seedRuns(m, r.value));
+        });
+      }
+    };
+    const offConn = window.void.onConnection((state) => {
+      pushed = true;
+      onState(state);
+    });
+    // A window opened after the stream connected (the orb) has missed the push; ask for the current state.
+    void window.void.connectionState().then((r) => {
+      if (r.ok && !pushed) onState(r.value);
+    });
+    return () => {
+      offEvent();
+      offConn();
+    };
+  }, [listeners]);
+
+  const subscribe = useCallback(
+    (fn: Listener) => {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    [listeners],
+  );
+
+  const core = useMemo(
+    () => deriveView(model, { connection, apiReachable: apiError === null && health !== null, health }, now),
+    [model, connection, apiError, health, now],
+  );
+
+  return { health, caps, apiError, connection, core, refresh, subscribe };
+}

@@ -1,9 +1,12 @@
 import type {
+  AuditRecord,
   Capabilities,
   Conversation,
+  ConversationPatch,
   EventFrame,
   Health,
   Run,
+  StopOut,
   SubmitOut,
   VoidEvent,
 } from "@void/contracts";
@@ -13,17 +16,56 @@ export type ConnectionState = "connecting" | "connected" | "reconnecting";
 /** Failures crossing the bridge carry a safe message only; never a token or a stack trace. */
 export type BridgeResult<T> = { ok: true; value: T } | { ok: false; error: string; status?: number };
 
+/** Renderer frame-time summary, written to the desktop log. Numbers only. */
+export interface FrameReport {
+  view: "main" | "orb";
+  status: string;
+  avgFps: number;
+  p50Ms: number;
+  p95Ms: number;
+  particles: number;
+  quality: number;
+  gpu: string;
+}
+
+export interface SendOptions {
+  model: string;
+  reasoning: boolean;
+}
+
+export interface ShellInfo {
+  logDir: string;
+  version: string;
+  electron: string;
+}
+
 /** The only surface the sandboxed renderer can reach, exposed as `window.void`. */
 export interface VoidBridge {
   health(): Promise<BridgeResult<Health>>;
   capabilities(): Promise<BridgeResult<Capabilities>>;
-  listConversations(): Promise<BridgeResult<Conversation[]>>;
+  /** All conversations, or those whose title or messages contain `query`. */
+  listConversations(query?: string): Promise<BridgeResult<Conversation[]>>;
   createConversation(): Promise<BridgeResult<Conversation>>;
-  listEvents(conversationId: string): Promise<BridgeResult<VoidEvent[]>>;
-  sendMessage(conversationId: string, text: string): Promise<BridgeResult<SubmitOut>>;
+  updateConversation(conversationId: string, patch: ConversationPatch): Promise<BridgeResult<Conversation>>;
+  deleteConversation(conversationId: string): Promise<BridgeResult<null>>;
+  history(conversationId: string): Promise<BridgeResult<VoidEvent[]>>;
+  recentEvents(): Promise<BridgeResult<VoidEvent[]>>;
+  sendMessage(conversationId: string, text: string, options: SendOptions): Promise<BridgeResult<SubmitOut>>;
+  /** The renderer has no clipboard permission; the main process writes plain text for it. */
+  copyText(text: string): Promise<BridgeResult<null>>;
   cancelRun(runId: string): Promise<BridgeResult<Run>>;
+  activeRuns(): Promise<BridgeResult<Run[]>>;
+  stopAll(): Promise<BridgeResult<StopOut>>;
+  audit(): Promise<BridgeResult<AuditRecord[]>>;
+  reportFrames(report: FrameReport): Promise<BridgeResult<null>>;
+  shellInfo(): Promise<BridgeResult<ShellInfo>>;
+  setOrb(enabled: boolean): Promise<BridgeResult<boolean>>;
+  showMain(): Promise<BridgeResult<null>>;
+  /** Current event-stream state; later changes arrive through onConnection. */
+  connectionState(): Promise<BridgeResult<ConnectionState>>;
   onEvent(listener: (frame: EventFrame) => void): () => void;
   onConnection(listener: (state: ConnectionState) => void): () => void;
+  onOrb(listener: (enabled: boolean) => void): () => void;
 }
 
 export const CHANNELS = {
@@ -31,11 +73,28 @@ export const CHANNELS = {
   capabilities: "void:capabilities",
   listConversations: "void:conversations:list",
   createConversation: "void:conversations:create",
-  listEvents: "void:events:list",
+  updateConversation: "void:conversations:update",
+  deleteConversation: "void:conversations:delete",
+  history: "void:conversations:history",
+  recentEvents: "void:events:recent",
   sendMessage: "void:messages:send",
+  copyText: "void:clipboard:write",
   cancelRun: "void:runs:cancel",
+  activeRuns: "void:runs:active",
+  stopAll: "void:runs:stop-all",
+  audit: "void:audit:list",
+  reportFrames: "void:telemetry:frames",
+  shellInfo: "void:shell:info",
+  setOrb: "void:orb:set",
+  showMain: "void:window:show-main",
+  connectionState: "void:connection:get",
   event: "void:event",
   connection: "void:connection",
+  orb: "void:orb:state",
 } as const;
 
 export const MAX_MESSAGE_CHARS = 16_000;
+export const MAX_TITLE_CHARS = 120;
+export const MAX_QUERY_CHARS = 200;
+export const MAX_COPY_CHARS = 2_000_000;
+export const RECENT_EVENTS = 300;

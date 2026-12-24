@@ -36,6 +36,17 @@ if (-not $Fixture -and (Test-PortListening 18789)) { throw 'Port 18789 is in use
 Write-Step 'Database'
 if (-not (Test-Postgres)) { Invoke-Compose @('up', '-d', '--wait') }
 Write-Ok 'postgres healthy on 127.0.0.1:55432'
+$env:VOID_DB_PASSWORD = Get-VoidSecret 'db-password'
+try {
+    # Alembic logs progress on stderr, which PowerShell 5.1 would treat as a failure.
+    $ErrorActionPreference = 'Continue'
+    & $script:Python -m alembic upgrade head *> (Join-Path $script:LogDir 'migrate.log')
+    if ($LASTEXITCODE -ne 0) { throw "database migration failed; see $script:LogDir\migrate.log" }
+} finally {
+    $ErrorActionPreference = 'Stop'
+    Remove-Item Env:VOID_DB_PASSWORD -ErrorAction SilentlyContinue
+}
+Write-Ok 'schema up to date'
 
 if (-not $NoBuild) {
     Write-Step 'Desktop build'

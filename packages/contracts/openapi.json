@@ -1,6 +1,59 @@
 {
   "components": {
     "schemas": {
+      "AuditRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "policy_decision": {
+            "$ref": "#/components/schemas/PolicyDecisionKind"
+          },
+          "redacted_summary": {
+            "title": "Redacted Summary",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "ok",
+              "error",
+              "denied"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "actor",
+          "action",
+          "scope",
+          "policy_decision",
+          "result",
+          "redacted_summary"
+        ],
+        "title": "AuditRecord",
+        "type": "object"
+      },
       "Capabilities": {
         "additionalProperties": false,
         "properties": {
@@ -136,6 +189,11 @@
             "title": "Id",
             "type": "string"
           },
+          "pinned": {
+            "default": false,
+            "title": "Pinned",
+            "type": "boolean"
+          },
           "principal_id": {
             "title": "Principal Id",
             "type": "string"
@@ -143,15 +201,63 @@
           "runtime_session_ref": {
             "title": "Runtime Session Ref",
             "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "principal_id",
           "runtime_session_ref",
-          "created_at"
+          "created_at",
+          "updated_at"
         ],
         "title": "Conversation",
+        "type": "object"
+      },
+      "ConversationPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "pinned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "ConversationPatch",
         "type": "object"
       },
       "Event": {
@@ -258,7 +364,8 @@
           "model.stream.delta",
           "model.stream.completed",
           "run.state.changed",
-          "system.degraded"
+          "system.degraded",
+          "system.stopped"
         ],
         "title": "EventType",
         "type": "string"
@@ -316,6 +423,11 @@
             ],
             "title": "Model"
           },
+          "reasoning": {
+            "default": true,
+            "title": "Reasoning",
+            "type": "boolean"
+          },
           "text": {
             "minLength": 1,
             "title": "Text",
@@ -327,6 +439,14 @@
         ],
         "title": "MessageIn",
         "type": "object"
+      },
+      "PolicyDecisionKind": {
+        "enum": [
+          "allow",
+          "deny"
+        ],
+        "title": "PolicyDecisionKind",
+        "type": "string"
       },
       "Run": {
         "additionalProperties": false,
@@ -435,14 +555,35 @@
         "title": "Sensitivity",
         "type": "string"
       },
+      "StopOut": {
+        "properties": {
+          "cancelled_runs": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Cancelled Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cancelled_runs"
+        ],
+        "title": "StopOut",
+        "type": "object"
+      },
       "SubmitOut": {
         "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/Conversation"
+          },
           "run": {
             "$ref": "#/components/schemas/Run"
           }
         },
         "required": [
-          "run"
+          "run",
+          "conversation"
         ],
         "title": "SubmitOut",
         "type": "object"
@@ -495,6 +636,52 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/audit": {
+      "get": {
+        "operationId": "list_audit_v1_audit_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuditRecord"
+                  },
+                  "title": "Response List Audit V1 Audit Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Audit"
+      }
+    },
     "/v1/capabilities": {
       "get": {
         "operationId": "capabilities_v1_capabilities_get",
@@ -527,6 +714,23 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           }
         ],
@@ -576,6 +780,37 @@
       }
     },
     "/v1/conversations/{conversation_id}": {
+      "delete": {
+        "operationId": "delete_conversation_v1_conversations__conversation_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Conversation"
+      },
       "get": {
         "operationId": "get_conversation_v1_conversations__conversation_id__get",
         "parameters": [
@@ -613,6 +848,110 @@
           }
         },
         "summary": "Get Conversation"
+      },
+      "patch": {
+        "operationId": "update_conversation_v1_conversations__conversation_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Conversation"
+      }
+    },
+    "/v1/conversations/{conversation_id}/history": {
+      "get": {
+        "operationId": "conversation_history_v1_conversations__conversation_id__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 2000,
+              "maximum": 5000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Event"
+                  },
+                  "title": "Response Conversation History V1 Conversations  Conversation Id  History Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Conversation History"
       }
     },
     "/v1/conversations/{conversation_id}/messages": {
@@ -773,6 +1112,46 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/v1/runs": {
+      "get": {
+        "operationId": "list_active_runs_v1_runs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Run"
+                  },
+                  "title": "Response List Active Runs V1 Runs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Active Runs"
+      }
+    },
+    "/v1/runs/stop-all": {
+      "post": {
+        "operationId": "stop_all_runs_v1_runs_stop_all_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StopOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Stop All Runs"
       }
     },
     "/v1/runs/{run_id}": {

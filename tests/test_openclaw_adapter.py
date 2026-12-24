@@ -57,6 +57,20 @@ async def test_streams_and_sends_session_and_model() -> None:
     assert seen[0].headers["authorization"] == f"Bearer {TOKEN}"
 
 
+async def test_quick_replies_use_the_non_reasoning_provider() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        return httpx.Response(200, content=_sse("ok"))
+
+    rt = _runtime(handler)
+    async for _ in rt.stream(session_ref="s", model=MODELS[0], text="hi", reasoning=False):
+        pass
+    assert seen[0].headers["x-openclaw-model"] == "ollama-quick/qwen3:8b"
+    assert json.loads(seen[0].content)["messages"] == [{"role": "user", "content": "hi"}]
+
+
 async def test_retries_503_then_succeeds() -> None:
     calls = 0
 

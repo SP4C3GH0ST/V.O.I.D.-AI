@@ -41,7 +41,9 @@ class AgentRuntime(Protocol):
 
     async def health(self) -> ComponentHealth: ...
 
-    def stream(self, *, session_ref: str, model: str, text: str) -> AsyncIterator[Chunk]:
+    def stream(
+        self, *, session_ref: str, model: str, text: str, reasoning: bool = True
+    ) -> AsyncIterator[Chunk]:
         """Yield zero or more `Delta`s then exactly one `Completed`, or raise `RuntimeError_`."""
         ...
 

@@ -38,6 +38,7 @@ class EventType(StrEnum):
     MODEL_STREAM_COMPLETED = "model.stream.completed"
     RUN_STATE_CHANGED = "run.state.changed"
     SYSTEM_DEGRADED = "system.degraded"
+    SYSTEM_STOPPED = "system.stopped"
 
 
 class Sensitivity(StrEnum):
@@ -49,7 +50,10 @@ class Conversation(Strict):
     id: UUID
     principal_id: str
     runtime_session_ref: str
+    title: str | None = None
+    pinned: bool = False
     created_at: datetime
+    updated_at: datetime
 
 
 class Run(Strict):

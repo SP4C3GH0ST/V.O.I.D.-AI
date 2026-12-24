@@ -16,6 +16,7 @@ import httpx
 
 from void.domain.models import ComponentHealth
 from void.runtime.base import Chunk, Completed, Delta, ModelNotAllowed, RuntimeError_, RuntimeUnavailable
+from void.runtime.openclaw_config import QUICK_PROVIDER
 
 AGENT_TARGET = "openclaw/main"
 RETRYABLE_STATUS = frozenset({502, 503, 504})
@@ -65,7 +66,9 @@ class OpenClawRuntime:
             name="runtime", status="degraded", detail=f"gateway not ready (HTTP {r.status_code})"
         )
 
-    async def stream(self, *, session_ref: str, model: str, text: str) -> AsyncIterator[Chunk]:
+    async def stream(
+        self, *, session_ref: str, model: str, text: str, reasoning: bool = True
+    ) -> AsyncIterator[Chunk]:
         if model not in self._allowed:
             raise ModelNotAllowed(f"model {model!r} is not allowed in local_only mode")
         body = {
@@ -74,7 +77,8 @@ class OpenClawRuntime:
             "stream": True,
             "messages": [{"role": "user", "content": text}],
         }
-        headers = {"x-openclaw-model": model}
+        target = model if reasoning else f"{QUICK_PROVIDER}/{model.removeprefix('ollama/')}"
+        headers = {"x-openclaw-model": target}
         attempt = 0
         while True:
             emitted = False
