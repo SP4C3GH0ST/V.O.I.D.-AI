@@ -146,13 +146,35 @@ async def test_old_notifications_are_not_news_and_status_has_no_text(
     monkeypatch.setattr(notices, "current", lambda: [Notice(i, "WhatsApp", True, now) for i in (7, 8, 9)])
     monkeypatch.setattr(activity, "in_a_call", lambda: True)
     await companion._look()
+    companion._speak_next()
     assert companion._asking is None, "nothing is said during a call"
     monkeypatch.setattr(activity, "in_a_call", lambda: False)
-    await companion._look()
+    companion._speak_next()
     assert companion._asking is not None
     await companion._asking
     assert voice.said == [announcement("WhatsApp", 2, True)] and whatsapp == []
     assert SECRET not in companion.status().model_dump_json()
+
+
+async def test_notifications_wait_until_the_conversation_ends(
+    tmp_path: Path, whatsapp: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in (("locked", False), ("in_a_call", False), ("shell_state", 5)):
+        monkeypatch.setattr(activity, name, lambda value=value: value)
+    voice = _Voice(None)
+    voice.engaged = True
+    companion = _companion(tmp_path, voice)
+    await companion._look()
+    now = datetime.now(UTC)
+    monkeypatch.setattr(notices, "current", lambda: [Notice(11, "WhatsApp", True, now)])
+    await companion._look()
+    companion._speak_next()
+    assert companion._asking is None and "WhatsApp" in companion._waiting
+    voice.engaged = False
+    companion._speak_next()
+    assert companion._asking is not None
+    await companion._asking
+    assert voice.said == [announcement("WhatsApp", 1, True)]
 
 
 async def test_preferences_survive_and_low_power_picks_the_small_model(tmp_path: Path) -> None:

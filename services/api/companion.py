@@ -34,12 +34,12 @@ ACTOR = "companion"
 POWER_EVERY_S = 2.0
 # Starting the desktop and loading the model spikes the GPU; ignore that for a while.
 POWER_GRACE_S = 90.0
-NOTICES_EVERY_S = 3.0
+NOTICES_EVERY_S = 2.0
 # After speaking about an app, more from the same app waits this long and is then mentioned together.
-SAME_APP_S = 60.0
-# Old news is shown but not spoken.
-SPEAK_WITHIN_S = 300.0
-KEEP = 50
+SAME_APP_S = 45.0
+# Held while a conversation is open, then spoken when it ends — keep them long enough for that.
+SPEAK_WITHIN_S = 1_800.0
+KEEP = 80
 
 _YES = re.compile(
     r"\b(yes|yeah|yep|yup|sure|ok|okay|please|go ahead|go on|do it|check|read|tell me|who|of course)\b",
@@ -62,7 +62,10 @@ def announcement(app: str, count: int, message: bool) -> str:
             f"Sir, you have {what}. Shall I tell you who {'it is' if count == 1 else 'the last one is'} from?"
         )
     what = f"a notification from {app}" if count == 1 else f"{count} notifications from {app}"
-    return f"Sir, there {'is' if count == 1 else 'are'} {what}. Shall I read {'it' if count == 1 else 'the last one'}?"
+    return (
+        f"Sir, there {'is' if count == 1 else 'are'} {what}. "
+        f"Shall I read {'it' if count == 1 else 'the last one'}?"
+    )
 
 
 class Preferences(BaseModel):
@@ -212,6 +215,8 @@ class Companion:
                     await self._look()
                 else:
                     self._access = await asyncio.to_thread(notices.access)
+                # Always retry: notices that arrived during a conversation wait until it ends.
+                self._speak_next()
             except Exception:
                 log.exception("could not look for notifications")
             await asyncio.sleep(NOTICES_EVERY_S)
@@ -230,10 +235,9 @@ class Companion:
         for app in {n.app for n in fresh}:
             count = sum(n.app == app for n in fresh)
             await self._event(EventType.NOTICE_ARRIVED, {"app": app, "count": count})
-        self._speak_next()
 
     def _quiet(self) -> bool:
-        """When saying something would be unwelcome. The notification still shows on screen."""
+        """When saying something would interrupt the owner. The notification still shows on screen."""
         return (
             not self.preferences.announce
             or self._voice.engaged
@@ -241,6 +245,20 @@ class Companion:
             or activity.shell_state() == activity.PRESENTING
             or activity.in_a_call()
         )
+
+    def _hold(self, waiting: list[notices.Notice]) -> None:
+        """Put notices back to wait — conversation was still open, or speech failed."""
+        if not waiting:
+            return
+        app = waiting[-1].app
+        held = self._waiting.setdefault(app, [])
+        known = {n.id for n in held}
+        for n in waiting:
+            if n.id not in known and n.id in self._notices:
+                held.append(n)
+                known.add(n.id)
+        # Allow an immediate retry once the conversation frees the mic.
+        self._spoken_at.pop(app, None)
 
     def _speak_next(self) -> None:
         clock = time.monotonic()
@@ -260,7 +278,6 @@ class Companion:
         for app, waiting in list(self._waiting.items()):
             if clock - self._spoken_at.get(app, -SAME_APP_S) >= SAME_APP_S:
                 del self._waiting[app]
-                self._spoken_at[app] = clock
                 self._asking = asyncio.create_task(self._tell(waiting), name="companion-tell")
                 return
 
@@ -268,7 +285,12 @@ class Companion:
         last = waiting[-1]
         listen = self.preferences.listen_for_answer
         try:
+            # Conversation may have started between queue and now — wait, do not drop.
+            if self._quiet():
+                self._hold(waiting)
+                return
             question = announcement(last.app, len(waiting), last.message)
+            self._spoken_at[last.app] = time.monotonic()
             if not listen:
                 await self._voice.speak(question.split(". ")[0] + ".")
                 return
@@ -285,8 +307,10 @@ class Companion:
                 await self._voice.speak(found.text or "It has no text.")
         except VoiceError as e:
             log.info("notification not spoken: %s", e)
+            self._hold(waiting)
         except Exception:
             log.exception("could not tell about a notification")
+            self._hold(waiting)
 
     async def reveal(self, notice_id: int, how: str) -> notices.NoticeText | None:
         """Read one notification because the owner asked to. Recorded in the audit log without its contents."""

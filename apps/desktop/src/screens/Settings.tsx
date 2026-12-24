@@ -144,7 +144,10 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
                 <input type="checkbox" checked={companion.preferences.announce} onChange={(e) => prefer({ announce: e.target.checked })} />
                 Tell me aloud when a notification comes in
               </label>
-              <span className="hint">Only the app is named. Silent while voice is muted, the screen is locked, or you are in a call.</span>
+              <span className="hint">
+                Apps, Phone Link, Bluetooth, system and hardware toasts. Only the app is named until you say yes. Waits until a
+                voice conversation ends; silent while muted, locked, or in a call.
+              </span>
               <label className="check">
                 <input
                   type="checkbox"

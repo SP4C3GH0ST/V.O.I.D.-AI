@@ -1,7 +1,8 @@
 """Windows notifications, privately: which app has something, and nothing else until the owner asks.
 
-`arrivals` never touches the text of a notification. `read` does, and is called only after the owner said yes,
-pressed a button, or asked for it in a message.
+Everything that lands in the Windows notification centre (apps, Phone Link, Bluetooth, system, hardware
+toasts) is listed. `arrivals` never touches the text. `read` does, only after the owner said yes, pressed
+Show, or asked for it in a message.
 """
 
 from __future__ import annotations
@@ -14,8 +15,8 @@ from typing import Any
 
 MAX_TEXT = 1_000
 _MESSENGERS = re.compile(
-    r"whatsapp|telegram|discord|messenger|instagram|signal|teams|slack|skype|viber|wechat|phone link|messages|"
-    r"outlook|mail|thunderbird",
+    r"whatsapp|telegram|discord|messenger|instagram|signal|teams|slack|skype|viber|wechat|phone link|"
+    r"your phone|messages|outlook|mail|thunderbird|gmail|facebook|linkedin|snapchat|tiktok",
     re.IGNORECASE,
 )
 _OWN = re.compile(r"^(v\.?o\.?i\.?d\.?|void.*|electron)$", re.IGNORECASE)
@@ -55,14 +56,27 @@ def access() -> str:
 async def _current() -> list[Any]:
     from winrt.windows.ui.notifications import NotificationKinds
 
-    return list(await _listener().get_notifications_async(NotificationKinds.TOAST))
+    listener = _listener()
+    # TOAST covers Action Center / banner alerts from apps, Phone Link, Bluetooth, battery, drivers, etc.
+    kinds: Any = NotificationKinds.TOAST
+    try:
+        unknown = getattr(NotificationKinds, "UNKNOWN", None)
+        if unknown is not None:
+            kinds = kinds | unknown
+    except TypeError:
+        kinds = NotificationKinds.TOAST
+    return list(await listener.get_notifications_async(kinds))
 
 
 def _app(item: Any) -> str:
     try:
         return str(item.app_info.display_info.display_name).strip() or "an app"
-    except Exception:  # some desktop programs register no name
-        return "an app"
+    except Exception:
+        # Some desktop and driver toasts register no display name.
+        app_id = str(getattr(item, "app_id", "") or "").strip()
+        if app_id:
+            return app_id.rsplit("!", 1)[-1][:80] or "System"
+        return "System"
 
 
 def current() -> list[Notice]:

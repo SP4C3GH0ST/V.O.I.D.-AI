@@ -92,8 +92,8 @@ Settings → **Gaming and notifications**.
 - **Long voice requests:** listening waits for a real pause (about 1.8 s, longer while you keep talking) and allows up to three minutes per turn. Say **stop**, **shut up**, **wait**, or **cancel** to cut a long reply — works even before voice setup. Quiet / low-pitch speech is boosted before recognition.
 - **Loading screen:** until the chat model and speech recognition are warm, the desktop shows a loading gate instead of the chat window.
 - **Files:** project artifacts and chat files show the full drive path, Preview, Open, and Folder.
-- **Notifications:** V.O.I.D. says "Sir, you have a message on WhatsApp. Shall I tell you who it is from?" and listens for up to 8 seconds. Yes gives the name, a second yes the text. You can also press Show on the card, or ask "any notifications?". Messages that arrived before V.O.I.D. started are listed but not announced.
-- **Nothing is announced:** check that voice is not muted and that Windows allows access (Windows Settings → Privacy & security → Notifications). An app that does not use Windows notifications cannot be seen.
+- **Notifications:** every Windows toast (apps, Phone Link, Bluetooth, system, hardware) is watched. V.O.I.D. says which app it is from and asks before reading the text. If you are in a voice conversation, it waits until that ends, then announces. You can also press Show on the card. Toasts that were already there when V.O.I.D. started are listed but not spoken.
+- **Nothing is announced:** turn on Settings → Gaming and notifications → Announce; unmute voice; grant Windows access (Settings → Privacy & security → Notifications). Programs that never post a Windows toast cannot be seen.
 
 ## Projects
 
