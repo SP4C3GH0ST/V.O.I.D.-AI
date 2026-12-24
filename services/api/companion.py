@@ -32,6 +32,8 @@ log = logging.getLogger("void.companion")
 
 ACTOR = "companion"
 POWER_EVERY_S = 2.0
+# Starting the desktop and loading the model spikes the GPU; ignore that for a while.
+POWER_GRACE_S = 90.0
 NOTICES_EVERY_S = 3.0
 # After speaking about an app, more from the same app waits this long and is then mentioned together.
 SAME_APP_S = 60.0
@@ -114,6 +116,7 @@ class Companion:
         self._spoken_at: dict[str, float] = {}
         self._tasks: list[asyncio.Task[None]] = []
         self._asking: asyncio.Task[None] | None = None
+        self._started_at = time.monotonic()
 
     def _load(self) -> Preferences:
         try:
@@ -184,7 +187,10 @@ class Companion:
             meter.close()
 
     async def _apply_power(self) -> None:
-        wanted = self.preferences.power == "low" or (self.preferences.power == "auto" and self._watch.busy)
+        automatic = self.preferences.power == "auto" and self._watch.busy
+        if automatic and time.monotonic() - self._started_at < POWER_GRACE_S:
+            automatic = False
+        wanted = self.preferences.power == "low" or automatic
         # A reply that is being written is finished first.
         if wanted == self.low_power or self._active_work():
             return

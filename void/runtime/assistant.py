@@ -182,7 +182,28 @@ class AssistantRuntime:
             log.info("model not read ahead: %s", type(e).__name__)
 
     async def warm_up(self, model: str) -> None:
-        """Load the model and let it read the fixed instructions, which it then remembers between turns."""
+        """Load the model onto the GPU and keep it there. From a USB disk the first load can take minutes."""
+        import time as _time
+
+        name = model.removeprefix("ollama/")
+        began = _time.monotonic()
+        try:
+            # Pull weights into VRAM first (no prompt work), so a slow disk is not paid again on the first chat.
+            await self._client.post(
+                "/api/generate",
+                json={
+                    "model": name,
+                    "keep_alive": "30m",
+                    "prompt": "",
+                    "stream": False,
+                    "options": {"num_ctx": 512},
+                },
+                timeout=300.0,
+            )
+            log.info("model %s on GPU in %.1fs", name, _time.monotonic() - began)
+        except httpx.HTTPError as e:
+            log.info("model %s not loaded: %s", name, type(e).__name__)
+            return
         messages: list[Message] = [
             {"role": "system", "content": system_prompt(datetime.now())},
             {"role": "user", "content": "Hello"},
@@ -193,6 +214,7 @@ class AssistantRuntime:
             ) as parts:
                 async for _ in parts:
                     break
+            log.info("model %s ready in %.1fs", name, _time.monotonic() - began)
         except (RuntimeError_, RuntimeUnavailable) as e:
             log.info("model not preloaded: %s", e)
 

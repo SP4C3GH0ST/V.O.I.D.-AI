@@ -404,6 +404,7 @@ class VoiceService:
                 # It cannot tell its own voice from the owner's yet, so it does not listen while it talks.
                 self._recorder.drop_before(len(self._recorder.snapshot()))
                 sure = False
+                self._speaker.duck(False)
                 continue
             audio = self._recorder.snapshot()
             if not busy or len(audio) < RATE // 2:
@@ -414,10 +415,13 @@ class VoiceService:
                 if voice and self._profile is not None and self._speaker.silent_for < TAIL_S:
                     recent = audio[-int(WHO_WINDOW_S * RATE) :]
                     margin = await asyncio.to_thread(self._profile.margin, recent)
+                    # Own voice and short scraps score near zero or None; only a clear owner match counts.
                     voice = margin is None or margin > CLEARLY_NOT_OWNER
-                ducked = DUCK_LOOKS if voice else max(0, ducked - 1)
+                # Lower the reply only for a clear owner. Echo used to make the volume pump low-high-low.
+                owner = margin is not None and margin > 0
+                ducked = DUCK_LOOKS if owner else max(0, ducked - 1)
                 self._speaker.duck(ducked > 0)
-                if not ducked:
+                if not voice:
                     sure = False
                     continue
                 heard = await asyncio.to_thread(transcribe_words, audio, settings.asr_root, self._asr_name)

@@ -17,6 +17,36 @@ from void.settings import Settings
 SECRET = "the surprise party is at eight"
 
 
+async def test_auto_low_power_waits_out_the_boot_spike(tmp_path: Path) -> None:
+    class Voice:
+        engaged = False
+        low = False
+
+        async def set_low_power(self, on: bool) -> None:
+            self.low = on
+
+        async def ask(self, question: str) -> str | None:
+            return None
+
+        async def speak(self, text: str) -> None:
+            return None
+
+    class Writer:
+        async def write(self, _tx: object) -> None:
+            return None
+
+    voice = Voice()
+    companion = Companion(Writer(), Settings(data_dir=tmp_path), voice, object(), lambda: 0)  # type: ignore[arg-type]
+    companion._watch.busy = True
+    companion._watch.app = "game.exe"
+    # Right after start: GPU spikes from the desktop must not unload the model.
+    await companion._apply_power()
+    assert not companion.low_power and not voice.low
+    companion._started_at -= 120
+    await companion._apply_power()
+    assert companion.low_power and voice.low
+
+
 def test_a_game_is_noticed_and_a_short_peak_is_not() -> None:
     watch = LoadWatch()
     assert not watch.update("chrome.exe", 80, False, 0)

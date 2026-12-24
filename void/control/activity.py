@@ -24,6 +24,7 @@ _NOT_OTHERS = {
     "ollama app.exe",
     "llama-server.exe",
     "ollama_llama_server.exe",
+    "electron.exe",
     "dwm.exe",
     "system",
 }

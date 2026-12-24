@@ -76,6 +76,10 @@ try {
             throw 'Ollama is not installed; V.O.I.D. needs it for local models.'
         }
         if (-not (Wait-Until { Test-Ollama } 60)) { throw 'Ollama did not start within one minute.' }
+    }
+    if (Test-Ollama) {
+        $label.Text = 'Loading the model...'
+        Start-ModelWarmup 'gemma4:12b'
         $label.Text = 'Starting V.O.I.D.'
     }
 

@@ -75,3 +75,22 @@ function Start-OllamaIfNeeded {
     }
     return (Wait-Http 'http://127.0.0.1:11434/api/tags' 60)
 }
+
+# Load the default model into VRAM while the database and API come up.
+# Models live on a USB disk here, so the first load otherwise waits until the first chat.
+function Start-ModelWarmup([string]$Model = 'gemma4:12b') {
+    if (-not (Test-Ollama)) { return }
+    New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null
+    $payload = '{"model":"' + $Model + '","keep_alive":"30m","prompt":"","stream":false,"options":{"num_ctx":512}}'
+    $tmp = Join-Path $env:TEMP ('void-warm-' + [guid]::NewGuid().ToString('n') + '.json')
+    Set-Content -Path $tmp -Value $payload -Encoding ASCII
+    $log = Join-Path $script:LogDir 'model-warm.log'
+    Start-Process -FilePath 'curl.exe' -WindowStyle Hidden -ArgumentList @(
+        '-sS', '-X', 'POST', 'http://127.0.0.1:11434/api/generate',
+        '-H', 'Content-Type: application/json',
+        '--data-binary', "@$tmp",
+        '--max-time', '300',
+        '-o', $log
+    ) | Out-Null
+    Write-Ok "loading $Model in the background"
+}
