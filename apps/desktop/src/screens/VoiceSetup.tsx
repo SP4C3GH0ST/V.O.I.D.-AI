@@ -62,7 +62,7 @@ export function VoiceSetup({ state }: { state: VoidState }) {
       <h3>Know my voice</h3>
       <p className="hint">
         {voice.knows_owner
-          ? "V.O.I.D. listens only to allowed voices. Noise and other people are dropped before words are read. You can interrupt by talking."
+          ? "V.O.I.D. listens only to allowed voices. Talk over a reply to cut it off. One person has the floor until their sentence ends."
           : "Until this is done, V.O.I.D. does not listen while it is talking, so it cannot hear itself. After it, you can interrupt by talking, and only your voice is used for speech recognition."}
       </p>
       {step === "owner" && (

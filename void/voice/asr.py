@@ -117,16 +117,17 @@ def _transcribe(root: Path, name: str, audio: np.ndarray, beam_size: int) -> tup
         temperature=0.0,
         vad_filter=True,
         vad_parameters={
-            "min_silence_duration_ms": 400,
-            "min_speech_duration_ms": 200,
-            "speech_pad_ms": 200,
+            "min_silence_duration_ms": 350,
+            "min_speech_duration_ms": 120,
+            "speech_pad_ms": 320,
         },
         word_timestamps=True,
         language="en",
         condition_on_previous_text=False,
-        no_speech_threshold=0.6,
-        compression_ratio_threshold=2.4,
-        log_prob_threshold=-0.8,
+        # Softer than the first pass: 0.6 / -0.8 was dropping quiet real words as "no speech".
+        no_speech_threshold=0.45,
+        compression_ratio_threshold=2.6,
+        log_prob_threshold=-1.0,
     )
     kept = list(segments)
     words = [

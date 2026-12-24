@@ -1,16 +1,19 @@
 """Prepare microphone sound for recognition: keep speech, drop noise, even out the level.
 
-Used before Whisper runs. Does not write anything to disk.
+Used before Whisper runs. Does not write anything to disk. Whose voice it is is decided separately
+(voiceprints), so this path never chops words by speaker — that was dropping real speech mid-reply.
 """
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
-from void.voice.voiceprint import RATE, VoiceProfile, speech_only
+from void.voice.voiceprint import RATE, speech_only
 
-# Below this, a block is treated as silence and zeroed.
-_GATE = 0.008
+# Below this, a block is treated as silence and zeroed. Soft speech still passes.
+_GATE = 0.005
 # Cut rumble and fan noise that steals Whisper's attention.
 _HP_HZ = 80.0
 
@@ -45,11 +48,12 @@ def level(audio: np.ndarray) -> np.ndarray:
     return np.asarray(audio * (0.9 / peak), dtype=np.float32)
 
 
-def prepare(audio: np.ndarray, profile: VoiceProfile | None = None) -> np.ndarray:
-    """Speech only, preferably from an allowed voice, cleaned for recognition."""
+def prepare(audio: np.ndarray, profile: Any = None) -> np.ndarray:
+    """Speech only, cleaned for recognition. `profile` is ignored (kept for call-site compatibility)."""
+    del profile
     if len(audio) == 0:
         return audio.astype(np.float32, copy=False)
-    speech = profile.allowed_speech(audio) if profile is not None else speech_only(audio)
+    speech = speech_only(audio)
     if len(speech) == 0:
         return np.zeros(0, dtype=np.float32)
     return level(gate(high_pass(speech)))

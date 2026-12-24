@@ -49,8 +49,10 @@ log = logging.getLogger("void.voice")
 ACTOR_VOICE = "voice"
 RATE = 16_000
 # During a reply the microphone stays open and the last moments are checked this often for the owner's voice.
-WATCH_EVERY_S = 0.1
+WATCH_EVERY_S = 0.05
 WATCH_WINDOW_S = 2.5
+# Clear allowed-voice looks in a row before cutting the reply (≈100 ms at WATCH_EVERY_S).
+OWNER_CUT_LOOKS = 2
 # If the window that runs a conversation is gone, its microphone does not stay open.
 ABANDONED_S = 10.0
 # A turn that ends this soon after a reply may be the end of that reply, heard late.
@@ -328,38 +330,59 @@ class VoiceService:
         return (text, "speech") if heard else ("", "silence")
 
     async def _hear(self, cancel: threading.Event) -> tuple[bool, str]:
-        """Wait for something the owner said. Echoes and phrases made up from noise are not that."""
+        """Wait for something an allowed person said. One voice holds the floor until the sentence ends."""
         began, said, carried = time.monotonic(), self._said, self._was_carried
+        locked: str | None = None
         while True:
             heard = await asyncio.to_thread(wait_for_turn, self._recorder.snapshot, cancel)
             if cancel.is_set() or not heard:
                 return False, ""
             audio = self._recorder.snapshot()
-            if not await self._is_owner(audio):
+            who = await self._who_speaking(audio)
+            if who == "":
+                self._recorder.drop_before(len(audio))
+                continue
+            if locked is None and who:
+                locked = who
+            elif locked is not None and who and who != locked:
+                log.info("holding for %s; ignored %s until the sentence ends", locked, who)
                 self._recorder.drop_before(len(audio))
                 continue
             text = await self._transcribe(audio)
             if unfinished(text):
                 await asyncio.to_thread(self._wait_longer, cancel)
                 audio = self._recorder.snapshot()
+                # Still the same person: do not let someone else steal a half-finished sentence.
+                who = await self._who_speaking(audio)
+                if who == "" or (locked is not None and who and who != locked):
+                    if who and locked and who != locked:
+                        log.info("holding for %s; ignored %s", locked, who)
+                    self._recorder.drop_before(len(audio))
+                    continue
                 text = await self._transcribe(audio)
             if carried or time.monotonic() - began < ECHO_TURN_S:
                 text = without_echo(text, said)
             if text:
                 return True, text
-            log.info("ignored a sound that was not the owner speaking")
+            log.info("ignored a sound that was not an allowed person speaking")
             self._recorder.drop_before(len(audio))
 
-    async def _is_owner(self, audio: np.ndarray) -> bool:
-        """Whether a whole turn is the owner's. Without a learned voice, whoever talks is taken for the owner."""
+    async def _who_speaking(self, audio: np.ndarray) -> str | None:
+        """Allowed speaker name, None when too short to judge, or "" when not allowed."""
         if self._profile is None:
-            return True
+            return None
         margin = await asyncio.to_thread(self._profile.margin, audio)
-        # A bare "yes" is too short to judge. V.O.I.D. is silent by now, so it is believed.
-        if margin is None or margin > 0:
-            return True
-        log.info("ignored a voice that is not the owner's (%.2f)", margin)
-        return False
+        if margin is not None and margin <= 0:
+            log.info("ignored a voice that is not allowed (%.2f)", margin)
+            return ""
+        # A bare "yes" is too short to name. Believed once V.O.I.D. is silent.
+        if margin is None:
+            return None
+        return await asyncio.to_thread(self._profile.who, audio) or "owner"
+
+    async def _is_owner(self, audio: np.ndarray) -> bool:
+        """Whether a whole turn is an allowed voice. Without a learned voice, whoever talks is taken."""
+        return await self._who_speaking(audio) != ""
 
     async def _wait_for_silence(self) -> None:
         """Until the last of V.O.I.D.'s own voice has left the room."""
@@ -390,9 +413,9 @@ class VoiceService:
             await asyncio.gather(task, return_exceptions=True)
 
     async def _watch(self) -> None:
-        """Between turns: notice when the owner talks over the reply."""
+        """Between turns: notice when an allowed person talks over the reply."""
         settings = self._settings
-        idle, sure, ducked = 0.0, False, 0
+        idle, sure, ducked, owner_looks = 0.0, False, 0, 0
         while True:
             await asyncio.sleep(WATCH_EVERY_S)
             busy = self._replying or self._speaker.speaking
@@ -404,49 +427,57 @@ class VoiceService:
             if self._profile is None and self._speaker.silent_for < TAIL_S:
                 # It cannot tell its own voice from the owner's yet, so it does not listen while it talks.
                 self._recorder.drop_before(len(self._recorder.snapshot()))
-                sure = False
+                sure, owner_looks = False, 0
                 self._speaker.duck(False)
                 continue
             audio = self._recorder.snapshot()
             if not busy or len(audio) < RATE // 2:
                 continue
+            margin: float | None = None
+            owner = False
             try:
                 voice = await asyncio.to_thread(voice_in, audio[-RATE // 2 :])
-                margin: float | None = None
                 if voice and self._profile is not None and self._speaker.silent_for < TAIL_S:
                     recent = audio[-int(WHO_WINDOW_S * RATE) :]
                     margin = await asyncio.to_thread(self._profile.margin, recent)
-                    # Own voice and short scraps score near zero or None; only a clear owner match counts.
+                    # Own voice and short scraps score near zero or None; only a clear match counts.
                     voice = margin is None or margin > CLEARLY_NOT_OWNER
-                # Lower the reply only for a clear owner. Echo used to make the volume pump low-high-low.
+                # Lower the reply only for a clear allowed voice. Echo used to pump the volume.
                 owner = margin is not None and margin > 0
                 ducked = DUCK_LOOKS if owner else max(0, ducked - 1)
                 self._speaker.duck(ducked > 0)
                 if not voice:
-                    sure = False
+                    sure, owner_looks = False, 0
                     continue
-                heard = await asyncio.to_thread(
-                    transcribe_words, audio, settings.asr_root, self._asr_name, profile=self._profile
-                )
+                # Clear allowed voice → cut without waiting on Whisper. Filtering+ASR was killing interrupts.
+                if owner:
+                    owner_looks += 1
+                    found: tuple[float, bool] | None = (
+                        (max(0.0, len(audio) / RATE - WHO_WINDOW_S), False)
+                        if owner_looks >= OWNER_CUT_LOOKS
+                        else None
+                    )
+                    heard: list[Any] = []
+                else:
+                    owner_looks = 0
+                    heard = await asyncio.to_thread(
+                        transcribe_words, audio, settings.asr_root, self._asr_name
+                    )
+                    found = interruption(heard, self._speaker.aloud())
+                    if self._profile is not None and self._speaker.silent_for < TAIL_S:
+                        # Unclear whose voice: only an explicit stop word cuts in.
+                        if found is None or not found[1]:
+                            found = None
             except Exception:
                 log.exception("could not listen for an interruption")
                 return
-            said = self._speaker.aloud()
-            found = interruption(heard, said)
-            if self._profile is not None and self._speaker.silent_for < TAIL_S:
-                if margin is not None and margin > 0 and heard:
-                    # The owner may well use the same words as the reply.
-                    began = max(heard[0][1], len(audio) / RATE - WHO_WINDOW_S)
-                    found = found or (began, False)
-                elif margin is not None or found is None or not found[1]:
-                    # Too short to know whose voice it is: only an order to stop counts.
-                    found = None
             if found is None:
-                sure = False
+                if not owner:
+                    sure = False
                 continue
             start, order = found
-            # Two looks in a row, so that one misheard echo does not cut the reply.
-            if not (sure or order):
+            # Two looks in a row for word-based cuts, so one misheard echo does not stop the reply.
+            if not (owner or sure or order):
                 sure = True
                 continue
             self._recorder.drop_before(max(0, int((start - 0.25) * RATE)))
@@ -454,7 +485,7 @@ class VoiceService:
             # From here on this must finish, even if the next turn starts at once.
             self._interrupting, self._watcher = self._watcher, None
             self._replying = False
-            log.info("interrupted by the owner%s", "" if margin is None else f" ({margin:.2f})")
+            log.info("interrupted by allowed voice%s", "" if margin is None else f" ({margin:.2f})")
             if report := self._echo.report():
                 log.info("%s", report)
             await self._write(EventType.VOICE_STATE_CHANGED, {"state": "idle", "interrupted": True})
@@ -484,15 +515,9 @@ class VoiceService:
         return await self._transcribe(audio)
 
     async def _transcribe(self, audio: Any) -> str:
+        # Whose voice it is is already decided; chopping by voiceprint before Whisper drops real words.
         settings = self._settings
-        return await asyncio.to_thread(
-            transcribe_samples,
-            audio,
-            RATE,
-            settings.asr_root,
-            self._asr_name,
-            profile=self._profile,
-        )
+        return await asyncio.to_thread(transcribe_samples, audio, RATE, settings.asr_root, self._asr_name)
 
     async def _open_for_setup(self, *, keep_raw: bool = False) -> threading.Event:
         if not self._asr_available or not self._speaker_model.is_file():
