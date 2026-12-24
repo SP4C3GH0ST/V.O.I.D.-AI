@@ -703,6 +703,53 @@
         "title": "Capability",
         "type": "object"
       },
+      "CompanionOut": {
+        "properties": {
+          "because": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Because"
+          },
+          "low_power": {
+            "title": "Low Power",
+            "type": "boolean"
+          },
+          "low_power_model": {
+            "title": "Low Power Model",
+            "type": "string"
+          },
+          "notice_access": {
+            "title": "Notice Access",
+            "type": "string"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/NoticeOut"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/Preferences"
+          }
+        },
+        "required": [
+          "preferences",
+          "low_power",
+          "because",
+          "low_power_model",
+          "notice_access",
+          "notices"
+        ],
+        "title": "CompanionOut",
+        "type": "object"
+      },
       "ComponentHealth": {
         "additionalProperties": false,
         "properties": {
@@ -997,6 +1044,8 @@
           "run.state.changed",
           "system.degraded",
           "system.stopped",
+          "system.power",
+          "notice.arrived",
           "approval.requested",
           "approval.decided",
           "tool.started",
@@ -1445,6 +1494,57 @@
         "title": "NodeStatus",
         "type": "string"
       },
+      "NoticeOut": {
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "at": {
+            "title": "At",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "app",
+          "message",
+          "at"
+        ],
+        "title": "NoticeOut",
+        "type": "object"
+      },
+      "NoticeTextOut": {
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "title",
+          "text"
+        ],
+        "title": "NoticeTextOut",
+        "type": "object"
+      },
       "PolicyDecisionKind": {
         "enum": [
           "allow",
@@ -1452,6 +1552,33 @@
         ],
         "title": "PolicyDecisionKind",
         "type": "string"
+      },
+      "Preferences": {
+        "additionalProperties": false,
+        "properties": {
+          "announce": {
+            "default": true,
+            "title": "Announce",
+            "type": "boolean"
+          },
+          "listen_for_answer": {
+            "default": true,
+            "title": "Listen For Answer",
+            "type": "boolean"
+          },
+          "power": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "low",
+              "full"
+            ],
+            "title": "Power",
+            "type": "string"
+          }
+        },
+        "title": "Preferences",
+        "type": "object"
       },
       "ProjectCreateIn": {
         "additionalProperties": false,
@@ -2504,6 +2631,14 @@
             "title": "Asr Model",
             "type": "string"
           },
+          "can_learn": {
+            "title": "Can Learn",
+            "type": "boolean"
+          },
+          "knows_owner": {
+            "title": "Knows Owner",
+            "type": "boolean"
+          },
           "listening": {
             "title": "Listening",
             "type": "boolean"
@@ -2544,7 +2679,9 @@
           "asr_model",
           "asr_available",
           "tts_voice",
-          "tts_available"
+          "tts_available",
+          "knows_owner",
+          "can_learn"
         ],
         "title": "VoiceStatusOut",
         "type": "object"
@@ -3236,6 +3373,61 @@
           }
         },
         "summary": "Capabilities"
+      }
+    },
+    "/v1/companion": {
+      "get": {
+        "description": "Power mode, and which apps have notifications. Never what a notification says.",
+        "operationId": "companion_status_v1_companion_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Companion Status"
+      },
+      "put": {
+        "operationId": "companion_change_v1_companion_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Companion Change"
       }
     },
     "/v1/conversations": {
@@ -3999,6 +4191,45 @@
           }
         },
         "summary": "List Models"
+      }
+    },
+    "/v1/notices/{notice_id}/reveal": {
+      "post": {
+        "operationId": "notice_reveal_v1_notices__notice_id__reveal_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notice_id",
+            "required": true,
+            "schema": {
+              "title": "Notice Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeTextOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Notice Reveal"
       }
     },
     "/v1/project-runs": {
@@ -5083,6 +5314,68 @@
           }
         },
         "summary": "Voice Mute"
+      }
+    },
+    "/v1/voice/profile": {
+      "delete": {
+        "operationId": "voice_profile_forget_v1_voice_profile_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Voice Profile Forget"
+      }
+    },
+    "/v1/voice/profile/{step}": {
+      "post": {
+        "description": "Voice setup: first the owner reads aloud, then V.O.I.D. talks and hears itself.",
+        "operationId": "voice_profile_learn_v1_voice_profile__step__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "step",
+            "required": true,
+            "schema": {
+              "enum": [
+                "owner",
+                "own"
+              ],
+              "title": "Step",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Voice Profile Learn"
       }
     },
     "/v1/voice/speak": {

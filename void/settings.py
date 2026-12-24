@@ -46,6 +46,11 @@ class Settings(BaseSettings):
         "ollama/qwen3:14b",
     )
 
+    # Answers while a game or an editor needs the GPU.
+    low_power_model: str = "ollama/qwen3:8b"
+    # Watches GPU load and notifications. Off in tests, which must not react to the owner's own PC.
+    companion: bool = True
+
     ollama_base_url: str = "http://127.0.0.1:11434"
     openclaw_port: int = 18789
     openclaw_install_dir: Path = Path(__file__).resolve().parent.parent / "runtime" / "openclaw"
@@ -58,11 +63,15 @@ class Settings(BaseSettings):
     # Local speech recognition (Phase 3). The model files live outside the repo, on the owner's
     # models drive by default; see `asr_root`.
     asr_model: str = "large-v3-turbo"
+    # Runs on the processor, while the GPU is needed elsewhere.
+    asr_low_power_model: str = "small.en"
     asr_model_root: Path = Path(r"E:\ollama-models\whisper")
     # Kokoro speech output; without its files the Windows voices are used. See scripts/setup_voice.py.
     # Kokoro voices joined with "+" are blended.
     tts_voice: str = "bm_george+bm_lewis"
     tts_model_root: Path = Path(r"E:\ollama-models\kokoro")
+    # Tells the owner's voice from V.O.I.D.'s own. See scripts/setup_voice.py.
+    speaker_model_root: Path = Path(r"E:\ollama-models\speaker")
 
     @field_validator("bind")
     @classmethod
@@ -86,8 +95,9 @@ class Settings(BaseSettings):
         ]
         if bad:
             raise ValueError(f"local_only privacy mode allows only ollama/* models, got {bad}")
-        if self.default_model not in self.allowed_local_models:
-            raise ValueError("default_model must be one of allowed_local_models")
+        for name in ("default_model", "low_power_model"):
+            if getattr(self, name) not in self.allowed_local_models:
+                raise ValueError(f"{name} must be one of allowed_local_models")
         return self
 
     @property
@@ -128,6 +138,17 @@ class Settings(BaseSettings):
         if candidate.exists() or candidate.parent.exists():
             return candidate
         return self.data_dir / "models" / "kokoro"
+
+    @property
+    def speaker_root(self) -> Path:
+        candidate = self.speaker_model_root
+        if candidate.exists() or candidate.parent.exists():
+            return candidate
+        return self.data_dir / "models" / "speaker"
+
+    @property
+    def voice_profile_path(self) -> Path:
+        return self.data_dir / "voice" / "profile.npz"
 
 
 @lru_cache

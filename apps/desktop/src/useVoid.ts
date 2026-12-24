@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Capabilities, Health, VoiceStatusOut, VoidEvent } from "@void/contracts";
+import type { Capabilities, CompanionOut, Health, VoiceStatusOut, VoidEvent } from "@void/contracts";
 import type { ConnectionState } from "../electron/bridge";
 import {
   applyEvents,
@@ -19,6 +19,7 @@ export interface VoidState {
   health: Health | null;
   caps: Capabilities | null;
   voice: VoiceStatusOut | null;
+  companion: CompanionOut | null;
   apiError: string | null;
   connection: ConnectionState;
   core: CoreView;
@@ -35,16 +36,23 @@ export function useVoid(): VoidState {
   const [caps, setCaps] = useState<Capabilities | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
   const [voice, setVoice] = useState<VoiceStatusOut | null>(null);
+  const [companion, setCompanion] = useState<CompanionOut | null>(null);
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [model, setModel] = useState<CoreModel>(EMPTY_MODEL);
   const [now, setNow] = useState(() => Date.now());
   const [listeners] = useState(() => new Set<Listener>());
 
   const refresh = useCallback(async () => {
-    const [h, c, v] = await Promise.all([window.void.health(), window.void.capabilities(), window.void.voiceStatus()]);
+    const [h, c, v, p] = await Promise.all([
+      window.void.health(),
+      window.void.capabilities(),
+      window.void.voiceStatus(),
+      window.void.companion(),
+    ]);
     if (h.ok) setHealth(h.value);
     if (c.ok) setCaps(c.value);
     if (v.ok) setVoice(v.value);
+    if (p.ok) setCompanion(p.value);
     setApiError(h.ok ? null : h.error);
   }, []);
 
@@ -65,6 +73,11 @@ export function useVoid(): VoidState {
       setModel((m) => applyEvents(m, [frame.event]));
       setNow(Date.now());
       for (const fn of listeners) fn(frame.event);
+      if (frame.event.type === "notice.arrived" || frame.event.type === "system.power") {
+        void window.void.companion().then((r) => {
+          if (r.ok) setCompanion(r.value);
+        });
+      }
     });
     let pushed = false;
     const onState = (state: ConnectionState) => {
@@ -114,5 +127,5 @@ export function useVoid(): VoidState {
     [model, connection, apiError, health, now],
   );
 
-  return { health, caps, voice, apiError, connection, core, refresh, subscribe };
+  return { health, caps, voice, companion, apiError, connection, core, refresh, subscribe };
 }

@@ -291,6 +291,76 @@ async def test_talking_over_a_reply_stops_it_and_starts_the_next_turn(
     assert not recorder.open
 
 
+async def test_a_notification_is_opened_only_on_request_and_audited_without_its_text(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from void.control import notices
+
+    text = notices.NoticeText("WhatsApp", "Asha", "the surprise party is at eight")
+    monkeypatch.setattr(notices, "read", lambda notice_id: text if notice_id == 7 else None)
+    assert (await api.http.post("/v1/notices/8/reveal")).status_code == 404
+    shown = await api.http.post("/v1/notices/7/reveal")
+    assert shown.json() == {"app": "WhatsApp", "title": "Asha", "text": text.text}
+    assert (
+        await api.http.post("/v1/notices/7/reveal", headers={"Authorization": "Bearer wrong"})
+    ).status_code == 401
+    audit = (await api.http.get("/v1/audit")).text
+    assert "notification from WhatsApp read" in audit and "Asha" not in audit and "surprise" not in audit
+    bad = {"power": "turbo", "announce": True, "listen_for_answer": True}
+    assert (await api.http.put("/v1/companion", json=bad)).status_code == 422
+
+
+async def test_its_own_garbled_voice_never_interrupts_it(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The owner's case of 2026-12-24: speaker beside the microphone, and an echo too garbled to match the reply."""
+    recorder = _TalkingRecorder(asyncio.get_running_loop())
+    voice = api.app.state.void.voice
+    interrupted: list[bool] = []
+    garbled = [("I", 0.0, 0.2), ("can", 0.2, 0.4), ("send", 0.4, 0.7), ("you", 0.7, 0.9), ("back", 0.9, 1.2)]
+
+    class Profile:
+        margin_now: float | None = -0.4
+
+        def margin(self, _audio: Any) -> float | None:
+            return self.margin_now
+
+    async def on_interrupt() -> None:
+        interrupted.append(True)
+
+    monkeypatch.setattr(voice, "_recorder", recorder)
+    monkeypatch.setattr(voice, "_asr_available", True)
+    monkeypatch.setattr(voice, "on_interrupt", on_interrupt)
+    monkeypatch.setattr(voice, "preload", lambda: None)
+    monkeypatch.setattr(voice._speaker, "aloud", lambda: "I find the present company agreeable.")
+    monkeypatch.setattr(type(voice._speaker), "silent_for", property(lambda _self: 0.0))
+    monkeypatch.setattr(voice_service, "WATCH_EVERY_S", 0.01)
+    monkeypatch.setattr(voice_service, "TAIL_S", 0.01)
+    monkeypatch.setattr(voice_service, "wait_for_turn", lambda _snapshot, _cancel: True)
+    monkeypatch.setattr(voice_service, "transcribe_samples", lambda *_a: "Hi, how are you?")
+    monkeypatch.setattr(voice_service, "transcribe_words", lambda *_a: garbled)
+    monkeypatch.setattr(voice_service, "voice_in", lambda _audio: True)
+    try:
+        for profile in (None, Profile()):
+            monkeypatch.setattr(voice, "_profile", None)
+            monkeypatch.setattr(type(voice._speaker), "silent_for", property(lambda _self: 9.0))
+            await voice.listen_turn(conversation=True)
+            monkeypatch.setattr(voice, "_profile", profile)
+            monkeypatch.setattr(type(voice._speaker), "silent_for", property(lambda _self: 0.0))
+            voice._replying = True
+            await asyncio.sleep(0.3)
+            assert not interrupted, f"interrupted itself (voice known: {profile is not None})"
+            if profile is not None:
+                # The same words in the owner's voice do interrupt.
+                profile.margin_now = 0.3
+                for _ in range(200):
+                    if interrupted:
+                        break
+                    await asyncio.sleep(0.01)
+                assert interrupted
+    finally:
+        monkeypatch.setattr(type(voice._speaker), "silent_for", property(lambda _self: 9.0))
+        await voice.cancel()
+
+
 @pytest.mark.skipif(not asr_available(), reason="faster-whisper/sounddevice not installed")
 @pytest.mark.parametrize(
     "path, body", [("voice/cancel", None), ("voice/mute", {"muted": True}), ("runs/stop-all", None)]

@@ -47,6 +47,8 @@ export class TestApi {
         VOID_API_PORT: String(this.port),
         VOID_DATA_DIR: this.dataDir,
         VOID_DB_NAME: "void_test",
+        // Tests must not react to the owner's own notifications or games.
+        VOID_COMPANION: "false",
         ...this.opts.env,
       },
       stdio: ["ignore", log, log],

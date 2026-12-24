@@ -9,7 +9,10 @@ test.setTimeout(10 * 60_000);
 test("the owner talks over a reply, which stops, and the conversation goes on in the same chat", async () => {
   const api = new TestApi(8778, "assistant", {
     module: "tests.voice_api",
-    env: { VOID_TEST_SPEECH: "Tell me a long story about a lighthouse keeper.|!No, actually, tell me about volcanoes instead.|Goodbye." },
+    env: {
+      VOID_TEST_SPEECH: "Tell me a long story about a lighthouse keeper.|!No, actually, tell me about volcanoes instead.|Goodbye.",
+      VOID_TEST_KNOWS_OWNER: "1",
+    },
   });
   await api.start();
   const { app, page } = await launchDesktop(api);

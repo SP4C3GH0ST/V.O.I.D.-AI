@@ -40,7 +40,8 @@ Heard = tuple[str, float, float, float]
 """Word, start and end in seconds, and how sure the recognizer is of it."""
 
 _model: WhisperModel | None = None
-_model_key: tuple[str, str] | None = None
+_model_key: tuple[str, str, bool] | None = None
+_spare_gpu = False
 # Everything runs on this one thread: a GPU model loaded on one thread and used on another crashes at exit.
 _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="void-asr")
 
@@ -62,10 +63,17 @@ def _add_gpu_libraries() -> None:
             os.environ["PATH"] = f"{folder}{os.pathsep}{os.environ.get('PATH', '')}"
 
 
+def spare_gpu(on: bool) -> None:
+    """Keep recognition off the GPU, starting with the next use."""
+    global _spare_gpu
+    _spare_gpu = on
+
+
 def _load_model(root: Path, name: str) -> WhisperModel:
     global _model, _model_key
-    key = (str(root), name)
+    key = (str(root), name, _spare_gpu)
     if _model is None or _model_key != key:
+        _model = None  # frees the GPU before anything else is loaded
         from faster_whisper import WhisperModel
 
         def load(device: str, kind: str, local: bool) -> WhisperModel:
@@ -77,6 +85,8 @@ def _load_model(root: Path, name: str) -> WhisperModel:
             return model
 
         try:
+            if _spare_gpu:
+                raise RuntimeError("the GPU is needed elsewhere")
             _add_gpu_libraries()
             _model = load("cuda", "int8_float16", True)
         except Exception as e:
@@ -215,6 +225,7 @@ class Recorder:
     def __init__(self, echo: EchoPath | None = None) -> None:
         self._echo = echo
         self._frames: list[np.ndarray] = []
+        self._raw: list[np.ndarray] | None = None
         self._stream: Any = None
         self._lock = threading.Lock()
 
@@ -222,18 +233,22 @@ class Recorder:
     def recording(self) -> bool:
         return self._stream is not None
 
-    def start(self) -> None:
+    def start(self, *, keep_raw: bool = False) -> None:
+        """`keep_raw` also keeps the sound as it came in, for learning how V.O.I.D. sounds in this room."""
         import sounddevice as sd
 
         if self._stream is not None:
             raise RuntimeError("already recording")
         with self._lock:
             self._frames = []
+            self._raw = [] if keep_raw else None
         if self._echo is not None:
             self._echo.start()
 
         def callback(indata: np.ndarray, _frames: int, _time: Any, _status: Any) -> None:
             block = np.array(indata[:, 0], dtype=np.float32)
+            if self._raw is not None:
+                self._raw.append(block)
             if self._echo is not None:
                 block = self._echo.clean(block, self._echo.clock())
             with self._lock:
@@ -249,6 +264,11 @@ class Recorder:
         """What has been captured so far, without stopping."""
         with self._lock:
             return np.concatenate(self._frames) if self._frames else np.zeros(0, dtype=np.float32)
+
+    def raw(self) -> np.ndarray:
+        """The same moments before echo removal, when they were kept."""
+        kept, self._raw = self._raw, None
+        return np.concatenate(kept) if kept else np.zeros(0, dtype=np.float32)
 
     def drop_before(self, sample: int) -> None:
         """Forget everything before `sample`, counted as in `snapshot`, and keep recording."""

@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
+import type { Preferences } from "@void/contracts";
 import type { ShellInfo } from "../../electron/bridge";
 import { latestFrames, onFrames, type FrameSnapshot } from "../core/frames";
 import { usePrefersReducedMotion, type Appearance } from "../settings";
 import type { VoidState } from "../useVoid";
 import { Unavailable } from "./Unavailable";
+import { VoiceSetup } from "./VoiceSetup";
 
 function Row({ k, children }: { k: string; children: ReactNode }) {
   return (
@@ -31,6 +33,10 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
     void window.void.shellInfo().then((r) => r.ok && setInfo(r.value));
   }, []);
   const caps = state.caps;
+  const companion = state.companion;
+  const prefer = (patch: Partial<Preferences>) => {
+    if (companion) void window.void.setCompanion({ ...companion.preferences, ...patch }).then(() => state.refresh());
+  };
 
   return (
     <div className="screen">
@@ -116,7 +122,46 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
         ) : (
           <p className="muted">Unavailable while the API is unreachable.</p>
         )}
-        <p className="hint">Choose Quick, Balanced or Deep under the message box. Cloud routing arrives in Phase 4.</p>
+        <p className="hint">Choose Quick, Balanced or Deep under the message box. Spoken conversations always use the default model, which is already loaded.</p>
+      </section>
+
+      <section className="card" aria-labelledby="companion-h">
+        <h2 id="companion-h">Gaming and notifications</h2>
+        {companion ? (
+          <>
+            <div className="form-grid">
+              <label htmlFor="power">Low power</label>
+              <select id="power" value={companion.preferences.power} onChange={(e) => prefer({ power: e.target.value as Preferences["power"] })}>
+                <option value="auto">Automatic: when a game or editor needs the GPU</option>
+                <option value="low">Always</option>
+                <option value="full">Never</option>
+              </select>
+              <span className="hint under">
+                {companion.low_power ? `On now${companion.because ? `, for ${companion.because}` : ""}. ` : "Off now. "}
+                {companion.low_power_model.replace("ollama/", "")} answers, then leaves the GPU; speech recognition runs on the processor.
+              </span>
+              <label className="check">
+                <input type="checkbox" checked={companion.preferences.announce} onChange={(e) => prefer({ announce: e.target.checked })} />
+                Tell me aloud when a notification comes in
+              </label>
+              <span className="hint">Only the app is named. Silent while voice is muted, the screen is locked, or you are in a call.</span>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={companion.preferences.listen_for_answer}
+                  onChange={(e) => prefer({ listen_for_answer: e.target.checked })}
+                />
+                Listen for my answer
+              </label>
+              <span className="hint">After asking, the microphone opens for up to 8 seconds. Who it is from is read only if you say yes.</span>
+            </div>
+            {companion.notice_access !== "allowed" && (
+              <p className="notice-inline">Windows notification access: {companion.notice_access}.</p>
+            )}
+          </>
+        ) : (
+          <p className="muted">Unavailable while the API is unreachable.</p>
+        )}
       </section>
 
       <section className="card" aria-labelledby="diag-h">
@@ -169,8 +214,9 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
             </label>
             <p className="hint">
               The voice button starts a conversation: talk, pause, and V.O.I.D. acts and answers aloud. The microphone
-              button only dictates into the message box. The microphone is on only while &ldquo;Listening&rdquo; shows.
+              button only dictates into the message box.
             </p>
+            <VoiceSetup state={state} />
           </>
         ) : (
           <p className="muted">Unavailable while the API is unreachable.</p>

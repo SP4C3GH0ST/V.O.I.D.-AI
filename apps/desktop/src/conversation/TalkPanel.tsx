@@ -6,6 +6,7 @@ const TEXT: Record<Exclude<TalkPhase, "off">, { title: string; hint: string }> =
   working: { title: "Thinking", hint: "Microphone on. Keep talking to add something." },
   speaking: { title: "Speaking", hint: "Microphone on. Talk over me to interrupt." },
 };
+const ONE_WAY = "Not listening while I talk. Voice setup in Settings changes that.";
 const CAPTION_CHARS = 170;
 
 /** The end of a long text, from the start of a word. */
@@ -19,6 +20,8 @@ interface Props {
   phase: TalkPhase;
   /** Why a conversation cannot start now, if it cannot. */
   blocked: string | null;
+  /** V.O.I.D. knows the owner's voice, so it can be interrupted by talking. */
+  duplex: boolean;
   said: string;
   reply: string;
   onStart: () => void;
@@ -27,7 +30,7 @@ interface Props {
 }
 
 /** One-to-one voice conversation, over the 3D view. Everything said is also in the chat. */
-export function TalkPanel({ phase, blocked, said, reply, onStart, onInterrupt, onEnd }: Props) {
+export function TalkPanel({ phase, blocked, duplex, said, reply, onStart, onInterrupt, onEnd }: Props) {
   if (phase === "off") {
     return (
       <div className="talk-panel">
@@ -51,7 +54,7 @@ export function TalkPanel({ phase, blocked, said, reply, onStart, onInterrupt, o
         </span>
         <div className="talk-text" role="status">
           <strong>{TEXT[phase].title}</strong>
-          <span className="muted">{TEXT[phase].hint}</span>
+          <span className="muted">{phase === "speaking" && !duplex ? ONE_WAY : TEXT[phase].hint}</span>
         </div>
         {phase !== "listening" && (
           <button type="button" className="ghost small" onClick={onInterrupt}>

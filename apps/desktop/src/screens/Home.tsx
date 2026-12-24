@@ -396,6 +396,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
           <TalkPanel
             phase={talk.phase}
             blocked={talkBlocked}
+            duplex={state.voice?.knows_owner ?? false}
             said={lastUser ?? ""}
             reply={messages.at(-1)?.role === "assistant" ? (messages.at(-1)?.text ?? "") : ""}
             onStart={startTalk}

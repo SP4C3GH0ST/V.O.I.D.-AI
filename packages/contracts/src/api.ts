@@ -282,6 +282,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/companion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Companion Status
+         * @description Power mode, and which apps have notifications. Never what a notification says.
+         */
+        get: operations["companion_status_v1_companion_get"];
+        /** Companion Change */
+        put: operations["companion_change_v1_companion_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations": {
         parameters: {
             query?: never;
@@ -503,6 +524,23 @@ export interface paths {
         get: operations["list_models_v1_models_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notices/{notice_id}/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Notice Reveal */
+        post: operations["notice_reveal_v1_notices__notice_id__reveal_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -954,6 +992,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/voice/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Voice Profile Forget */
+        delete: operations["voice_profile_forget_v1_voice_profile_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/voice/profile/{step}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Voice Profile Learn
+         * @description Voice setup: first the owner reads aloud, then V.O.I.D. talks and hears itself.
+         */
+        post: operations["voice_profile_learn_v1_voice_profile__step__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/voice/speak": {
         parameters: {
             query?: never;
@@ -1309,6 +1384,20 @@ export interface components {
             /** Version */
             version?: string | null;
         };
+        /** CompanionOut */
+        CompanionOut: {
+            /** Because */
+            because: string | null;
+            /** Low Power */
+            low_power: boolean;
+            /** Low Power Model */
+            low_power_model: string;
+            /** Notice Access */
+            notice_access: string;
+            /** Notices */
+            notices: components["schemas"]["NoticeOut"][];
+            preferences: components["schemas"]["Preferences"];
+        };
         /** ComponentHealth */
         ComponentHealth: {
             /** Detail */
@@ -1439,7 +1528,7 @@ export interface components {
          * EventType
          * @enum {string}
          */
-        EventType: "conversation.user_submitted" | "model.stream.delta" | "model.stream.completed" | "run.state.changed" | "system.degraded" | "system.stopped" | "approval.requested" | "approval.decided" | "tool.started" | "tool.executed" | "tool.denied" | "voice.state_changed" | "voice.mouth" | "memory.updated" | "agent.proposed" | "agent.updated" | "agent.run.started" | "agent.run.finished" | "project.updated" | "project.run.started" | "project.node.updated" | "project.run.finished";
+        EventType: "conversation.user_submitted" | "model.stream.delta" | "model.stream.completed" | "run.state.changed" | "system.degraded" | "system.stopped" | "system.power" | "notice.arrived" | "approval.requested" | "approval.decided" | "tool.started" | "tool.executed" | "tool.denied" | "voice.state_changed" | "voice.mouth" | "memory.updated" | "agent.proposed" | "agent.updated" | "agent.run.started" | "agent.run.finished" | "project.updated" | "project.run.started" | "project.node.updated" | "project.run.finished";
         /** FileIn */
         FileIn: {
             /** Path */
@@ -1613,11 +1702,50 @@ export interface components {
          * @enum {string}
          */
         NodeStatus: "queued" | "running" | "waiting_approval" | "succeeded" | "failed" | "cancelled";
+        /** NoticeOut */
+        NoticeOut: {
+            /** App */
+            app: string;
+            /** At */
+            at: number;
+            /** Id */
+            id: number;
+            /** Message */
+            message: boolean;
+        };
+        /** NoticeTextOut */
+        NoticeTextOut: {
+            /** App */
+            app: string;
+            /** Text */
+            text: string;
+            /** Title */
+            title: string;
+        };
         /**
          * PolicyDecisionKind
          * @enum {string}
          */
         PolicyDecisionKind: "allow" | "deny";
+        /** Preferences */
+        Preferences: {
+            /**
+             * Announce
+             * @default true
+             */
+            announce: boolean;
+            /**
+             * Listen For Answer
+             * @default true
+             */
+            listen_for_answer: boolean;
+            /**
+             * Power
+             * @default auto
+             * @enum {string}
+             */
+            power: "auto" | "low" | "full";
+        };
         /** ProjectCreateIn */
         ProjectCreateIn: {
             /**
@@ -2040,6 +2168,10 @@ export interface components {
             asr_available: boolean;
             /** Asr Model */
             asr_model: string;
+            /** Can Learn */
+            can_learn: boolean;
+            /** Knows Owner */
+            knows_owner: boolean;
             /** Listening */
             listening: boolean;
             /** Microphone */
@@ -2556,6 +2688,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Capabilities"];
+                };
+            };
+        };
+    };
+    companion_status_v1_companion_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanionOut"];
+                };
+            };
+        };
+    };
+    companion_change_v1_companion_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Preferences"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3113,6 +3298,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelCatalogOut"];
+                };
+            };
+        };
+    };
+    notice_reveal_v1_notices__notice_id__reveal_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                notice_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticeTextOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3948,6 +4164,57 @@ export interface operations {
                 "application/json": components["schemas"]["MuteIn"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    voice_profile_forget_v1_voice_profile_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceStatusOut"];
+                };
+            };
+        };
+    };
+    voice_profile_learn_v1_voice_profile__step__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                step: "owner" | "own";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

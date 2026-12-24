@@ -4,6 +4,7 @@ The phrases in VOID_TEST_SPEECH (separated by "|") are heard in real time, one p
 A phrase that starts with "!" is said over the reply instead.
 The microphone also hears V.O.I.D.'s own voice as a room with a Bluetooth speaker returns it: late, reverberant,
 distorted, and louder than the owner. Speech recognition, the model, tools and spoken replies are all real.
+With VOID_TEST_KNOWS_OWNER the voice setup has been done in this room; without it, as on a first start, it has not.
 """
 
 from __future__ import annotations
@@ -16,10 +17,12 @@ from typing import Any
 
 import numpy as np
 
+import services.api.voice_service as voice_service
 from void.settings import get_settings
 from void.voice.asr import TARGET_RATE, resample_to_16k
 from void.voice.echo import BLOCK, LEAD_S, EchoPath
 from void.voice.tts import synthesize
+from void.voice.voiceprint import MODEL_FILE, learn
 
 _settings = get_settings()
 _phrases = [
@@ -29,6 +32,21 @@ _phrases = [
 _TALK_OVER_AFTER_S = 4.0
 _ECHO_LATE_S = 0.35
 _ECHO_TAPS = ((0.0, 1.0), (0.013, 0.4), (0.029, -0.3), (0.047, 0.2), (0.083, 0.1))
+# A small speaker turned up beside the microphone: far too distorted for the echo canceller to remove.
+_DRIVE = 6.0
+
+
+def _through_the_room(voice: np.ndarray) -> np.ndarray:
+    parts = [g * np.roll(voice, int(d * TARGET_RATE)) for d, g in _ECHO_TAPS]
+    return np.asarray(np.tanh(_DRIVE * np.sum(parts, axis=0)) / 2, dtype=np.float32)
+
+
+def _set_up_voices(service: Any) -> None:
+    read = "Good evening. Most days I ask about films and the news. No, wait, that is not what I meant. "
+    read += "Open the last file, tell me the time, and remind me what we decided yesterday. When I say stop, I stop."
+    owner = resample_to_16k(*synthesize(read + " " + read, _settings.tts_root, "bf_emma"))
+    own = resample_to_16k(*synthesize(voice_service.SAMPLE, _settings.tts_root, _settings.tts_voice))
+    service._profile = learn(0.6 * owner, [_through_the_room(own)], _settings.speaker_root / MODEL_FILE)
 
 
 class RecordedSpeech:
@@ -67,7 +85,7 @@ class RecordedSpeech:
                 first = int((at - LEAD_S - _ECHO_LATE_S) * TARGET_RATE) - BLOCK
                 with self._echo._lock:
                     parts = [g * self._echo._far(first - int(d * TARGET_RATE), BLOCK) for d, g in _ECHO_TAPS]
-                block += np.tanh(2 * np.sum(parts, axis=0)).astype(np.float32) / 2
+                block += np.tanh(_DRIVE * np.sum(parts, axis=0)).astype(np.float32) / 2
                 block = self._echo.clean(block, at)
             with self._lock:
                 self._audio = np.concatenate([self._audio, block])
@@ -97,12 +115,13 @@ class RecordedSpeech:
 
 
 if __name__ == "__main__":
-    import services.api.voice_service as voice_service
 
     class Service(voice_service.VoiceService):
         def __init__(self, *args: Any) -> None:
             super().__init__(*args)
             RecordedSpeech.service = self
+            if os.environ.get("VOID_TEST_KNOWS_OWNER"):
+                _set_up_voices(self)
 
     voice_service.Recorder = RecordedSpeech  # type: ignore[attr-defined,assignment]
     voice_service.VoiceService = Service  # type: ignore[misc,assignment]

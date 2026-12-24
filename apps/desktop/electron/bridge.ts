@@ -6,6 +6,7 @@ import type {
   Approval,
   AuditRecord,
   Capabilities,
+  CompanionOut,
   Conversation,
   ConversationPatch,
   EventFrame,
@@ -17,6 +18,8 @@ import type {
   MemoryItem,
   MemoryPatchIn,
   ModelCatalogOut,
+  NoticeTextOut,
+  Preferences,
   ProjectPlan,
   ProjectRunRecord,
   ProjectSchedule,
@@ -115,6 +118,13 @@ export interface VoidBridge {
   voiceTurn(conversation: boolean): Promise<BridgeResult<TurnOut>>;
   voiceCancel(): Promise<BridgeResult<VoiceActionOut>>;
   setMuted(muted: boolean): Promise<BridgeResult<VoiceStatusOut>>;
+  /** Voice setup: "owner" while the owner reads aloud, then "own" while V.O.I.D. talks. */
+  voiceLearn(step: "owner" | "own"): Promise<BridgeResult<VoiceStatusOut>>;
+  voiceForget(): Promise<BridgeResult<VoiceStatusOut>>;
+  companion(): Promise<BridgeResult<CompanionOut>>;
+  setCompanion(preferences: Preferences): Promise<BridgeResult<CompanionOut>>;
+  /** Read one notification. Until this is called only its app is known. */
+  revealNotice(id: number): Promise<BridgeResult<NoticeTextOut>>;
   listMemories(query?: string, scope?: string): Promise<BridgeResult<MemoryItem[]>>;
   createMemory(input: MemoryCreateIn): Promise<BridgeResult<MemoryItem>>;
   updateMemory(memoryId: string, patch: MemoryPatchIn): Promise<BridgeResult<MemoryItem>>;
@@ -186,6 +196,11 @@ export const CHANNELS = {
   voiceTurn: "void:voice:turn",
   voiceCancel: "void:voice:cancel",
   voiceMute: "void:voice:mute",
+  voiceLearn: "void:voice:learn",
+  voiceForget: "void:voice:forget",
+  companionGet: "void:companion:get",
+  companionSet: "void:companion:set",
+  noticeReveal: "void:notices:reveal",
   memoriesList: "void:memories:list",
   memoriesCreate: "void:memories:create",
   memoriesUpdate: "void:memories:update",

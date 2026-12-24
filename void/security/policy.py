@@ -39,6 +39,8 @@ class Action(StrEnum):
     PROJECT_READ = "project.read"
     PROJECT_WRITE = "project.write"
     PROJECT_RUN = "project.run"
+    NOTICE_READ = "notice.read"
+    SETTINGS_WRITE = "settings.write"
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,8 @@ PHASE1_OWNER_GRANTS: frozenset[Action] = frozenset(
         Action.PROJECT_READ,
         Action.PROJECT_WRITE,
         Action.PROJECT_RUN,
+        Action.NOTICE_READ,
+        Action.SETTINGS_WRITE,
     }
 )
 

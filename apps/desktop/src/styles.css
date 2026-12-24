@@ -493,3 +493,18 @@ html.orb-window, html.orb-window body, html.orb-window #root { background: trans
 .task-ask { font-size: 13px; margin: 0; }
 .manual-tools { margin-top: 20px; }
 .manual-tools > summary { cursor: pointer; padding: 6px 0; }
+
+/* Notifications and voice setup */
+.notices { position: fixed; right: 18px; bottom: 18px; z-index: 30; width: min(340px, calc(100vw - 36px)); display: grid; gap: 8px; }
+.notices > p { margin: 0; text-align: right; font-size: 12px; }
+.notice-card { display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--line-strong); background: #0f141cf7; box-shadow: 0 10px 34px #000a; font-size: 13px; }
+.notice-card > div { flex: 1; min-width: 0; display: grid; gap: 6px; justify-items: start; }
+.notice-card p { margin: 0; overflow-wrap: anywhere; }
+.voice-setup { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.voice-setup h3 { margin: 0 0 6px; font-size: 14px; }
+.voice-setup blockquote { margin: 10px 0; padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--raised); border-radius: 0 10px 10px 0; display: grid; gap: 8px; line-height: 1.55; }
+.button-row { display: flex; gap: 8px; margin-top: 10px; }
+
+.form-grid .hint.under {
+  grid-column: 2;
+}

@@ -24,6 +24,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from services.api.agent_service import AgentCapacity, AgentRunRejected, AgentService
+from services.api.companion import Companion, CompanionOut, Preferences
 from services.api.events import EventBus, EventWriter, SubscriberOverflow
 from services.api.project_service import ProjectRunRejected, ProjectService
 from services.api.runs import ACTOR_VOID, ConversationGone, RunCapacity, RunConflict, RunManager
@@ -279,6 +280,9 @@ class VoiceStatusOut(BaseModel):
     asr_available: bool
     tts_voice: str
     tts_available: bool
+    knows_owner: bool
+    """The owner's voice was learned, so talking over a reply works."""
+    can_learn: bool
 
 
 class TurnIn(BaseModel):
@@ -308,6 +312,12 @@ class ImageOut(BaseModel):
     data_url: str
 
 
+class NoticeTextOut(BaseModel):
+    app: str
+    title: str
+    text: str
+
+
 class VoiceActionOut(BaseModel):
     speaking: bool = False
     listening: bool = False
@@ -328,6 +338,7 @@ class AppState:
     projects: ProjectService
     broker: PolicyBroker
     voice: VoiceService
+    companion: Companion
     runtime_error: str | None = None
 
 
@@ -385,6 +396,13 @@ def create_app(
         bus = EventBus()
         writer = EventWriter(sm, bus)
         voice = VoiceService(writer, settings)
+        runs = RunManager(
+            writer,
+            rt,
+            max_concurrent=settings.max_concurrent_runs,
+            timeout_s=settings.run_timeout_s,
+            voice=voice,
+        )
         state = AppState(
             settings=settings,
             token=api_token,
@@ -394,13 +412,8 @@ def create_app(
             supervisor=supervisor,
             bus=bus,
             writer=writer,
-            runs=RunManager(
-                writer,
-                rt,
-                max_concurrent=settings.max_concurrent_runs,
-                timeout_s=settings.run_timeout_s,
-                voice=voice,
-            ),
+            runs=runs,
+            companion=Companion(writer, settings, voice, rt, lambda: runs.active),
             agents=AgentService(
                 writer,
                 rt,
@@ -430,6 +443,8 @@ def create_app(
         await state.agents.fail_orphaned()
         await state.projects.reclaim_on_startup()
         state.projects.start_scheduler()
+        if preload and settings.companion:
+            state.companion.start()
         starter: asyncio.Task[None] | None = None
         if supervisor is not None and isinstance(rt, OpenClawRuntime):
             starter = asyncio.create_task(_start_gateway(state, supervisor, rt))
@@ -440,6 +455,7 @@ def create_app(
                 starter.cancel()
             if warming is not None:
                 warming.cancel()
+            await state.companion.shutdown()
             await state.projects.shutdown()
             await state.agents.shutdown()
             await state.runs.shutdown()
@@ -809,6 +825,7 @@ def _routes(app: FastAPI) -> None:
             )
         if len(body.text) > st.settings.max_message_chars:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "message too long")
+        model = st.companion.model_for(model, body.spoken)
         try:
             run, conv = await st.runs.submit(
                 conv, p.id, body.text, model, reasoning=body.reasoning, spoken=body.spoken
@@ -831,6 +848,41 @@ def _routes(app: FastAPI) -> None:
             f"run {run.id} queued ({len(body.text)} chars, {model}, reasoning={body.reasoning})",
         )
         return SubmitOut(run=run, conversation=conv)
+
+    @app.get("/v1/companion", response_model=CompanionOut)
+    async def companion_status(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
+    ) -> CompanionOut:
+        """Power mode, and which apps have notifications. Never what a notification says."""
+        return _state(request).companion.status()
+
+    @app.put("/v1/companion", response_model=CompanionOut)
+    async def companion_change(
+        request: Request,
+        body: Preferences,
+        p: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))],
+    ) -> CompanionOut:
+        st = _state(request)
+        out = await st.companion.change(body)
+        await _audit(
+            st,
+            p.id,
+            Action.SETTINGS_WRITE,
+            "companion",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"power={body.power}, announce={body.announce}, listen_for_answer={body.listen_for_answer}",
+        )
+        return out
+
+    @app.post("/v1/notices/{notice_id}/reveal", response_model=NoticeTextOut)
+    async def notice_reveal(
+        request: Request, notice_id: int, _: Annotated[Principal, Depends(authorize(Action.NOTICE_READ))]
+    ) -> NoticeTextOut:
+        found = await _state(request).companion.reveal(notice_id, "opened on screen")
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "that notification is gone")
+        return NoticeTextOut(app=found.app, title=found.title, text=found.text)
 
     @app.get("/v1/runs", response_model=list[Run])
     async def list_active_runs(
@@ -1347,6 +1399,50 @@ def _routes(app: FastAPI) -> None:
             "voice conversation ended",
         )
         return VoiceActionOut()
+
+    @app.post("/v1/voice/profile/{step}", response_model=VoiceStatusOut)
+    async def voice_profile_learn(
+        request: Request,
+        step: Literal["owner", "own"],
+        p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))],
+    ) -> VoiceStatusOut:
+        """Voice setup: first the owner reads aloud, then V.O.I.D. talks and hears itself."""
+        st = _state(request)
+        try:
+            done = await (st.voice.learn_owner() if step == "owner" else st.voice.learn_own())
+        except (VoiceMuted, VoiceBusy) as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
+        except VoiceError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from None
+        if not done:
+            raise HTTPException(status.HTTP_409_CONFLICT, "voice setup was stopped")
+        await _audit(
+            st,
+            p.id,
+            Action.VOICE_USE,
+            "voice:profile",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"voice setup step {step} done; no recording kept",
+        )
+        return VoiceStatusOut(**st.voice.status())
+
+    @app.delete("/v1/voice/profile", response_model=VoiceStatusOut)
+    async def voice_profile_forget(
+        request: Request, p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))]
+    ) -> VoiceStatusOut:
+        st = _state(request)
+        await st.voice.forget_owner()
+        await _audit(
+            st,
+            p.id,
+            Action.VOICE_USE,
+            "voice:profile",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            "learned voice deleted",
+        )
+        return VoiceStatusOut(**st.voice.status())
 
     @app.post("/v1/voice/mute", response_model=VoiceStatusOut)
     async def voice_mute(

@@ -10,10 +10,12 @@ dependencies = [
     "fastapi>=0.168.4",
     "faster-whisper>=1.2.1",
     "httpx>=0.29.0",
+    "kaldi-native-fbank>=1.24.0",
     "keyring>=25.7.0",
     "kokoro-onnx==0.4.9",
     "openpyxl>=3.1.5",
     "pillow>=13.0.0",
+    "psutil>=7.2.2",
     "psycopg[binary]>=3.3.11",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
@@ -22,6 +24,12 @@ dependencies = [
     "sounddevice>=0.5.6",
     "sqlalchemy[asyncio]>=2.1.10",
     "uvicorn[standard]>=0.58.0",
+    "winrt-runtime>=4.2.1",
+    "winrt-windows-applicationmodel>=4!10.0.28000.3231",
+    "winrt-windows-foundation>=4!10.0.28000.3231",
+    "winrt-windows-foundation-collections>=4!10.0.28000.3231",
+    "winrt-windows-ui-notifications>=4!10.0.28000.3231",
+    "winrt-windows-ui-notifications-management>=4!10.0.28000.3231",
 ]
 
 [build-system]
@@ -53,7 +61,10 @@ files = ["void", "services"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["keyring.*", "faster_whisper.*", "sounddevice.*", "openpyxl.*"]
+module = [
+    "keyring.*", "faster_whisper.*", "sounddevice.*", "openpyxl.*", "onnxruntime.*", "kaldi_native_fbank.*",
+    "psutil.*", "winrt.*",
+]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

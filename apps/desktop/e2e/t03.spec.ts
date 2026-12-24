@@ -124,6 +124,30 @@ test("an approved action can be revoked before it runs", async () => {
   expect((await raw("/v1/tools/execute", "POST", { ...NOTEPAD, approval_id: id })).status).toBe(409);
 });
 
+test("Settings offer voice setup, low power and private notifications, and low power really switches", async () => {
+  const { page } = main;
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByTestId("voice-setup")).toContainText("does not listen while it is talking");
+  await expect(page.getByRole("button", { name: /Start voice setup/ })).toBeVisible();
+  const chip = page.locator(".topbar, header").getByText("Low power", { exact: true });
+  await expect(chip).toHaveCount(0);
+  await page.getByLabel("Low power", { exact: true }).selectOption("low");
+  await expect.poll(async () => (await raw("/v1/companion", "GET")).json.low_power).toBe(true);
+  await expect(chip).toBeVisible();
+  const announce = page.getByRole("checkbox", { name: /Tell me aloud/ });
+  await announce.click();
+  await expect.poll(async () => (await raw("/v1/companion", "GET")).json.preferences.announce).toBe(false);
+  await expect(announce).not.toBeChecked();
+  await page.locator("#companion-h").scrollIntoViewIfNeeded();
+  await shot(page, "1080p-companion");
+  await axe(page, "settings");
+  await announce.click();
+  await page.getByLabel("Low power", { exact: true }).selectOption("auto");
+  await expect(chip).toHaveCount(0);
+  // A notification that is not there cannot be opened, and that is said.
+  expect((await raw("/v1/notices/999999999/reveal", "POST")).status).toBe(404);
+});
+
 test("voice mute from the UI blocks speech and listening at the API", async () => {
   const { page } = main;
   await page.getByRole("button", { name: "Settings" }).click();

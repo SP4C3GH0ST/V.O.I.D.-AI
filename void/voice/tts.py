@@ -180,6 +180,16 @@ class Speaker:
         self._thread: threading.Thread | None = None
         self._text: queue.Queue[str | None] = queue.Queue()
         self._aloud: list[tuple[str, float]] = []
+        self._silent_at = -math.inf
+        self.utterance = 0
+        """Counts up with each one."""
+        self.finished = False
+        """The last utterance was said to its end."""
+
+    @property
+    def silent_for(self) -> float:
+        """Seconds since the last sound was handed to the speaker, which may still be playing it."""
+        return 0.0 if self.speaking else time.monotonic() - self._silent_at
 
     @property
     def voice_name(self) -> str:
@@ -189,6 +199,11 @@ class Speaker:
     def speaking(self) -> bool:
         """True only while sound is coming out."""
         return self._audible.is_set() and not self._stop.is_set()
+
+    @property
+    def busy(self) -> bool:
+        """True from the start of an utterance to its end, also before the first sound."""
+        return self._thread is not None and self._thread.is_alive()
 
     def aloud(self, within_s: float = 4.0) -> str:
         """What is being said, or was until `within_s` seconds ago."""
@@ -218,6 +233,8 @@ class Speaker:
         self._stop, self._audible, self._text = threading.Event(), threading.Event(), queue.Queue()
         self._aloud = []
         self._volume = 1.0
+        self.utterance += 1
+        self.finished = False
         args = (self._text, self._stop, self._audible)
         self._thread = threading.Thread(target=self._run, args=args, daemon=True, name="void-tts")
         self._thread.start()
@@ -260,6 +277,7 @@ class Speaker:
         except Exception:
             log.exception("speech output failed")
         if not stop.is_set():
+            self.finished = True
             stop.set()
             if self._on_finish is not None:
                 self._on_finish()
@@ -333,6 +351,7 @@ class Speaker:
                 else:
                     stream.stop()
                 stream.close()
+            self._silent_at = time.monotonic()
 
     def _sapi(self, text: str, stop: threading.Event) -> None:
         proc = subprocess.Popen(  # noqa: S603

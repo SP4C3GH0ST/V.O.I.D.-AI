@@ -26,9 +26,12 @@ import {
   copyText,
   frameReport,
   InvalidInput,
+  learnStep,
   loopbackUrl,
   messageText,
   nodeId,
+  noticeId,
+  preferences,
   projectAction,
   searchQuery,
   sendOptions,
@@ -160,6 +163,13 @@ function registerIpc(client: ApiClient): void {
   );
   handle(CHANNELS.voiceCancel, () => client.request("POST", "/v1/voice/cancel"));
   handle(CHANNELS.voiceMute, (muted) => client.request("POST", "/v1/voice/mute", { muted: bool(muted, "muted") }));
+  handle(CHANNELS.voiceLearn, (step) =>
+    client.request("POST", `/v1/voice/profile/${learnStep(step)}`, undefined, VOICE_TURN_TIMEOUT_MS),
+  );
+  handle(CHANNELS.voiceForget, () => client.request("DELETE", "/v1/voice/profile"));
+  handle(CHANNELS.companionGet, () => client.request("GET", "/v1/companion"));
+  handle(CHANNELS.companionSet, (value) => client.request("PUT", "/v1/companion", preferences(value)));
+  handle(CHANNELS.noticeReveal, (id) => client.request("POST", `/v1/notices/${noticeId(id)}/reveal`));
   handle(CHANNELS.memoriesList, (query, scope) => {
     const q = searchQuery(query);
     const sc = searchQuery(scope);

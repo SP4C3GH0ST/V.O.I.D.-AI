@@ -1,4 +1,4 @@
-"""Download the Kokoro speech model (Apache-2.0, about 340 MB) and check it against pinned hashes."""
+"""Download the speech and voice-recognition models (Apache-2.0, about 370 MB), checked against pinned hashes."""
 
 from __future__ import annotations
 
@@ -8,12 +8,19 @@ import urllib.request
 from pathlib import Path
 
 from void.settings import get_settings
+from void.voice.voiceprint import MODEL_FILE
 
 BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 FILES = {
     "kokoro-v1.0.onnx": "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5",
     "voices-v1.0.bin": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
 }
+# CAM++ from the 3D-Speaker project, as published by sherpa-onnx (the tag is spelled like this upstream).
+SPEAKER_URL = (
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/"
+    "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+)
+SPEAKER_HASH = "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"
 
 
 def digest(path: Path) -> str:
@@ -22,14 +29,16 @@ def digest(path: Path) -> str:
 
 
 def main() -> None:
-    root = get_settings().tts_root
-    root.mkdir(parents=True, exist_ok=True)
-    for name, expected in FILES.items():
-        target = root / name
+    settings = get_settings()
+    wanted = [(settings.tts_root / name, BASE + name, expected) for name, expected in FILES.items()]
+    wanted.append((settings.speaker_root / MODEL_FILE, SPEAKER_URL, SPEAKER_HASH))
+    for target, url, expected in wanted:
+        name = target.name
+        target.parent.mkdir(parents=True, exist_ok=True)
         if not target.exists():
             print(f"downloading {name} ...")
             part = target.with_suffix(".part")
-            urllib.request.urlretrieve(BASE + name, part)  # noqa: S310
+            urllib.request.urlretrieve(url, part)  # noqa: S310
             if digest(part) != expected:
                 part.unlink()
                 raise SystemExit(f"{name}: downloaded file does not match the pinned hash")

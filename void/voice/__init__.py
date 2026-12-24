@@ -4,6 +4,7 @@ from void.voice.asr import (
     Recorder,
     asr_available,
     device_name,
+    spare_gpu,
     transcribe_samples,
     transcribe_wav,
     transcribe_words,
@@ -15,16 +16,23 @@ from void.voice.barge import interruption, unfinished, without_echo
 from void.voice.echo import EchoPath
 from void.voice.mouth import MOUTH_FPS
 from void.voice.tts import Speaker, speak_to_wav
+from void.voice.voiceprint import MODEL_FILE, VoiceProfile, VoicesTooAlike, learn, speech_only
 
 __all__ = [
+    "MODEL_FILE",
     "MOUTH_FPS",
     "EchoPath",
     "Recorder",
     "Speaker",
+    "VoiceProfile",
+    "VoicesTooAlike",
     "asr_available",
     "device_name",
     "interruption",
+    "learn",
+    "spare_gpu",
     "speak_to_wav",
+    "speech_only",
     "transcribe_samples",
     "transcribe_wav",
     "transcribe_words",

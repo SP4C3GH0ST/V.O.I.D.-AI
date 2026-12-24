@@ -10,7 +10,7 @@ import {
   Workflow,
   Wrench,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { STATUS_LABEL } from "./core/state";
 import { Activity } from "./screens/Activity";
 import { Agents } from "./screens/Agents";
@@ -21,6 +21,7 @@ import { Memory } from "./screens/Memory";
 import { Tools } from "./screens/Tools";
 import { Settings } from "./screens/Settings";
 import { PLANNED, PlannedScreenView } from "./screens/Unavailable";
+import { Notices } from "./Notices";
 import { useAppearance } from "./settings";
 import { useVoid } from "./useVoid";
 
@@ -74,6 +75,10 @@ export function App() {
     if (r.ok) setOrbEnabled(r.value);
   };
 
+  const lowPower = state.companion?.low_power ?? false;
+  // Redrawing only when something changes leaves the GPU to the game or editor.
+  const shownAppearance = useMemo(() => (lowPower ? { ...appearance, motion: "reduced" as const } : appearance), [appearance, lowPower]);
+
   const runs = state.core.runs.length;
   const fixture = state.caps?.runtime_is_fixture ?? false;
 
@@ -89,6 +94,11 @@ export function App() {
             {STATUS_LABEL[state.core.status]}
             {runs > 0 ? ` · ${runs} run${runs === 1 ? "" : "s"}` : ""}
           </span>
+          {lowPower && (
+            <span className="state-chip" title={`Small model, less drawing${state.companion?.because ? `: ${state.companion.because} needs the GPU` : ""}`}>
+              Low power
+            </span>
+          )}
           <div className="pills">
             <StatusPill label="API" state={state.apiError ? "down" : state.health ? "ok" : "pending"} />
           {state.health?.components.map((c) => (
@@ -119,6 +129,7 @@ export function App() {
         </div>
       )}
 
+      <Notices state={state} />
       <div className="body">
         <nav className="rail" aria-label="Screens">
           {SCREENS.map((s) => (
@@ -137,7 +148,7 @@ export function App() {
         </nav>
         <main className="outlet">
           {/* Stays mounted so the open chat, drafts and scroll positions survive a visit to another screen. */}
-          <Home state={state} appearance={appearance} setAppearance={setAppearance} visible={screen === "home"} request={request} />
+          <Home state={state} appearance={shownAppearance} setAppearance={setAppearance} visible={screen === "home"} request={request} />
           {screen === "tools" && (
             <Tools
               onAsk={(text) => {

@@ -39,6 +39,8 @@ class EventType(StrEnum):
     RUN_STATE_CHANGED = "run.state.changed"
     SYSTEM_DEGRADED = "system.degraded"
     SYSTEM_STOPPED = "system.stopped"
+    SYSTEM_POWER = "system.power"
+    NOTICE_ARRIVED = "notice.arrived"
     APPROVAL_REQUESTED = "approval.requested"
     APPROVAL_DECIDED = "approval.decided"
     TOOL_STARTED = "tool.started"

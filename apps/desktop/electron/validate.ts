@@ -1,4 +1,4 @@
-import type { AgentProposalIn, AgentRunIn, ConversationPatch } from "@void/contracts";
+import type { AgentProposalIn, AgentRunIn, ConversationPatch, Preferences } from "@void/contracts";
 import {
   MAX_COPY_CHARS,
   MAX_MESSAGE_CHARS,
@@ -198,6 +198,26 @@ export function agentRunInput(value: unknown): AgentRunIn {
     out.child_budget_usd = boundedFloat(v.child_budget_usd, "child budget", 0, 10, 0);
   }
   return out;
+}
+
+export function learnStep(value: unknown): "owner" | "own" {
+  if (value !== "owner" && value !== "own") throw new InvalidInput("invalid setup step");
+  return value;
+}
+
+export function noticeId(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new InvalidInput("invalid notification");
+  return value;
+}
+
+export function preferences(value: unknown): Preferences {
+  const v = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  if (v.power !== "auto" && v.power !== "low" && v.power !== "full") throw new InvalidInput("invalid power mode");
+  return {
+    power: v.power,
+    announce: bool(v.announce, "announce"),
+    listen_for_answer: bool(v.listen_for_answer, "listen_for_answer"),
+  };
 }
 
 export function bool(value: unknown, name: string): boolean {
