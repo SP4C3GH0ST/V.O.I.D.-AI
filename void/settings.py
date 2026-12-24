@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     # Watches GPU load and notifications. Off in tests, which must not react to the owner's own PC.
     companion: bool = True
 
+    # Phase 7 tool factory (propose/generate in Docker sandbox). Endpoints still require owner auth + activation.
+    enable_tool_factory: bool = True
+
     ollama_base_url: str = "http://127.0.0.1:11434"
     openclaw_port: int = 18789
     openclaw_install_dir: Path = Path(__file__).resolve().parent.parent / "runtime" / "openclaw"

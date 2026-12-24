@@ -29,6 +29,7 @@ from services.api.companion import Companion, CompanionOut, Preferences
 from services.api.events import EventBus, EventWriter, SubscriberOverflow
 from services.api.project_service import ProjectRunRejected, ProjectService
 from services.api.runs import ACTOR_VOID, ConversationGone, RunCapacity, RunConflict, RunManager
+from services.api.tool_factory_service import ToolFactoryRejected, ToolFactoryService
 from services.api.voice_service import VoiceBusy, VoiceError, VoiceMuted, VoiceService
 from void.agents.factory import ProposalRejected, propose_trio, validate_proposal
 from void.control import documents
@@ -70,9 +71,12 @@ from void.domain.models import (
     ProjectStatus,
     Run,
     RunStatus,
+    SkillDefinition,
+    ToolDefinition,
+    ToolTestReport,
     utcnow,
 )
-from void.persistence import agent_repo, memory_repo, project_repo, repo
+from void.persistence import agent_repo, memory_repo, project_repo, repo, tool_repo
 from void.persistence.db import make_engine, make_sessionmaker
 from void.projects import ProjectPlanError, demo_report_plan, next_weekly_run, validate_dag
 from void.runtime.assistant import AssistantRuntime
@@ -84,6 +88,7 @@ from void.runtime.supervisor import GatewaySupervisor
 from void.security.paths import PathPolicyError, resolve_in_workspace
 from void.security.policy import Action, PolicyBroker, Principal
 from void.settings import RuntimeKind, Settings
+from void.tools.sandbox import SandboxRunner
 
 log = logging.getLogger("void.api")
 
@@ -272,6 +277,38 @@ class ScheduleToggleIn(BaseModel):
     enabled: bool
 
 
+class ToolFactoryProposeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=1, max_length=500)
+    effect_class: str = Field(default="workspace_read", max_length=32)
+    sandbox_profile: str = Field(default="docker_isolated", max_length=32)
+    license_ref: str = Field(default="owner-generated", max_length=128)
+    source_hint: str = Field(default="", max_length=2000)
+
+
+class ToolFactoryActivateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content_hash: str | None = Field(default=None, max_length=128)
+
+
+class ToolFactoryRollbackIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+    to_version: int = Field(ge=1, le=10_000)
+
+
+class ToolFactoryExecuteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+class ToolFactoryProposeOut(BaseModel):
+    definition: ToolDefinition
+    report: ToolTestReport | None = None
+
+
 class VoiceStatusOut(BaseModel):
     muted: bool
     listening: bool
@@ -376,6 +413,7 @@ class AppState:
     runs: RunManager
     agents: AgentService
     projects: ProjectService
+    tools_factory: ToolFactoryService
     broker: PolicyBroker
     voice: VoiceService
     companion: Companion
@@ -469,6 +507,15 @@ def create_app(
                 rt,
                 default_model=settings.default_model,
                 workspace_dir=settings.workspace_dir,
+            ),
+            tools_factory=ToolFactoryService(
+                writer,
+                sandbox=SandboxRunner(
+                    root=settings.data_dir / "sandbox",
+                    workspace_dir=settings.workspace_dir,
+                    artifacts_dir=settings.data_dir / "tool_artifacts",
+                    env=settings.env,
+                ),
             ),
             broker=PolicyBroker(),
             voice=voice,
@@ -738,6 +785,13 @@ def _routes(app: FastAPI) -> None:
                     reason="durable DAG projects with checkpoints, worker leases, effect ledger and scheduler",
                 ),
                 Capability(
+                    name="tool_factory",
+                    available=st.settings.enable_tool_factory,
+                    reason=None
+                    if st.settings.enable_tool_factory
+                    else "tool factory disabled (VOID_ENABLE_TOOL_FACTORY=false)",
+                ),
+                Capability(
                     name="desktop_control",
                     available=False,
                     reason="UFO disabled (ENABLE_UFO=false): no test account yet; making and opening files works",
@@ -961,6 +1015,7 @@ def _routes(app: FastAPI) -> None:
         stopped = await st.runs.stop_all(p.id)
         agent_stopped = await st.agents.cancel_all()
         await st.projects.cancel_all()
+        sandbox_killed = await st.tools_factory.cancel_all_sandboxes()
         await _audit(
             st,
             p.id,
@@ -968,7 +1023,8 @@ def _routes(app: FastAPI) -> None:
             "runs:*",
             PolicyDecisionKind.ALLOW,
             "ok",
-            f"stop: {len(stopped)} run(s), {len(agent_stopped)} agent run(s)",
+            f"stop: {len(stopped)} run(s), {len(agent_stopped)} agent run(s), "
+            f"{len(sandbox_killed)} sandbox job(s)",
         )
         return StopOut(cancelled_runs=stopped)
 
@@ -1991,6 +2047,228 @@ def _routes(app: FastAPI) -> None:
             "cancel requested",
         )
         return await _owned_agent_run(st, run_id, p)
+
+    def _require_tool_factory(st: AppState) -> None:
+        if not st.settings.enable_tool_factory:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "tool factory disabled (VOID_ENABLE_TOOL_FACTORY=false)",
+            )
+
+    @app.get("/v1/tool-factory", response_model=list[ToolDefinition])
+    async def list_factory_tools(
+        request: Request,
+        p: Annotated[Principal, Depends(authorize(Action.TOOL_FACTORY_READ))],
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ) -> list[ToolDefinition]:
+        st = _state(request)
+        _require_tool_factory(st)
+        async with st.sm() as s:
+            return await tool_repo.list_definitions(s, principal_id=p.id, limit=limit)
+
+    @app.post(
+        "/v1/tool-factory/proposals",
+        response_model=ToolFactoryProposeOut,
+        status_code=status.HTTP_201_CREATED,
+    )
+    async def propose_factory_tool(
+        request: Request,
+        body: ToolFactoryProposeIn,
+        p: Annotated[Principal, Depends(authorize(Action.TOOL_FACTORY_WRITE))],
+    ) -> ToolFactoryProposeOut:
+        st = _state(request)
+        _require_tool_factory(st)
+        try:
+            definition, report = await st.tools_factory.propose(
+                principal_id=p.id,
+                created_by=p.id,
+                name=body.name,
+                description=body.description,
+                effect_class=body.effect_class,
+                sandbox_profile=body.sandbox_profile,
+                license_ref=body.license_ref,
+                source_hint=body.source_hint,
+            )
+        except ToolFactoryRejected as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+        await _audit(
+            st,
+            p.id,
+            Action.TOOL_FACTORY_WRITE,
+            f"tool:{definition.id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"proposed {definition.name} v{definition.version} ({definition.status.value})",
+        )
+        return ToolFactoryProposeOut(definition=definition, report=report)
+
+    @app.get("/v1/tool-factory/{tool_id}", response_model=ToolDefinition)
+    async def get_factory_tool(
+        request: Request,
+        tool_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.TOOL_FACTORY_READ))],
+    ) -> ToolDefinition:
+        st = _state(request)
+        _require_tool_factory(st)
+        found = await st.tools_factory.get_tool(p.id, tool_id)
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "tool definition not found")
+        return found
+
+    @app.get("/v1/tool-factory/{tool_id}/report", response_model=ToolTestReport | None)
+    async def get_factory_tool_report(
+        request: Request,
+        tool_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.TOOL_FACTORY_READ))],
+    ) -> ToolTestReport | None:
+        st = _state(request)
+        _require_tool_factory(st)
+        async with st.sm() as s:
+            definition = await tool_repo.get_definition(s, principal_id=p.id, definition_id=tool_id)
+            if definition is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "tool definition not found")
+            return await tool_repo.latest_report(s, definition_id=tool_id)
+
+    @app.post("/v1/tool-factory/{tool_id}/activate", response_model=ToolDefinition)
+    async def activate_factory_tool(
+        request: Request,
+        tool_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.TOOL_FACTORY_WRITE))],
+        body: ToolFactoryActivateIn | None = None,
+    ) -> ToolDefinition:
+        st = _state(request)
+        _require_tool_factory(st)
+        try:
+            updated = await st.tools_factory.activate(
+                principal_id=p.id,
+                definition_id=tool_id,
+                expected_hash=body.content_hash if body else None,
+            )
+        except ToolFactoryRejected as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        await _audit(
+            st,
+            p.id,
+            Action.TOOL_FACTORY_WRITE,
+            f"tool:{updated.id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"activated {updated.name} v{updated.version} hash={updated.content_hash}",
+        )
+        return updated
+
+    @app.post("/v1/tool-factory/{tool_id}/pause", response_model=ToolDefinition)
+    async def pause_factory_tool(
+        request: Request,
+        tool_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.TOOL_FACTORY_WRITE))],
+    ) -> ToolDefinition:
+        st = _state(request)
+        _require_tool_factory(st)
+        try:
+            updated = await st.tools_factory.pause(principal_id=p.id, definition_id=tool_id)
+        except ToolFactoryRejected as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        return updated
+
+    @app.post("/v1/tool-factory/{tool_id}/retire", response_model=ToolDefinition)
+    async def retire_factory_tool(
+        request: Request,
+        tool_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.TOOL_FACTORY_WRITE))],
+    ) -> ToolDefinition:
+        st = _state(request)
+        _require_tool_factory(st)
+        try:
+            updated = await st.tools_factory.retire(principal_id=p.id, definition_id=tool_id)
+        except ToolFactoryRejected as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        return updated
+
+    @app.post("/v1/tool-factory/rollback", response_model=ToolDefinition)
+    async def rollback_factory_tool(
+        request: Request,
+        body: ToolFactoryRollbackIn,
+        p: Annotated[Principal, Depends(authorize(Action.TOOL_FACTORY_WRITE))],
+    ) -> ToolDefinition:
+        st = _state(request)
+        _require_tool_factory(st)
+        try:
+            updated = await st.tools_factory.rollback(
+                principal_id=p.id, name=body.name, to_version=body.to_version
+            )
+        except ToolFactoryRejected as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        await _audit(
+            st,
+            p.id,
+            Action.TOOL_FACTORY_WRITE,
+            f"tool:{updated.id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"rollback {updated.name} -> v{updated.version}",
+        )
+        return updated
+
+    @app.post("/v1/tool-factory/{tool_id}/sandbox-test", response_model=ToolTestReport)
+    async def run_factory_sandbox_test(
+        request: Request,
+        tool_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.TOOL_FACTORY_WRITE))],
+    ) -> ToolTestReport:
+        st = _state(request)
+        _require_tool_factory(st)
+        try:
+            return await st.tools_factory.run_sandbox_test(principal_id=p.id, definition_id=tool_id)
+        except ToolFactoryRejected as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+
+    @app.post("/v1/tool-factory/execute")
+    async def execute_factory_tool(
+        request: Request,
+        body: ToolFactoryExecuteIn,
+        p: Annotated[Principal, Depends(authorize(Action.TOOL_FACTORY_RUN))],
+    ) -> dict[str, Any]:
+        st = _state(request)
+        _require_tool_factory(st)
+        try:
+            result = await st.tools_factory.execute_active(principal_id=p.id, name=body.name, args=body.args)
+        except ToolFactoryRejected as e:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, str(e)) from e
+        await _audit(
+            st,
+            p.id,
+            Action.TOOL_FACTORY_RUN,
+            f"tool:{body.name}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"executed active {body.name}",
+        )
+        return result
+
+    @app.get("/v1/skills", response_model=list[SkillDefinition])
+    async def list_skills_ep(
+        request: Request,
+        p: Annotated[Principal, Depends(authorize(Action.SKILL_READ))],
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ) -> list[SkillDefinition]:
+        st = _state(request)
+        _require_tool_factory(st)
+        async with st.sm() as s:
+            return await tool_repo.list_skills(s, principal_id=p.id, limit=limit)
+
+    @app.post("/v1/skills/{skill_id}/activate", response_model=SkillDefinition)
+    async def activate_skill_ep(
+        request: Request,
+        skill_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.SKILL_WRITE))],
+    ) -> SkillDefinition:
+        st = _state(request)
+        _require_tool_factory(st)
+        try:
+            return await st.tools_factory.activate_skill(principal_id=p.id, skill_id=skill_id)
+        except ToolFactoryRejected as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
 
     @app.get("/v1/projects", response_model=list[ProjectPlan])
     async def list_projects(

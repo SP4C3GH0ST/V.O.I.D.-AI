@@ -2,7 +2,7 @@
 
 What is enforced on this PC, by phase. Normative rules: [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §8. Phase status and gate results: [`ROADMAP.md`](ROADMAP.md).
 
-**Current scope:** Phases **1–6** are built and pushed (with the patches below). Phase **7** (sandboxed tools) and Phase **8** (phone access) are not started, so nothing here covers them.
+**Current scope:** Phases **1–7** are built and pushed (with the patches below). Phase **8** (phone access) is not started, so nothing here covers remote access.
 
 | Phase | Title | On `main` |
 |---|---|---|
@@ -13,7 +13,7 @@ What is enforced on this PC, by phase. Normative rules: [`VOID_BUILD_SPEC.md`](.
 | 5 | Dynamic agent factory | Yes |
 | 6 | Process factory and durable projects | Yes (+ patches) |
 | — | Post–Phase 6 patches (owner voice, low power, notifications, open apps) | Yes |
-| 7 | Tool factory and sandbox | Not started |
+| 7 | Tool factory and sandbox | Yes |
 | 8 | Mobile and production hardening | Not started |
 
 ---
@@ -135,6 +135,22 @@ Not a numbered build-spec phase. Security controls added on top of Phases 3 and 
 | Microphone after a question | After announcing a notification the microphone opens for up to 8 s, shown as listening. Off in Settings. Silent while muted, in a conversation, locked, presenting, or in a call | `tests/test_companion.py` |
 | Running programs | Names and memory, processor and GPU use only: no command lines, window contents or files. V.O.I.D. cannot close them | `void/control/activity.py`, code review |
 | Opening apps and sites | Only Start menu entries, through Explorer with a scrubbed environment and no arguments. A site opens only if this turn found it or the owner named its host; path and query are dropped for named hosts. Agents never get these tools | `tests/test_apps.py` |
+
+---
+
+## Phase 7 — Tool factory and sandbox
+
+| Control | Setting | Verified by |
+|---|---|---|
+| Docker isolation | Generated tools run in `python:3.12-slim` with `--network=none`, memory/CPU/time limits, non-root, no Docker socket, no host credentials; disposable workspace under `%LOCALAPPDATA%\VOID\sandbox\<run_id>\` | `test_t16_…`, sandbox smoke |
+| Fail closed without Docker | Factory propose/execute refuses host fallback when Docker is down | `SandboxError` path |
+| Static scan | Candidate source banned for `subprocess`, `socket`, `ctypes`, `os.system`, credential env reads, absolute opens outside `/work` | `test_static_scan_*` |
+| Draft never executes | Only `active` hashed versions are callable; draft/failed/retired → 403 | `test_t15_…` |
+| Activation binds content hash | Wrong hash → 409; evaluator requires artifact, hash match, passed tests | `test_t15_…`, `test_evaluator_*` |
+| Failed sandbox never activates | Status `failed` cannot be activated | `test_t18_…` |
+| Stop-all kills containers | `POST /v1/runs/stop-all` cancels in-flight sandbox jobs (`docker rm -f`) | `test_t11_…` |
+| Skills cannot edit policy | Skill candidate evaluator rejects steps mentioning policy/auth; skills are draft until owner activate | unit tests |
+| Factory flag | `VOID_ENABLE_TOOL_FACTORY` (default true on this PC); endpoints still require owner auth | capabilities + `_require_tool_factory` |
 
 ---
 

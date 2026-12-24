@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import type { Approval, ToolInfoOut, ToolOutcomeOut, ToolPreviewOut } from "@void/contracts";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import type { Approval, ToolDefinition, ToolInfoOut, ToolOutcomeOut, ToolPreviewOut, ToolTestReport } from "@void/contracts";
 import { OpenButton } from "../conversation/ToolSteps";
 
 const TASKS = [
@@ -43,6 +43,7 @@ export function Tools({ onAsk }: { onAsk: (text: string) => void }) {
           </section>
         ))}
       </div>
+      <FactoryTools />
       <details className="manual-tools">
         <summary>Manual tools: choose the exact file, including replacing one</summary>
         <p className="muted">
@@ -55,6 +56,165 @@ export function Tools({ onAsk }: { onAsk: (text: string) => void }) {
         <ReadOnlyTools />
       </details>
     </div>
+  );
+}
+
+function FactoryTools() {
+  const [defs, setDefs] = useState<ToolDefinition[]>([]);
+  const [selected, setSelected] = useState<ToolDefinition | null>(null);
+  const [report, setReport] = useState<ToolTestReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+  const [csvPath, setCsvPath] = useState("data/sample.csv");
+
+  const reload = useCallback(async () => {
+    const r = await window.void.listFactoryTools();
+    if (r.ok) setDefs(r.value);
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const select = async (d: ToolDefinition) => {
+    setSelected(d);
+    setResult(null);
+    setError(null);
+    const r = await window.void.factoryToolReport(d.id);
+    if (r.ok) setReport(r.value);
+  };
+
+  const propose = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await window.void.proposeFactoryTool({
+        name: "csv.summarize",
+        description: "Summarize a workspace CSV: row count, columns, and numeric stats.",
+      });
+      if (!r.ok) return setError(r.error);
+      setSelected(r.value.definition);
+      setReport(r.value.report);
+      await reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const lifecycle = async (action: "activate" | "pause" | "retire") => {
+    if (!selected) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await window.void.factoryToolLifecycle(
+        selected.id,
+        action,
+        action === "activate" ? selected.content_hash : null,
+      );
+      if (!r.ok) return setError(r.error);
+      setSelected(r.value);
+      await reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rollback = async () => {
+    if (!selected || selected.version <= 1) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await window.void.rollbackFactoryTool(selected.name, selected.version - 1);
+      if (!r.ok) return setError(r.error);
+      setSelected(r.value);
+      await reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const execute = async () => {
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      const r = await window.void.executeFactoryTool({ name: "csv.summarize", args: { path: csvPath } });
+      if (!r.ok) return setError(r.error);
+      setResult(JSON.stringify(r.value, null, 2));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card" aria-label="Tool factory" data-testid="tool-factory">
+      <h2>Tool factory</h2>
+      <p className="muted">
+        Propose a sandboxed tool, review its test report and content hash, then activate. Drafts never run.
+        Rollback restores a prior version.
+      </p>
+      <div className="tool-actions">
+        <button type="button" className="primary" disabled={busy} onClick={() => void propose()} data-testid="propose-csv-tool">
+          Propose csv.summarize
+        </button>
+      </div>
+      {defs.length > 0 && (
+        <ul className="window-list" data-testid="factory-catalog">
+          {defs.map((d) => (
+            <li key={d.id}>
+              <button type="button" className="ghost" onClick={() => void select(d)}>
+                {d.name} v{d.version} · {d.status}
+              </button>
+              <span className="muted"> {d.content_hash.slice(0, 18)}…</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {selected && (
+        <div className="tool-outcome" data-testid="factory-selected">
+          <strong>
+            {selected.name} v{selected.version}
+          </strong>{" "}
+          <span className="muted">{selected.status}</span>
+          <div className="muted">hash <code>{selected.content_hash}</code></div>
+          <p>{selected.description}</p>
+          {report && (
+            <div className="tool-preview" data-testid="factory-report">
+              <strong>Test report:</strong> {report.summary} ({report.passed ? "passed" : "failed"})
+              <pre>{JSON.stringify(report.cases, null, 2)}</pre>
+            </div>
+          )}
+          <div className="tool-actions">
+            <button type="button" className="primary" disabled={busy || selected.status === "active"} onClick={() => void lifecycle("activate")} data-testid="activate-factory-tool">
+              Activate
+            </button>
+            <button type="button" className="ghost" disabled={busy} onClick={() => void lifecycle("pause")}>
+              Pause
+            </button>
+            <button type="button" className="ghost" disabled={busy || selected.version <= 1} onClick={() => void rollback()} data-testid="rollback-factory-tool">
+              Rollback
+            </button>
+          </div>
+          <div className="tool-fields">
+            <Field label="CSV path (workspace-relative)">
+              <input value={csvPath} onChange={(e) => setCsvPath(e.target.value)} aria-label="CSV path" />
+            </Field>
+          </div>
+          <div className="tool-actions">
+            <button type="button" className="primary" disabled={busy || selected.status !== "active"} onClick={() => void execute()} data-testid="execute-factory-tool">
+              Run active tool
+            </button>
+          </div>
+          {result && <pre data-testid="factory-result">{result}</pre>}
+        </div>
+      )}
+      {error && (
+        <p className="notice-inline" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 

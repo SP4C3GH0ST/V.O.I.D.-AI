@@ -57,6 +57,9 @@ class EventType(StrEnum):
     PROJECT_RUN_STARTED = "project.run.started"
     PROJECT_NODE_UPDATED = "project.node.updated"
     PROJECT_RUN_FINISHED = "project.run.finished"
+    TOOL_FACTORY_UPDATED = "tool.factory.updated"
+    TOOL_SANDBOX_FINISHED = "tool.sandbox.finished"
+    SKILL_UPDATED = "skill.updated"
 
 
 class ApprovalStatus(StrEnum):
@@ -390,5 +393,86 @@ class ProjectSchedule(Strict):
     enabled: bool
     next_run_at: datetime
     last_run_id: UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ToolStatus(StrEnum):
+    DRAFT = "draft"
+    TESTING = "testing"
+    ACTIVE = "active"
+    PAUSED = "paused"
+    RETIRED = "retired"
+    FAILED = "failed"
+
+
+class EffectClass(StrEnum):
+    """What a factory tool is allowed to touch. Network is never granted in Phase 7."""
+
+    WORKSPACE_READ = "workspace_read"
+    WORKSPACE_WRITE = "workspace_write"
+    COMPUTE = "compute"
+
+
+class SandboxProfile(StrEnum):
+    NONE = "none"
+    DOCKER_ISOLATED = "docker_isolated"
+
+
+class ToolDefinition(Strict):
+    """One immutable versioned tool (spec §5). Content never edits; status moves."""
+
+    id: UUID
+    principal_id: str
+    name: str
+    version: int
+    description: str
+    input_schema: dict[str, Any]
+    output_schema: dict[str, Any]
+    executable_ref: str
+    content_hash: str
+    required_capabilities: list[str]
+    effect_class: EffectClass
+    sandbox_profile: SandboxProfile
+    test_report_artifact: str | None = None
+    license_ref: str = "owner-generated"
+    status: ToolStatus
+    created_by: str
+    approved_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ToolTestReport(Strict):
+    id: UUID
+    definition_id: UUID
+    passed: bool
+    summary: str
+    cases: list[dict[str, Any]]
+    content_hash: str
+    created_at: datetime
+
+
+class SkillStatus(StrEnum):
+    DRAFT = "draft"
+    ACTIVE = "active"
+    PAUSED = "paused"
+    RETIRED = "retired"
+
+
+class SkillDefinition(Strict):
+    """A reviewed reusable procedure extracted from a successful run. Never edits policy code."""
+
+    id: UUID
+    principal_id: str
+    name: str
+    version: int
+    description: str
+    steps: list[dict[str, Any]]
+    evidence_refs: list[str]
+    source_tool: str | None = None
+    status: SkillStatus
+    created_by: str
+    approved_at: datetime | None = None
     created_at: datetime
     updated_at: datetime

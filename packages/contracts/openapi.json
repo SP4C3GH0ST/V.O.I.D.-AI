@@ -870,6 +870,16 @@
         "title": "ConversationPatch",
         "type": "object"
       },
+      "EffectClass": {
+        "description": "What a factory tool is allowed to touch. Network is never granted in Phase 7.",
+        "enum": [
+          "workspace_read",
+          "workspace_write",
+          "compute"
+        ],
+        "title": "EffectClass",
+        "type": "string"
+      },
       "EffectLedgerEntry": {
         "additionalProperties": false,
         "properties": {
@@ -1061,7 +1071,10 @@
           "project.updated",
           "project.run.started",
           "project.node.updated",
-          "project.run.finished"
+          "project.run.finished",
+          "tool.factory.updated",
+          "tool.sandbox.finished",
+          "skill.updated"
         ],
         "title": "EventType",
         "type": "string"
@@ -2427,6 +2440,14 @@
         "title": "RunStatus",
         "type": "string"
       },
+      "SandboxProfile": {
+        "enum": [
+          "none",
+          "docker_isolated"
+        ],
+        "title": "SandboxProfile",
+        "type": "string"
+      },
       "ScheduleToggleIn": {
         "additionalProperties": false,
         "properties": {
@@ -2447,6 +2468,113 @@
           "private"
         ],
         "title": "Sensitivity",
+        "type": "string"
+      },
+      "SkillDefinition": {
+        "additionalProperties": false,
+        "description": "A reviewed reusable procedure extracted from a successful run. Never edits policy code.",
+        "properties": {
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "evidence_refs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Refs",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "principal_id": {
+            "title": "Principal Id",
+            "type": "string"
+          },
+          "source_tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Tool"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SkillStatus"
+          },
+          "steps": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "principal_id",
+          "name",
+          "version",
+          "description",
+          "steps",
+          "evidence_refs",
+          "status",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SkillDefinition",
+        "type": "object"
+      },
+      "SkillStatus": {
+        "enum": [
+          "draft",
+          "active",
+          "paused",
+          "retired"
+        ],
+        "title": "SkillStatus",
         "type": "string"
       },
       "SpeakIn": {
@@ -2498,6 +2626,129 @@
         "title": "SubmitOut",
         "type": "object"
       },
+      "ToolDefinition": {
+        "additionalProperties": false,
+        "description": "One immutable versioned tool (spec \u00a75). Content never edits; status moves.",
+        "properties": {
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "effect_class": {
+            "$ref": "#/components/schemas/EffectClass"
+          },
+          "executable_ref": {
+            "title": "Executable Ref",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "input_schema": {
+            "additionalProperties": true,
+            "title": "Input Schema",
+            "type": "object"
+          },
+          "license_ref": {
+            "default": "owner-generated",
+            "title": "License Ref",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "output_schema": {
+            "additionalProperties": true,
+            "title": "Output Schema",
+            "type": "object"
+          },
+          "principal_id": {
+            "title": "Principal Id",
+            "type": "string"
+          },
+          "required_capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Capabilities",
+            "type": "array"
+          },
+          "sandbox_profile": {
+            "$ref": "#/components/schemas/SandboxProfile"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ToolStatus"
+          },
+          "test_report_artifact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Report Artifact"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "principal_id",
+          "name",
+          "version",
+          "description",
+          "input_schema",
+          "output_schema",
+          "executable_ref",
+          "content_hash",
+          "required_capabilities",
+          "effect_class",
+          "sandbox_profile",
+          "status",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ToolDefinition",
+        "type": "object"
+      },
       "ToolExecuteIn": {
         "additionalProperties": false,
         "properties": {
@@ -2529,6 +2780,138 @@
           "tool"
         ],
         "title": "ToolExecuteIn",
+        "type": "object"
+      },
+      "ToolFactoryActivateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "content_hash": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hash"
+          }
+        },
+        "title": "ToolFactoryActivateIn",
+        "type": "object"
+      },
+      "ToolFactoryExecuteIn": {
+        "additionalProperties": false,
+        "properties": {
+          "args": {
+            "additionalProperties": true,
+            "title": "Args",
+            "type": "object"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ToolFactoryExecuteIn",
+        "type": "object"
+      },
+      "ToolFactoryProposeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "effect_class": {
+            "default": "workspace_read",
+            "maxLength": 32,
+            "title": "Effect Class",
+            "type": "string"
+          },
+          "license_ref": {
+            "default": "owner-generated",
+            "maxLength": 128,
+            "title": "License Ref",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "sandbox_profile": {
+            "default": "docker_isolated",
+            "maxLength": 32,
+            "title": "Sandbox Profile",
+            "type": "string"
+          },
+          "source_hint": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Source Hint",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ],
+        "title": "ToolFactoryProposeIn",
+        "type": "object"
+      },
+      "ToolFactoryProposeOut": {
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/ToolDefinition"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolTestReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "definition"
+        ],
+        "title": "ToolFactoryProposeOut",
+        "type": "object"
+      },
+      "ToolFactoryRollbackIn": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "to_version": {
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "To Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "to_version"
+        ],
+        "title": "ToolFactoryRollbackIn",
         "type": "object"
       },
       "ToolInfoOut": {
@@ -2672,6 +3055,69 @@
           "args_hash"
         ],
         "title": "ToolPreviewOut",
+        "type": "object"
+      },
+      "ToolStatus": {
+        "enum": [
+          "draft",
+          "testing",
+          "active",
+          "paused",
+          "retired",
+          "failed"
+        ],
+        "title": "ToolStatus",
+        "type": "string"
+      },
+      "ToolTestReport": {
+        "additionalProperties": false,
+        "properties": {
+          "cases": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Cases",
+            "type": "array"
+          },
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "definition_id": {
+            "format": "uuid",
+            "title": "Definition Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "definition_id",
+          "passed",
+          "summary",
+          "cases",
+          "content_hash",
+          "created_at"
+        ],
+        "title": "ToolTestReport",
         "type": "object"
       },
       "TurnIn": {
@@ -5405,6 +5851,92 @@
         "summary": "Cancel Run"
       }
     },
+    "/v1/skills": {
+      "get": {
+        "operationId": "list_skills_ep_v1_skills_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SkillDefinition"
+                  },
+                  "title": "Response List Skills Ep V1 Skills Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Skills Ep"
+      }
+    },
+    "/v1/skills/{skill_id}/activate": {
+      "post": {
+        "operationId": "activate_skill_ep_v1_skills__skill_id__activate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDefinition"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activate Skill Ep"
+      }
+    },
     "/v1/system/shutdown": {
       "post": {
         "operationId": "shutdown_v1_system_shutdown_post",
@@ -5425,6 +5957,433 @@
           }
         },
         "summary": "Shutdown"
+      }
+    },
+    "/v1/tool-factory": {
+      "get": {
+        "operationId": "list_factory_tools_v1_tool_factory_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ToolDefinition"
+                  },
+                  "title": "Response List Factory Tools V1 Tool Factory Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Factory Tools"
+      }
+    },
+    "/v1/tool-factory/execute": {
+      "post": {
+        "operationId": "execute_factory_tool_v1_tool_factory_execute_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolFactoryExecuteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Execute Factory Tool V1 Tool Factory Execute Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Execute Factory Tool"
+      }
+    },
+    "/v1/tool-factory/proposals": {
+      "post": {
+        "operationId": "propose_factory_tool_v1_tool_factory_proposals_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolFactoryProposeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolFactoryProposeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Propose Factory Tool"
+      }
+    },
+    "/v1/tool-factory/rollback": {
+      "post": {
+        "operationId": "rollback_factory_tool_v1_tool_factory_rollback_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolFactoryRollbackIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolDefinition"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rollback Factory Tool"
+      }
+    },
+    "/v1/tool-factory/{tool_id}": {
+      "get": {
+        "operationId": "get_factory_tool_v1_tool_factory__tool_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tool Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolDefinition"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Factory Tool"
+      }
+    },
+    "/v1/tool-factory/{tool_id}/activate": {
+      "post": {
+        "operationId": "activate_factory_tool_v1_tool_factory__tool_id__activate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tool Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ToolFactoryActivateIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolDefinition"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activate Factory Tool"
+      }
+    },
+    "/v1/tool-factory/{tool_id}/pause": {
+      "post": {
+        "operationId": "pause_factory_tool_v1_tool_factory__tool_id__pause_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tool Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolDefinition"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pause Factory Tool"
+      }
+    },
+    "/v1/tool-factory/{tool_id}/report": {
+      "get": {
+        "operationId": "get_factory_tool_report_v1_tool_factory__tool_id__report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tool Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ToolTestReport"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Factory Tool Report V1 Tool Factory  Tool Id  Report Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Factory Tool Report"
+      }
+    },
+    "/v1/tool-factory/{tool_id}/retire": {
+      "post": {
+        "operationId": "retire_factory_tool_v1_tool_factory__tool_id__retire_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tool Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolDefinition"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retire Factory Tool"
+      }
+    },
+    "/v1/tool-factory/{tool_id}/sandbox-test": {
+      "post": {
+        "operationId": "run_factory_sandbox_test_v1_tool_factory__tool_id__sandbox_test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Tool Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolTestReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Factory Sandbox Test"
       }
     },
     "/v1/tools": {

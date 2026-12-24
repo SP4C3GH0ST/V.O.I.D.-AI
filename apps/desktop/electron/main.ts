@@ -131,6 +131,32 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.stopAll, () => stopAll(client));
   handle(CHANNELS.audit, () => client.request("GET", "/v1/audit?limit=200"));
   handle(CHANNELS.listTools, () => client.request("GET", "/v1/tools"));
+  handle(CHANNELS.factoryToolsList, () => client.request("GET", "/v1/tool-factory?limit=200"));
+  handle(CHANNELS.factoryToolsPropose, (input) =>
+    client.request("POST", "/v1/tool-factory/proposals", input),
+  );
+  handle(CHANNELS.factoryToolsReport, (id) =>
+    client.request("GET", `/v1/tool-factory/${uuid(id, "tool id")}/report`),
+  );
+  handle(CHANNELS.factoryToolsLifecycle, (id, action, contentHash) => {
+    const verb = String(action);
+    if (verb !== "activate" && verb !== "pause" && verb !== "retire") {
+      return Promise.resolve({ ok: false as const, error: "unknown lifecycle action" });
+    }
+    const body = verb === "activate" && contentHash ? { content_hash: String(contentHash) } : undefined;
+    return client.request("POST", `/v1/tool-factory/${uuid(id, "tool id")}/${verb}`, body);
+  });
+  handle(CHANNELS.factoryToolsRollback, (name, toVersion) =>
+    client.request("POST", "/v1/tool-factory/rollback", {
+      name: String(name),
+      to_version: Number(toVersion),
+    }),
+  );
+  handle(CHANNELS.factoryToolsExecute, (input) => client.request("POST", "/v1/tool-factory/execute", input));
+  handle(CHANNELS.skillsList, () => client.request("GET", "/v1/skills?limit=200"));
+  handle(CHANNELS.skillsActivate, (id) =>
+    client.request("POST", `/v1/skills/${uuid(id, "skill id")}/activate`),
+  );
   handle(CHANNELS.toolPreview, (request) => {
     const r = toolRequest(request);
     return client.request("POST", "/v1/tools/preview", { tool: r.tool, args: r.args });

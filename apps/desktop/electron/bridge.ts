@@ -31,14 +31,36 @@ import type {
   Run,
   StopOut,
   SubmitOut,
+  SkillDefinition,
+  ToolDefinition,
   ToolInfoOut,
   ToolOutcomeOut,
   ToolPreviewOut,
+  ToolTestReport,
   TurnOut,
   VoiceActionOut,
   VoiceStatusOut,
   VoidEvent,
 } from "@void/contracts";
+
+export type ToolFactoryProposeIn = {
+  name: string;
+  description: string;
+  effect_class?: string;
+  sandbox_profile?: string;
+  license_ref?: string;
+  source_hint?: string;
+};
+
+export type ToolFactoryProposeOut = {
+  definition: ToolDefinition;
+  report: ToolTestReport | null;
+};
+
+export type ToolFactoryExecuteIn = {
+  name: string;
+  args: Record<string, unknown>;
+};
 
 export type ConnectionState = "connecting" | "connected" | "reconnecting";
 
@@ -106,6 +128,18 @@ export interface VoidBridge {
   listTools(): Promise<BridgeResult<ToolInfoOut[]>>;
   previewTool(request: ToolRequest): Promise<BridgeResult<ToolPreviewOut>>;
   executeTool(request: ToolExecuteRequest): Promise<BridgeResult<ToolOutcomeOut>>;
+  listFactoryTools(): Promise<BridgeResult<ToolDefinition[]>>;
+  proposeFactoryTool(input: ToolFactoryProposeIn): Promise<BridgeResult<ToolFactoryProposeOut>>;
+  factoryToolReport(toolId: string): Promise<BridgeResult<ToolTestReport | null>>;
+  factoryToolLifecycle(
+    toolId: string,
+    action: "activate" | "pause" | "retire",
+    contentHash?: string | null,
+  ): Promise<BridgeResult<ToolDefinition>>;
+  rollbackFactoryTool(name: string, toVersion: number): Promise<BridgeResult<ToolDefinition>>;
+  executeFactoryTool(input: ToolFactoryExecuteIn): Promise<BridgeResult<Record<string, unknown>>>;
+  listSkills(): Promise<BridgeResult<SkillDefinition[]>>;
+  activateSkill(skillId: string): Promise<BridgeResult<SkillDefinition>>;
   /** Open one of V.O.I.D.'s own files; `path` is relative to its workspace and checked by the API. */
   openFile(path: string): Promise<BridgeResult<FileOpenOut>>;
   revealFile(path: string): Promise<BridgeResult<FileRevealOut>>;
@@ -198,6 +232,14 @@ export const CHANNELS = {
   listTools: "void:tools:list",
   toolPreview: "void:tools:preview",
   toolExecute: "void:tools:execute",
+  factoryToolsList: "void:tool-factory:list",
+  factoryToolsPropose: "void:tool-factory:propose",
+  factoryToolsReport: "void:tool-factory:report",
+  factoryToolsLifecycle: "void:tool-factory:lifecycle",
+  factoryToolsRollback: "void:tool-factory:rollback",
+  factoryToolsExecute: "void:tool-factory:execute",
+  skillsList: "void:skills:list",
+  skillsActivate: "void:skills:activate",
   fileOpen: "void:files:open",
   fileImage: "void:files:image",
   fileReveal: "void:files:reveal",

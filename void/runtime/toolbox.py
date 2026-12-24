@@ -247,7 +247,10 @@ class Toolbox:
                     return self._note(args)
                 case "take_screenshot" if self._screenshot_asked:
                     return self._screenshot()
-            raise ToolRefused(f"{name} is not available for this message")
+            from void.tools.factory import missing_capability_stub
+
+            stub = missing_capability_stub(name)
+            raise ToolRefused(stub["message"])
         except (ToolRefused, apps.CannotOpen, search.SearchError, web.WebToolError) as e:
             return ToolResult(str(e), False, f"FAILED: {e}")
         except Exception as e:

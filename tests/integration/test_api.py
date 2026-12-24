@@ -207,11 +207,11 @@ async def test_active_runs_and_stop_all(api: Api) -> None:
 
     async with api.sm() as s:
         actions = (await s.scalars(select(AuditRow.redacted_summary).where(AuditRow.scope == "runs:*"))).all()
-    assert actions == ["stop: 2 run(s), 0 agent run(s)"]
+    assert actions == ["stop: 2 run(s), 0 agent run(s), 0 sandbox job(s)"]
     # Stopping with nothing running is harmless and still recorded.
     assert (await api.http.post("/v1/runs/stop-all")).json() == {"cancelled_runs": []}
     audit = (await api.http.get("/v1/audit", params={"limit": 5})).json()
-    assert audit[0]["redacted_summary"] == "stop: 0 run(s), 0 agent run(s)"
+    assert audit[0]["redacted_summary"] == "stop: 0 run(s), 0 agent run(s), 0 sandbox job(s)"
     assert audit[0]["action"] == "run.cancel" and audit[0]["policy_decision"] == "allow"
 
 

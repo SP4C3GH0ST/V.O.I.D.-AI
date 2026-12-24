@@ -22,7 +22,7 @@ flowchart TD
   R -. optional, no tools .-> OC[OpenClaw gateway]
   C --> WIN[Windows: GPU counters, notification centre]
   PH[Phone, Phase 8] -. not built .-> API
-  SB[Sandboxed tools, Phase 7] -. not built .-> T
+  SB[Sandboxed tools, Phase 7] --> T
   API --> EV[Sequenced event stream] --> UI
 ```
 

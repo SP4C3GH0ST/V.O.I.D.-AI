@@ -41,6 +41,11 @@ class Action(StrEnum):
     PROJECT_RUN = "project.run"
     NOTICE_READ = "notice.read"
     SETTINGS_WRITE = "settings.write"
+    TOOL_FACTORY_READ = "tool_factory.read"
+    TOOL_FACTORY_WRITE = "tool_factory.write"
+    TOOL_FACTORY_RUN = "tool_factory.run"
+    SKILL_READ = "skill.read"
+    SKILL_WRITE = "skill.write"
 
 
 @dataclass(frozen=True)
@@ -89,6 +94,11 @@ PHASE1_OWNER_GRANTS: frozenset[Action] = frozenset(
         Action.PROJECT_RUN,
         Action.NOTICE_READ,
         Action.SETTINGS_WRITE,
+        Action.TOOL_FACTORY_READ,
+        Action.TOOL_FACTORY_WRITE,
+        Action.TOOL_FACTORY_RUN,
+        Action.SKILL_READ,
+        Action.SKILL_WRITE,
     }
 )
 

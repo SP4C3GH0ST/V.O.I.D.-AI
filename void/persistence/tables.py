@@ -6,7 +6,18 @@ from datetime import datetime
 from typing import Any, ClassVar
 from uuid import UUID
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, Index, Integer, String, Text, false
+from sqlalchemy import (
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -264,3 +275,72 @@ class ProjectScheduleRow(Base):
     updated_at: Mapped[datetime]
 
     __table_args__ = (Index("ix_project_schedules_due", "enabled", "next_run_at"),)
+
+
+class ToolDefinitionRow(Base):
+    """Immutable versioned factory tool. Status may change; content fields do not."""
+
+    __tablename__ = "tool_definitions"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    principal_id: Mapped[str] = mapped_column(String(128))
+    name: Mapped[str] = mapped_column(String(128))
+    version: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(Text)
+    input_schema_json: Mapped[str] = mapped_column(Text)
+    output_schema_json: Mapped[str] = mapped_column(Text)
+    executable_ref: Mapped[str] = mapped_column(String(512))
+    content_hash: Mapped[str] = mapped_column(String(128))
+    required_capabilities_json: Mapped[str] = mapped_column(Text)
+    effect_class: Mapped[str] = mapped_column(String(32))
+    sandbox_profile: Mapped[str] = mapped_column(String(32))
+    test_report_artifact: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    license_ref: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(24))
+    created_by: Mapped[str] = mapped_column(String(128))
+    approved_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (
+        UniqueConstraint("name", "version", name="uq_tool_definitions_name_version"),
+        Index("ix_tool_definitions_name_status", "name", "status"),
+        Index("ix_tool_definitions_principal", "principal_id"),
+    )
+
+
+class ToolTestReportRow(Base):
+    __tablename__ = "tool_test_reports"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    definition_id: Mapped[UUID] = mapped_column(ForeignKey("tool_definitions.id", ondelete="CASCADE"))
+    passed: Mapped[bool]
+    summary: Mapped[str] = mapped_column(Text)
+    cases_json: Mapped[str] = mapped_column(Text)
+    content_hash: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (Index("ix_tool_test_reports_definition", "definition_id"),)
+
+
+class SkillDefinitionRow(Base):
+    __tablename__ = "skill_definitions"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    principal_id: Mapped[str] = mapped_column(String(128))
+    name: Mapped[str] = mapped_column(String(128))
+    version: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(Text)
+    steps_json: Mapped[str] = mapped_column(Text)
+    evidence_refs_json: Mapped[str] = mapped_column(Text)
+    source_tool: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    status: Mapped[str] = mapped_column(String(24))
+    created_by: Mapped[str] = mapped_column(String(128))
+    approved_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (
+        UniqueConstraint("name", "version", name="uq_skill_definitions_name_version"),
+        Index("ix_skill_definitions_name_status", "name", "status"),
+    )

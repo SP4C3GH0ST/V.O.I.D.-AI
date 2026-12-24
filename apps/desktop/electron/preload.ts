@@ -27,6 +27,16 @@ const bridge: VoidBridge = {
   listTools: () => ipcRenderer.invoke(CHANNELS.listTools),
   previewTool: (request) => ipcRenderer.invoke(CHANNELS.toolPreview, request),
   executeTool: (request) => ipcRenderer.invoke(CHANNELS.toolExecute, request),
+  listFactoryTools: () => ipcRenderer.invoke(CHANNELS.factoryToolsList),
+  proposeFactoryTool: (input) => ipcRenderer.invoke(CHANNELS.factoryToolsPropose, input),
+  factoryToolReport: (toolId) => ipcRenderer.invoke(CHANNELS.factoryToolsReport, toolId),
+  factoryToolLifecycle: (toolId, action, contentHash) =>
+    ipcRenderer.invoke(CHANNELS.factoryToolsLifecycle, toolId, action, contentHash),
+  rollbackFactoryTool: (name, toVersion) =>
+    ipcRenderer.invoke(CHANNELS.factoryToolsRollback, name, toVersion),
+  executeFactoryTool: (input) => ipcRenderer.invoke(CHANNELS.factoryToolsExecute, input),
+  listSkills: () => ipcRenderer.invoke(CHANNELS.skillsList),
+  activateSkill: (skillId) => ipcRenderer.invoke(CHANNELS.skillsActivate, skillId),
   openFile: (path) => ipcRenderer.invoke(CHANNELS.fileOpen, path),
   revealFile: (path) => ipcRenderer.invoke(CHANNELS.fileReveal, path),
   previewFile: (path) => ipcRenderer.invoke(CHANNELS.filePreview, path),

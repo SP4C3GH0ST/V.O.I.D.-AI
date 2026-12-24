@@ -54,6 +54,14 @@ export type ProjectNodeState = Schemas["ProjectNodeState"];
 export type EffectLedgerEntry = Schemas["EffectLedgerEntry"];
 export type ProjectSchedule = Schemas["ProjectSchedule"];
 export type ProjectScheduleIn = Schemas["ProjectScheduleIn"];
+export type ToolDefinition = Schemas["ToolDefinition"];
+export type ToolTestReport = Schemas["ToolTestReport"];
+export type SkillDefinition = Schemas["SkillDefinition"];
+export type ToolFactoryProposeIn = Schemas["ToolFactoryProposeIn"];
+export type ToolFactoryProposeOut = Schemas["ToolFactoryProposeOut"];
+export type ToolFactoryActivateIn = Schemas["ToolFactoryActivateIn"];
+export type ToolFactoryRollbackIn = Schemas["ToolFactoryRollbackIn"];
+export type ToolFactoryExecuteIn = Schemas["ToolFactoryExecuteIn"];
 
 /** Frames sent by `WS /v1/events`. Not part of OpenAPI, which does not describe WebSockets. */
 export type EventFrame =

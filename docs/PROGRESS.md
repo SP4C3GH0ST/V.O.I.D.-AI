@@ -1,6 +1,17 @@
 # Progress log
 
-**Current state:** Phases 0 to 6 pushed, Phase 7 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+**Current state:** Phases 0 to 7 pushed, Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+
+## Phase 7: tool factory, sandbox, skills, evaluator (25 Mar 2026)
+
+**Status:** implemented and gated; owner review pending. Evidence: [`acceptance/phase7.md`](acceptance/phase7.md).
+
+- **Factory (`void/tools/factory.py`):** validated proposals only (`csv.summarize` template in Phase 7). Rejects secrets, path escapes, network capabilities, unknown templates. Missing-capability stub when the toolbox is asked for an unavailable tool (never auto-executes).
+- **Docker sandbox (`void/tools/sandbox.py`):** `--network=none`, memory/CPU/time limits, non-root, static scan, disposable `%LOCALAPPDATA%\VOID\sandbox\<run_id>\`. Fail closed if Docker is down. Adversarial probes block host path, credential env, outbound network.
+- **Service + API:** propose → sandbox test → draft; activate/pause/retire/rollback; execute active hashed versions only. Stop-all kills sandbox containers. Skills drafted after successful runs; owner activates.
+- **Evaluator (`void/tools/evaluate.py`):** deterministic gates; optional model notes cannot override failures.
+- **Desktop Tools screen:** factory catalog, propose, test report, Activate/Rollback, run active tool.
+- **Persistence (migration `f7a8b9c0d1e2`):** `tool_definitions`, `tool_test_reports`, `skill_definitions`.
 
 ## Only the owner is heard; low power; private notifications (24 Dec 2026)
 
