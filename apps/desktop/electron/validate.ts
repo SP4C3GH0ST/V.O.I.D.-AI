@@ -37,7 +37,7 @@ function record(value: unknown, name: string): Record<string, unknown> {
 export function sendOptions(value: unknown): SendOptions {
   const v = record(value, "send options");
   if (typeof v.model !== "string" || v.model.length > 128) throw new InvalidInput("model invalid");
-  return { model: v.model, reasoning: bool(v.reasoning, "reasoning") };
+  return { model: v.model, reasoning: bool(v.reasoning, "reasoning"), spoken: bool(v.spoken, "spoken") };
 }
 
 export function conversationPatch(value: unknown): ConversationPatch {
@@ -84,6 +84,12 @@ export function toolExecuteRequest(value: unknown): ToolExecuteRequest {
   const v = record(value, "tool execution");
   const base = toolRequest(v);
   return { ...base, approvalId: v.approvalId === undefined || v.approvalId === null ? null : uuid(v.approvalId, "approval id") };
+}
+
+/** Shape only; the API confines the path to V.O.I.D.'s workspace. */
+export function workspacePath(value: unknown): string {
+  if (typeof value !== "string" || !value || value.length > 400) throw new InvalidInput("file path invalid");
+  return value;
 }
 
 export function speakText(value: unknown): string {

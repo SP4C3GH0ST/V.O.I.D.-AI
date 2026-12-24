@@ -1,4 +1,4 @@
-import { ArrowUp, Brain, Gauge, Mic, Square, Volume2, VolumeX, Zap } from "lucide-react";
+import { ArrowUp, AudioLines, Brain, Gauge, Mic, Square, Volume2, VolumeX, Zap } from "lucide-react";
 import { useLayoutEffect, type KeyboardEvent, type RefObject } from "react";
 import { MAX_MESSAGE_CHARS } from "../../electron/bridge";
 import type { Mode, ModeId } from "./modes";
@@ -18,6 +18,9 @@ interface Props {
   voice: { muted: boolean; listening: boolean; speaking: boolean; asrAvailable: boolean };
   onSend: () => void;
   onStop: () => void;
+  /** A hands-free conversation is on; it owns the microphone. */
+  talking: boolean;
+  onTalk: () => void;
   onMicToggle: () => void;
   onMuteToggle: () => void;
   onStopSpeaking: () => void;
@@ -76,24 +79,24 @@ export function Composer(p: Props) {
           })}
         </fieldset>
         <span className="composer-hint">
-          {p.voice.listening
+          {p.voice.listening && !p.talking
             ? "Listening… tap the microphone again to finish."
             : left < 1000
               ? `${left} characters left`
               : p.mode.hint}
         </span>
-        {p.voice.speaking && (
+        {p.voice.speaking && !p.talking && (
           <button type="button" className="icon-btn" aria-label="Stop speaking" title="Stop speaking (barge-in)" onClick={p.onStopSpeaking}>
             <Square size={13} fill="currentColor" aria-hidden />
           </button>
         )}
         <button
           type="button"
-          className={`icon-btn ${p.voice.listening ? "voice-on" : ""}`}
-          aria-label={p.voice.listening ? "Stop listening" : "Talk (push-to-talk)"}
+          className={`icon-btn ${p.voice.listening && !p.talking ? "voice-on" : ""}`}
+          aria-label={p.voice.listening ? "Stop listening" : "Dictate"}
           aria-pressed={p.voice.listening}
-          title={p.voice.muted ? "Voice is muted" : p.voice.listening ? "Stop and transcribe" : "Talk — tap, speak, tap again"}
-          disabled={p.voice.muted || !p.voice.asrAvailable}
+          title={p.voice.muted ? "Voice is muted" : p.voice.listening ? "Stop and transcribe" : "Dictate: tap, speak, tap again, then edit and send"}
+          disabled={p.talking || p.voice.muted || !p.voice.asrAvailable}
           onClick={p.onMicToggle}
         >
           <Mic size={16} aria-hidden />
@@ -107,6 +110,17 @@ export function Composer(p: Props) {
           onClick={p.onMuteToggle}
         >
           {p.voice.muted ? <VolumeX size={16} aria-hidden /> : <Volume2 size={16} aria-hidden />}
+        </button>
+        <button
+          type="button"
+          className={`icon-btn ${p.talking ? "voice-on" : ""}`}
+          aria-label={p.talking ? "End voice conversation" : "Start voice conversation"}
+          aria-pressed={p.talking}
+          title={p.voice.muted ? "Voice is muted" : p.talking ? "End voice conversation" : "Voice conversation: talk, and hear the reply"}
+          disabled={!p.talking && (p.voice.muted || p.voice.listening || p.running || !p.voice.asrAvailable || !p.available)}
+          onClick={p.onTalk}
+        >
+          <AudioLines size={17} aria-hidden />
         </button>
         {p.running ? (
           <button type="button" className="send stop-reply" aria-label="Stop reply" title="Stop reply" onClick={p.onStop}>

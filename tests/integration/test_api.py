@@ -12,6 +12,7 @@ import httpx
 import pytest
 import uvicorn
 import websockets
+from fastapi import FastAPI
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from websockets.exceptions import InvalidStatus
@@ -36,6 +37,7 @@ class Api:
     ws: str
     http: httpx.AsyncClient
     sm: async_sessionmaker[AsyncSession]
+    app: FastAPI
 
 
 def _free_port() -> int:
@@ -71,7 +73,7 @@ async def api(
     async with httpx.AsyncClient(
         base_url=base, headers={"Authorization": f"Bearer {TOKEN}"}, trust_env=False, timeout=10
     ) as http:
-        yield Api(base, f"ws://127.0.0.1:{port}/v1/events", http, sessionmaker)
+        yield Api(base, f"ws://127.0.0.1:{port}/v1/events", http, sessionmaker, app)
     server.should_exit = True
     started = asyncio.get_running_loop().time()
     await task

@@ -145,9 +145,9 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
           <>
             <dl className="kv">
               <Row k="Speech recognition">
-                {state.voice.asr_available ? `${state.voice.asr_model} (local, on this PC)` : "unavailable — push-to-talk is disabled"}
+                {state.voice.asr_available ? `${state.voice.asr_model} (local, on this PC)` : "unavailable, so voice input is off"}
               </Row>
-              <Row k="Speech output">{state.voice.tts_available ? "Windows voices (local)" : "unavailable"}</Row>
+              <Row k="Speech output">{state.voice.tts_available ? `${state.voice.tts_voice} (local, on this PC)` : "unavailable"}</Row>
               <Row k="Microphone">{state.voice.microphone ?? "none found"}</Row>
               <Row k="Now">{state.voice.muted ? "muted" : state.voice.listening ? "listening" : state.voice.speaking ? "speaking" : "idle"}</Row>
             </dl>
@@ -162,8 +162,8 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
               Mute voice (microphone and speech off)
             </label>
             <p className="hint">
-              Push-to-talk is the microphone button in the composer: tap it, speak, tap again — the transcript fills
-              the message box and is never sent until you press Send. Audio never leaves this PC.
+              The voice button starts a conversation: talk, pause, and V.O.I.D. acts and answers aloud. The microphone
+              button only dictates into the message box. The microphone is on only while &ldquo;Listening&rdquo; shows.
             </p>
           </>
         ) : (

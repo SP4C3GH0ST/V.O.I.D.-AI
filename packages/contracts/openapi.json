@@ -482,12 +482,42 @@
           "system.stopped",
           "approval.requested",
           "approval.decided",
+          "tool.started",
           "tool.executed",
           "tool.denied",
           "voice.state_changed"
         ],
         "title": "EventType",
         "type": "string"
+      },
+      "FileIn": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "FileIn",
+        "type": "object"
+      },
+      "FileOpenOut": {
+        "properties": {
+          "opened": {
+            "title": "Opened",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "opened"
+        ],
+        "title": "FileOpenOut",
+        "type": "object"
       },
       "HTTPValidationError": {
         "properties": {
@@ -528,6 +558,19 @@
         "title": "Health",
         "type": "object"
       },
+      "ImageOut": {
+        "properties": {
+          "data_url": {
+            "title": "Data Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data_url"
+        ],
+        "title": "ImageOut",
+        "type": "object"
+      },
       "ListenOut": {
         "properties": {
           "text": {
@@ -558,6 +601,11 @@
           "reasoning": {
             "default": true,
             "title": "Reasoning",
+            "type": "boolean"
+          },
+          "spoken": {
+            "default": false,
+            "title": "Spoken",
             "type": "boolean"
           },
           "text": {
@@ -936,6 +984,29 @@
         "title": "ToolPreviewOut",
         "type": "object"
       },
+      "TurnOut": {
+        "properties": {
+          "ended": {
+            "enum": [
+              "speech",
+              "silence",
+              "cancelled"
+            ],
+            "title": "Ended",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "ended"
+        ],
+        "title": "TurnOut",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -1028,6 +1099,10 @@
           "tts_available": {
             "title": "Tts Available",
             "type": "boolean"
+          },
+          "tts_voice": {
+            "title": "Tts Voice",
+            "type": "string"
           }
         },
         "required": [
@@ -1037,6 +1112,7 @@
           "microphone",
           "asr_model",
           "asr_available",
+          "tts_voice",
           "tts_available"
         ],
         "title": "VoiceStatusOut",
@@ -1646,6 +1722,82 @@
         "summary": "Events Head"
       }
     },
+    "/v1/files/image": {
+      "post": {
+        "operationId": "workspace_image_v1_files_image_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workspace Image"
+      }
+    },
+    "/v1/files/open": {
+      "post": {
+        "operationId": "open_workspace_file_v1_files_open_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileOpenOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Workspace File"
+      }
+    },
     "/v1/health": {
       "get": {
         "operationId": "health_v1_health_get",
@@ -1904,6 +2056,24 @@
         "summary": "Preview Tool Route"
       }
     },
+    "/v1/voice/cancel": {
+      "post": {
+        "operationId": "voice_cancel_v1_voice_cancel_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceActionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Voice Cancel"
+      }
+    },
     "/v1/voice/listen/start": {
       "post": {
         "operationId": "voice_listen_start_v1_voice_listen_start_post",
@@ -2050,6 +2220,25 @@
           }
         },
         "summary": "Voice Stop"
+      }
+    },
+    "/v1/voice/turn": {
+      "post": {
+        "description": "Hands-free: listen until the owner pauses, then transcribe. Holds the request for up to a minute.",
+        "operationId": "voice_turn_v1_voice_turn_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Voice Turn"
       }
     }
   }

@@ -20,7 +20,27 @@ class Completed:
     usage: dict[str, Any] | None = field(default=None)
 
 
-Chunk = Delta | Completed
+@dataclass(frozen=True)
+class ToolStarted:
+    """A tool is about to run. `label` is a short line for the owner, such as "Searching the web"."""
+
+    call_id: str
+    tool: str
+    label: str
+
+
+@dataclass(frozen=True)
+class ToolFinished:
+    """What a tool actually did. `verified` is false when it failed or its result could not be confirmed."""
+
+    call_id: str
+    tool: str
+    summary: str
+    verified: bool
+    detail: dict[str, Any] = field(default_factory=dict)
+
+
+Chunk = Delta | Completed | ToolStarted | ToolFinished
 
 
 class RuntimeError_(Exception):

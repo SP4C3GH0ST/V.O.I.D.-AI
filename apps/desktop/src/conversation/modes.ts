@@ -3,7 +3,7 @@ import type { SendOptions } from "../../electron/bridge";
 
 export type ModeId = "quick" | "balanced" | "deep";
 
-export interface Mode extends SendOptions {
+export interface Mode extends Omit<SendOptions, "spoken"> {
   id: ModeId;
   label: string;
   hint: string;

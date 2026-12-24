@@ -3,6 +3,8 @@ import type { EventFrame } from "@void/contracts";
 import type { BridgeResult, ConnectionState } from "./bridge";
 
 const REQUEST_TIMEOUT_MS = 15_000;
+/** A hands-free turn holds its request while the owner speaks (60 s at most) and is transcribed. */
+export const VOICE_TURN_TIMEOUT_MS = 120_000;
 const MAX_BACKOFF_MS = 10_000;
 
 /** HTTP client for the local API. Lives only in the main process, which is the only holder of the token. */
@@ -12,7 +14,7 @@ export class ApiClient {
     private readonly token: string,
   ) {}
 
-  async request<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<BridgeResult<T>> {
+  async request<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown, timeoutMs = REQUEST_TIMEOUT_MS): Promise<BridgeResult<T>> {
     let response: Response;
     try {
       response = await fetch(new URL(path, this.base), {
@@ -22,7 +24,7 @@ export class ApiClient {
           ...(body === undefined ? {} : { "Content-Type": "application/json" }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       return { ok: false, error: "VOID API is not reachable" };

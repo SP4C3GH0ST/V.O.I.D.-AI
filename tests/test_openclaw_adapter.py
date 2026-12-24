@@ -6,7 +6,7 @@ from collections.abc import Callable
 import httpx
 import pytest
 
-from void.runtime.base import Completed, Delta, ModelNotAllowed, RuntimeError_, RuntimeUnavailable
+from void.runtime.base import Chunk, Completed, Delta, ModelNotAllowed, RuntimeError_, RuntimeUnavailable
 from void.runtime.fixture import FIXTURE_PREFIX, FixtureRuntime
 from void.runtime.openclaw import OpenClawRuntime
 
@@ -36,7 +36,7 @@ def _runtime(handler: Callable[[httpx.Request], httpx.Response], max_retries: in
     )
 
 
-async def _collect(rt: OpenClawRuntime | FixtureRuntime, model: str = MODELS[0]) -> list[Delta | Completed]:
+async def _collect(rt: OpenClawRuntime | FixtureRuntime, model: str = MODELS[0]) -> list[Chunk]:
     return [c async for c in rt.stream(session_ref="void-conv-1", model=model, text="hello")]
 
 
@@ -91,7 +91,7 @@ async def test_gives_up_after_retry_limit_without_output() -> None:
         calls += 1
         return httpx.Response(503)
 
-    chunks: list[Delta | Completed] = []
+    chunks: list[Chunk] = []
     with pytest.raises(RuntimeUnavailable):
         async for c in _runtime(handler, max_retries=2).stream(session_ref="s", model=MODELS[0], text="x"):
             chunks.append(c)
@@ -118,7 +118,7 @@ async def test_partial_stream_is_not_retried_or_completed() -> None:
         calls += 1
         return httpx.Response(200, content=_sse("partial", done=False))
 
-    chunks: list[Delta | Completed] = []
+    chunks: list[Chunk] = []
     with pytest.raises(RuntimeError_) as exc:
         async for c in _runtime(handler).stream(session_ref="s", model=MODELS[0], text="x"):
             chunks.append(c)

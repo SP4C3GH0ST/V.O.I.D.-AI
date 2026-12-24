@@ -20,7 +20,7 @@ export const HUBS: readonly Hub[] = [
   { id: "chat", label: "Chat", about: "Messages you send and replies shown here.", at: [-0.16, 0.12, -0.78] },
   { id: "api", label: "API", about: "V.O.I.D.'s local service. Every request passes its permission check.", at: [0.02, -0.5, -0.24] },
   { id: "database", label: "Database", about: "Postgres on this PC: chats, runs and the audit log.", at: [0.26, -0.3, 0.42] },
-  { id: "gateway", label: "Gateway", about: "OpenClaw, which runs the model for V.O.I.D.", at: [-0.04, 0.08, 0.1] },
+  { id: "gateway", label: "Assistant", about: "Decides with the model which tools to use, and runs them.", at: [-0.04, 0.08, 0.1] },
   { id: "model", label: "Model", about: "The local language model in Ollama.", at: [0.14, 0.3, 0.72] },
   { id: "events", label: "Live events", about: "The stream that carries progress back to this window.", at: [-0.12, 0.56, -0.22] },
 ];
@@ -76,6 +76,8 @@ export function signalsFor(e: VoidEvent, fixture: boolean): Signal[] {
       return path(run, "chat", "api");
     case "approval.decided":
       return path(run, "api", "events", "chat");
+    case "tool.started":
+      return path(run, "gateway", "api");
     case "tool.executed":
       return path(run, "api", "database");
     case "tool.denied":

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +17,15 @@ from services.api.events import EventWriter
 from void.domain.models import Event, EventType
 from void.persistence import repo
 from void.settings import Settings
-from void.voice import Recorder, Speaker, asr_available, device_name, transcribe_samples
+from void.voice import (
+    Recorder,
+    Speaker,
+    asr_available,
+    device_name,
+    transcribe_samples,
+    wait_for_turn,
+    warm_up,
+)
 
 log = logging.getLogger("void.voice")
 
@@ -39,10 +48,11 @@ class VoiceService:
     def __init__(self, writer: EventWriter, settings: Settings) -> None:
         self._writer = writer
         self._settings = settings
-        self._speaker = Speaker(on_finish=self._speaker_finished)
+        self._speaker = Speaker(settings.tts_root, settings.tts_voice, self._speaker_finished)
         self._recorder = Recorder()
         self._muted = False
         self._listening = False
+        self._turn: threading.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._asr_available = asr_available()
 
@@ -68,6 +78,7 @@ class VoiceService:
             "asr_model": self._settings.asr_model,
             "asr_available": self._asr_available,
             "tts_available": True,
+            "tts_voice": self._speaker.voice_name,
         }
 
     async def _emit(self, state: str) -> None:
@@ -91,8 +102,9 @@ class VoiceService:
             raise VoiceMuted("voice is muted")
         if self._listening:
             raise VoiceBusy("recording in progress")
-        await asyncio.to_thread(self._speaker.start, text)
+        # Announced first, so "speaking" always precedes the "idle" that ends it.
         await self._emit("speaking")
+        await asyncio.to_thread(self._speaker.start, text)
 
     async def stop_speaking(self) -> None:
         await asyncio.to_thread(self._speaker.stop)
@@ -105,6 +117,9 @@ class VoiceService:
             raise VoiceMuted("voice is muted")
         if self._listening:
             raise VoiceBusy("already listening")
+        if self._speaker.speaking:
+            await asyncio.to_thread(self._speaker.stop)
+        warm_up(self._settings.asr_root, self._settings.asr_model)
         try:
             await asyncio.to_thread(self._recorder.start)
         except Exception as e:
@@ -115,6 +130,40 @@ class VoiceService:
     async def listen_stop(self) -> str:
         if not self._listening:
             raise VoiceBusy("not listening")
+        if self._turn is not None:
+            raise VoiceBusy("a voice conversation is using the microphone")
+        return await self._finish_listening()
+
+    async def listen_turn(self) -> tuple[str, str]:
+        """One hands-free turn: listen until the owner pauses. Returns the text and why listening ended."""
+        await self.listen_start()
+        cancel = self._turn = threading.Event()
+        try:
+            heard = await asyncio.to_thread(wait_for_turn, self._recorder.snapshot, cancel)
+        finally:
+            self._turn = None
+            if cancel.is_set() or not self._listening:
+                await self._discard_recording()
+        if cancel.is_set():
+            return "", "cancelled"
+        if not heard:
+            await self._discard_recording()
+            return "", "silence"
+        return await self._finish_listening(), "speech"
+
+    async def cancel(self) -> None:
+        """Stop speech and drop any recording, untranscribed."""
+        await asyncio.to_thread(self._speaker.stop)
+        if self._turn is not None:
+            self._turn.set()
+        await self._discard_recording()
+
+    async def _discard_recording(self) -> None:
+        await asyncio.to_thread(self._recorder.stop)
+        self._listening = False
+        await self._emit(self.state)
+
+    async def _finish_listening(self) -> str:
         audio = await asyncio.to_thread(self._recorder.stop)
         self._listening = False
         await self._emit(self.state)
@@ -125,16 +174,16 @@ class VoiceService:
 
     async def set_muted(self, muted: bool) -> dict[str, Any]:
         if muted:
-            await asyncio.to_thread(self._speaker.stop)
-            if self._listening:
-                await asyncio.to_thread(self._recorder.stop)
-                self._listening = False
-        self._muted = muted
-        await self._emit(self.state)
+            self._muted = True
+            await self.cancel()
+        else:
+            self._muted = False
+            await self._emit(self.state)
         return self.status()
 
     async def shutdown(self) -> None:
+        if self._turn is not None:
+            self._turn.set()
         await asyncio.to_thread(self._speaker.stop)
-        if self._listening:
-            await asyncio.to_thread(self._recorder.stop)
-            self._listening = False
+        await asyncio.to_thread(self._recorder.stop)
+        self._listening = False

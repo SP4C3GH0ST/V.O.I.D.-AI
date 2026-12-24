@@ -4,6 +4,7 @@ import type { ChatMessage } from "../chat";
 import { CopyButton } from "./CopyButton";
 import { Markdown } from "./Markdown";
 import { modeLabel } from "./modes";
+import { ToolSteps } from "./ToolSteps";
 
 interface Props {
   message: ChatMessage;
@@ -44,6 +45,7 @@ export const MessageView = memo(
         <span className="avatar" aria-hidden />
         <div className="reply">
           <div className="bubble">
+            {m.steps && <ToolSteps steps={m.steps} active={active} />}
             {active && !m.text ? <Waiting message={m} /> : <Markdown text={m.text} />}
             {(m.status === "failed" || m.status === "cancelled") && (
               <div className={`run-status ${m.status}`}>
@@ -77,10 +79,13 @@ export const MessageView = memo(
     a.message.status === b.message.status &&
     a.message.error === b.message.error &&
     a.message.endedAt === b.message.endedAt &&
+    stepsKey(a.message) === stepsKey(b.message) &&
     a.onAgain === b.onAgain &&
     a.onReuse === b.onReuse &&
     a.onSpeak === b.onSpeak,
 );
+
+const stepsKey = (m: ChatMessage) => m.steps?.map((s) => s.id + s.state).join() ?? "";
 
 const SLOW_S = 15;
 

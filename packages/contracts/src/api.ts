@@ -194,6 +194,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/files/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Workspace Image */
+        post: operations["workspace_image_v1_files_image_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/files/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open Workspace File */
+        post: operations["open_workspace_file_v1_files_open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/health": {
         parameters: {
             query?: never;
@@ -347,6 +381,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/voice/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Voice Cancel */
+        post: operations["voice_cancel_v1_voice_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/voice/listen/start": {
         parameters: {
             query?: never;
@@ -443,6 +494,26 @@ export interface paths {
         put?: never;
         /** Voice Stop */
         post: operations["voice_stop_v1_voice_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/voice/turn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Voice Turn
+         * @description Hands-free: listen until the owner pauses, then transcribe. Holds the request for up to a minute.
+         */
+        post: operations["voice_turn_v1_voice_turn_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -649,7 +720,17 @@ export interface components {
          * EventType
          * @enum {string}
          */
-        EventType: "conversation.user_submitted" | "model.stream.delta" | "model.stream.completed" | "run.state.changed" | "system.degraded" | "system.stopped" | "approval.requested" | "approval.decided" | "tool.executed" | "tool.denied" | "voice.state_changed";
+        EventType: "conversation.user_submitted" | "model.stream.delta" | "model.stream.completed" | "run.state.changed" | "system.degraded" | "system.stopped" | "approval.requested" | "approval.decided" | "tool.started" | "tool.executed" | "tool.denied" | "voice.state_changed";
+        /** FileIn */
+        FileIn: {
+            /** Path */
+            path: string;
+        };
+        /** FileOpenOut */
+        FileOpenOut: {
+            /** Opened */
+            opened: boolean;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -665,6 +746,11 @@ export interface components {
              */
             status: "ok" | "degraded";
         };
+        /** ImageOut */
+        ImageOut: {
+            /** Data Url */
+            data_url: string;
+        };
         /** ListenOut */
         ListenOut: {
             /** Text */
@@ -679,6 +765,11 @@ export interface components {
              * @default true
              */
             reasoning: boolean;
+            /**
+             * Spoken
+             * @default false
+             */
+            spoken: boolean;
             /** Text */
             text: string;
         };
@@ -820,6 +911,16 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** TurnOut */
+        TurnOut: {
+            /**
+             * Ended
+             * @enum {string}
+             */
+            ended: "speech" | "silence" | "cancelled";
+            /** Text */
+            text: string;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -862,6 +963,8 @@ export interface components {
             speaking: boolean;
             /** Tts Available */
             tts_available: boolean;
+            /** Tts Voice */
+            tts_voice: string;
         };
     };
     responses: never;
@@ -1288,6 +1391,72 @@ export interface operations {
             };
         };
     };
+    workspace_image_v1_files_image_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_workspace_file_v1_files_open_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileOpenOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     health_v1_health_get: {
         parameters: {
             query?: never;
@@ -1518,6 +1687,26 @@ export interface operations {
             };
         };
     };
+    voice_cancel_v1_voice_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceActionOut"];
+                };
+            };
+        };
+    };
     voice_listen_start_v1_voice_listen_start_post: {
         parameters: {
             query?: never;
@@ -1660,6 +1849,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VoiceActionOut"];
+                };
+            };
+        };
+    };
+    voice_turn_v1_voice_turn_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnOut"];
                 };
             };
         };

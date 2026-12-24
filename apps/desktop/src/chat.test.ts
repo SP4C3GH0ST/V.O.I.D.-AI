@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { VoidEvent } from "@void/contracts";
 import { activeRunId, addEvents, foldMessages, removeConversation, toMarkdown, type EventStore } from "./chat";
+import { replyOutcome } from "./conversation/useTalk";
 
 const CONV = "11111111-1111-1111-1111-111111111111";
 const RUN = "22222222-2222-2222-2222-222222222222";
@@ -99,5 +100,35 @@ describe("chat event folding", () => {
     expect(failed[1]?.status).toBe("failed");
     expect(failed[1]?.error).toBe("gateway down");
     expect(failed[1]?.text).toBe("Hel");
+  });
+});
+
+describe("tool steps", () => {
+  const started = ev(4, "tool.started", { call_id: "c", tool: "web_search", label: "Searching the web" });
+  const steps = (extra: VoidEvent[]) => foldMessages(addEvents(new Map(), [...RUN_EVENTS.slice(0, 3), ...extra]).get(CONV))[1]?.steps;
+
+  it("shows a running step, then what the tool really did", () => {
+    expect(steps([started])?.[0]).toMatchObject({ state: "running", label: "Searching the web" });
+    const file = { name: "a.xlsx", path: "spreadsheets/a.xlsx", location: "C:\\w\\a.xlsx" };
+    const done = ev(5, "tool.executed", { call_id: "c", tool: "x", verified: true, summary: "made", detail: { file } });
+    expect(steps([started, done])?.[0]).toMatchObject({ state: "ok", summary: "made", file });
+    const failed = ev(5, "tool.executed", { call_id: "c", tool: "x", verified: false, summary: "no", detail: {} });
+    expect(steps([started, failed])?.[0]?.state).toBe("failed");
+  });
+
+  it("links https sources only", () => {
+    const sources = [{ title: "ok", url: "https://a.example" }, { title: "bad", url: "javascript:alert(1)" }];
+    const done = ev(5, "tool.executed", { call_id: "c", tool: "x", verified: true, summary: "", detail: { sources } });
+    expect(steps([started, done])?.[0]?.sources).toEqual([{ title: "ok", url: "https://a.example" }]);
+  });
+});
+
+describe("voice conversation", () => {
+  it("speaks only the finished reply of its own chat", () => {
+    const done = ev(6, "model.stream.completed", { text: "Hello" });
+    expect(replyOutcome(done, CONV)).toEqual({ say: "Hello" });
+    expect(replyOutcome(done, "other")).toBeNull();
+    expect(replyOutcome(ev(4, "model.stream.delta", { delta: "He" }), CONV)).toBeNull();
+    expect(replyOutcome(ev(7, "run.state.changed", { status: "failed" }), CONV)).toBe("ended");
   });
 });

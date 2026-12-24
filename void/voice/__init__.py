@@ -1,6 +1,14 @@
-"""Phase 3 local voice: Windows SAPI speech out, faster-whisper speech in. Nothing leaves the PC."""
+"""Phase 3 local voice: Kokoro or Windows speech out, faster-whisper speech in. Nothing leaves the PC."""
 
-from void.voice.asr import Recorder, asr_available, device_name, transcribe_samples, transcribe_wav
+from void.voice.asr import (
+    Recorder,
+    asr_available,
+    device_name,
+    transcribe_samples,
+    transcribe_wav,
+    wait_for_turn,
+    warm_up,
+)
 from void.voice.tts import Speaker, speak_to_wav
 
 __all__ = [
@@ -11,4 +19,6 @@ __all__ = [
     "speak_to_wav",
     "transcribe_samples",
     "transcribe_wav",
+    "wait_for_turn",
+    "warm_up",
 ]

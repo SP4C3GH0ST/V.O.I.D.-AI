@@ -1,12 +1,22 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Approval, ToolInfoOut, ToolOutcomeOut, ToolPreviewOut } from "@void/contracts";
+import { OpenButton } from "../conversation/ToolSteps";
+
+const TASKS = [
+  { title: "Spreadsheet", what: "Makes an Excel file and opens it.", ask: "Make a spreadsheet for a monthly budget with income, rent, food, savings and what is left over." },
+  { title: "Word document", what: "Writes a document and opens it.", ask: "Write a one-page Word document that explains how solar panels work." },
+  { title: "Note", what: "Saves a text note and opens it in Notepad.", ask: "Create a note with a packing list for a weekend trip." },
+  { title: "Screenshot", what: "Captures the screen and shows it in the chat.", ask: "Take a screenshot of my screen." },
+  { title: "Web search", what: "Looks things up online and lists the sources.", ask: "Search the web for the newest stable version of Python and what changed in it." },
+  { title: "News", what: "Finds articles from the past week.", ask: "What are the most important technology news stories today?" },
+] as const;
 
 /**
- * The Phase 3 allowlisted tools. Writes follow the same three steps every time: preview the exact
+ * Everyday tasks run from chat; this screen starts them with one click. The manual tools below follow the same three steps every time: preview the exact
  * action, approve it (here or on the Approvals screen), then execute. Results are verified by the
  * backend and shown as such; a failed check says so plainly.
  */
-export function Tools() {
+export function Tools({ onAsk }: { onAsk: (text: string) => void }) {
   const [tools, setTools] = useState<ToolInfoOut[]>([]);
   useEffect(() => {
     void window.void.listTools().then((r) => {
@@ -18,15 +28,32 @@ export function Tools() {
       <header className="screen-head">
         <h1>Tools</h1>
         <p className="muted">
-          Fixed, allowlisted actions — nothing else can run. Anything that writes needs your approval of the exact
-          preview first, and approvals expire after five minutes. Available:{" "}
-          {tools.length ? tools.map((t) => `${t.name} (${t.risk})`).join(", ") : "loading…"}
+          Ask for any of these in chat or by voice, in your own words. New files never replace old ones.
         </p>
       </header>
-      <NotepadTool />
-      <SpreadsheetTool />
-      <ScreenshotTool />
-      <ReadOnlyTools />
+      <div className="task-grid">
+        {TASKS.map((t) => (
+          <section key={t.title} className="card task" aria-label={t.title}>
+            <h2>{t.title}</h2>
+            <p className="muted">{t.what}</p>
+            <p className="task-ask">&ldquo;{t.ask}&rdquo;</p>
+            <button type="button" className="primary" onClick={() => onAsk(t.ask)}>
+              Try it
+            </button>
+          </section>
+        ))}
+      </div>
+      <details className="manual-tools">
+        <summary>Manual tools: choose the exact file, including replacing one</summary>
+        <p className="muted">
+          Anything that writes needs your approval of the exact preview first, and approvals expire after five minutes.
+          Available: {tools.length ? tools.map((t) => `${t.name} (${t.risk})`).join(", ") : "loading…"}
+        </p>
+        <NotepadTool />
+        <SpreadsheetTool />
+        <ScreenshotTool />
+        <ReadOnlyTools />
+      </details>
     </div>
   );
 }
@@ -125,6 +152,7 @@ function ToolFlow({ heading, blurb, tool, previewLabel, buildArgs, children }: F
             {outcome.verified ? "✓ Verified" : "✗ Not verified"}
           </span>{" "}
           {outcome.summary}
+          {typeof outcome.detail.path === "string" && <OpenButton path={outcome.detail.path} />}
           <pre>{JSON.stringify(outcome.detail, null, 2)}</pre>
         </div>
       )}

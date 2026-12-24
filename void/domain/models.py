@@ -41,6 +41,7 @@ class EventType(StrEnum):
     SYSTEM_STOPPED = "system.stopped"
     APPROVAL_REQUESTED = "approval.requested"
     APPROVAL_DECIDED = "approval.decided"
+    TOOL_STARTED = "tool.started"
     TOOL_EXECUTED = "tool.executed"
     TOOL_DENIED = "tool.denied"
     VOICE_STATE_CHANGED = "voice.state_changed"

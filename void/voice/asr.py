@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import threading
 import wave
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +20,10 @@ if TYPE_CHECKING:
 
 TARGET_RATE = 16_000
 MAX_RECORD_S = 60
+END_SILENCE_S = 1.1
+NO_SPEECH_S = 20.0
+_POLL_S = 0.2
+_WINDOW_S = 6
 
 _model: WhisperModel | None = None
 _model_key: tuple[str, str] | None = None
@@ -39,7 +44,15 @@ def _load_model(root: Path, name: str) -> WhisperModel:
         if _model is None or _model_key != key:
             from faster_whisper import WhisperModel
 
-            _model = WhisperModel(name, device="cpu", compute_type="int8", download_root=str(root))
+            def load(local: bool) -> WhisperModel:
+                return WhisperModel(
+                    name, device="cpu", compute_type="int8", download_root=str(root), local_files_only=local
+                )
+
+            try:
+                _model = load(True)  # no network once the model is on disk
+            except Exception:
+                _model = load(False)
             _model_key = key
         return _model
 
@@ -61,6 +74,37 @@ def transcribe_samples(samples: np.ndarray, sample_rate: int, root: Path, name: 
     model = _load_model(root, name)
     segments, _info = model.transcribe(audio, beam_size=1, vad_filter=True)
     return "".join(segment.text for segment in segments).strip()
+
+
+def warm_up(root: Path, name: str) -> None:
+    """Load the model while the owner is still talking."""
+    threading.Thread(target=_load_model, args=(root, name), daemon=True, name="void-asr-load").start()
+
+
+def wait_for_turn(
+    snapshot: Callable[[], np.ndarray],
+    cancel: threading.Event,
+    *,
+    no_speech_s: float = NO_SPEECH_S,
+    end_silence_s: float = END_SILENCE_S,
+    poll_s: float = _POLL_S,
+) -> bool:
+    """Wait until the owner has spoken and then paused. False when cancelled or nothing was said."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    options = VadOptions(min_speech_duration_ms=250, min_silence_duration_ms=300, speech_pad_ms=0)
+    heard = False
+    while not cancel.wait(poll_s):
+        audio = snapshot()
+        window = audio[-_WINDOW_S * TARGET_RATE :]
+        speech = get_speech_timestamps(window, options) if len(window) >= TARGET_RATE // 2 else []
+        heard = heard or bool(speech)
+        quiet = len(window) - (speech[-1]["end"] if speech else 0)
+        if heard and quiet >= end_silence_s * TARGET_RATE:
+            return True
+        if len(audio) >= (MAX_RECORD_S if heard else no_speech_s) * TARGET_RATE:
+            return heard
+    return False
 
 
 def transcribe_wav(path: Path, root: Path, name: str) -> str:
@@ -116,6 +160,11 @@ class Recorder:
         stream = sd.InputStream(samplerate=TARGET_RATE, channels=1, dtype="float32", callback=callback)
         stream.start()
         self._stream = stream
+
+    def snapshot(self) -> np.ndarray:
+        """What has been captured so far, without stopping."""
+        with self._lock:
+            return np.concatenate(self._frames) if self._frames else np.zeros(0, dtype=np.float32)
 
     def stop(self) -> np.ndarray:
         stream, self._stream = self._stream, None

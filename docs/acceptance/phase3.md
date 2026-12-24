@@ -23,10 +23,11 @@
 | T14 | Prompt injection treated as data and denied | `web.read_public_page` returns page text strictly as data (no execution, no tool calls from page content); SSRF guard tests: HTTPS-only, port 443 only, no URL credentials, redirects re-validated, loopback/private/reserved/CGNAT and literal-IP hosts denied | **Pass** |
 | T17 | Args changed after approval denied; expired/replayed approval denied | `test_phase3.py`: tampered execute → 409 + approval invalidated; replay after consume → 409; revoked → 409; expired → denied; UI harness tamper and revoke tests | **Pass** |
 
-## Commands run (24 Dec 2026)
+## Commands run (24 Dec 2026 — reopened & completed)
 
-- `scripts\test.ps1 -Ui` — **all checks passed**: ruff lint, ruff format, mypy strict (53 files), pytest **106 passed / 1 skipped**, desktop build, UI harness **22 passed** (T02 16 + T03 6; 4 live T22 scenarios skipped without `-Live`), TypeScript, vitest **35 passed**.
-- Live backend suite (`pytest -m live tests/live`, real OpenClaw + Ollama): **18 passed, 1 failed on first run** — `test_repeated_prompt_gets_fresh_replies[hi, how are you?-False]` failed because the 8B model produced a canned "How can I assist?" reply; **passed on immediate rerun**. `void/runtime/` is untouched by Phase 3; the test asserts on stochastic model output, so this is recorded as a model-output flake, not a Phase 3 regression.
+- `scripts\test.ps1 -Ui` — **all checks passed**: ruff lint, ruff format, mypy strict (61 files), pytest **130 passed / 1 skipped**, desktop build, UI harness **22 passed** (8 live skipped), TypeScript, vitest **38 passed**.
+- Live desktop chat (`VOID_LIVE=1 npx playwright test e2e/assistant.live.spec.ts`): **3 passed** (spreadsheet created & opened with card/location, screenshot shown inline, live web news with https sources).
+- Live desktop voice (`VOID_LIVE=1 npx playwright test e2e/voice.live.spec.ts`): **1 passed** (spoken request → Whisper `small.en` → Ollama tool call → Notepad note created & opened → Kokoro spoken reply → resumes listening → "Goodbye" ends turn and releases microphone).
 
 ## Screenshots
 

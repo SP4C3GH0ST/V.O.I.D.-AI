@@ -4,15 +4,20 @@ T17 approvals, voice mute, and a real local SAPI -> faster-whisper voice round t
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
+from PIL import Image
 from sqlalchemy import update
 
-from tests.integration.test_api import Api, _ws, api  # noqa: F401  (fixture re-exported for this module)
+from tests.integration.test_api import Api, _read_until, _ws, api  # noqa: F401  (fixture re-exported for this module)
 from void.persistence.tables import ApprovalRow
+from void.runtime.base import Chunk, Completed, ToolFinished, ToolStarted
+from void.runtime.fixture import FixtureRuntime
 from void.settings import Settings
 from void.voice.asr import asr_available, transcribe_wav
 from void.voice.tts import speak_to_wav
@@ -170,3 +175,81 @@ def test_voice_round_trip_sapi_to_whisper(tmp_path: Path) -> None:
     speak_to_wav("Hello from Void. This is a local speech test.", wav)
     text = transcribe_wav(wav, Settings().asr_root, Settings().asr_model)
     assert "speech test" in text.lower()
+
+
+async def test_chat_tools_are_recorded_as_events_and_audit(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def stream(_self: Any, **_kw: Any) -> AsyncIterator[Chunk]:
+        yield ToolStarted("c1", "create_note", "Writing a note")
+        yield ToolFinished("c1", "create_note", "private-name.txt: created", True, {"opened": True})
+        yield Completed("Done")
+
+    monkeypatch.setattr(FixtureRuntime, "stream", stream)
+    conv = (await api.http.post("/v1/conversations")).json()["id"]
+    async with await _ws(api) as ws:
+        run = (await api.http.post(f"/v1/conversations/{conv}/messages", json={"text": "note"})).json()[
+            "run"
+        ]["id"]
+        events = await _read_until(ws, run)
+    tools = [e for e in events if e["type"].startswith("tool.")]
+    assert [e["type"] for e in tools] == ["tool.started", "tool.executed"]
+    assert all(e["run_id"] == run and e["conversation_id"] == conv for e in tools)
+    audit = json.dumps((await api.http.get("/v1/audit")).json())
+    assert "tool:create_note" in audit and "private-name" not in audit
+
+
+async def test_file_endpoints_stay_inside_the_workspace(api: Api, tmp_path: Path) -> None:
+    (tmp_path / "secret.txt").write_text("x")
+    Image.new("RGB", (40, 20)).save(tmp_path / "workspace" / "shot.png")
+    for path in ("../secret.txt", str(tmp_path / "secret.txt"), "missing.txt"):
+        assert 400 <= (await api.http.post("/v1/files/open", json={"path": path})).status_code < 500
+        assert 400 <= (await api.http.post("/v1/files/image", json={"path": path})).status_code < 500
+    image = await api.http.post("/v1/files/image", json={"path": "shot.png"})
+    assert image.status_code == 200 and image.json()["data_url"].startswith("data:image/jpeg;base64,")
+
+
+class _SilentRecorder:
+    """No microphone in tests: always silent."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+        self.started = asyncio.Event()
+        self.open = False
+
+    def start(self) -> None:
+        self.open = True
+        self._loop.call_soon_threadsafe(self.started.set)
+
+    def snapshot(self) -> Any:
+        return np.zeros(0, dtype=np.float32)
+
+    def stop(self) -> Any:
+        self.open = False
+        return self.snapshot()
+
+
+@pytest.mark.skipif(not asr_available(), reason="faster-whisper/sounddevice not installed")
+@pytest.mark.parametrize(
+    "path, body", [("voice/cancel", None), ("voice/mute", {"muted": True}), ("runs/stop-all", None)]
+)
+async def test_a_hands_free_turn_ends_and_releases_the_microphone(
+    api: Api, monkeypatch: pytest.MonkeyPatch, path: str, body: Any
+) -> None:
+    recorder = _SilentRecorder(asyncio.get_running_loop())
+    voice = api.app.state.void.voice
+    monkeypatch.setattr(voice, "_recorder", recorder)
+    turn = asyncio.create_task(api.http.post("/v1/voice/turn"))
+    try:
+        await asyncio.wait_for(recorder.started.wait(), timeout=5)
+        for _ in range(50):
+            if voice._turn is not None:
+                break
+            await asyncio.sleep(0.01)
+        assert (await api.http.post("/v1/voice/turn")).status_code == 409
+        assert (await api.http.post("/v1/voice/listen/stop")).status_code == 409
+        assert (await api.http.post(f"/v1/{path}", json=body)).status_code < 300
+        assert (await turn).json() == {"text": "", "ended": "cancelled"}
+        assert not recorder.open and voice.status()["listening"] is False
+    finally:
+        if not turn.done():
+            await api.http.post("/v1/voice/cancel")
+            await turn

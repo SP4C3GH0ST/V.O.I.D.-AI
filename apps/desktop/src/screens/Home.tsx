@@ -7,7 +7,9 @@ import { sortConversations, titleOf } from "../conversation/groups";
 import { MessageView } from "../conversation/Message";
 import { useMode } from "../conversation/modes";
 import { Sidebar } from "../conversation/Sidebar";
+import { TalkBar } from "../conversation/TalkBar";
 import { Thread } from "../conversation/Thread";
+import { useTalk } from "../conversation/useTalk";
 import { BrainPanel } from "../core/BrainPanel";
 import type { Appearance } from "../settings";
 import type { VoidState } from "../useVoid";
@@ -17,13 +19,19 @@ const SEARCH_DELAY_MS = 200;
 const NO_MODELS: readonly string[] = [];
 
 const STARTERS = [
+  { title: "Write a document", text: "Write a one-page Word document that explains how solar panels work." },
   { title: "Think it through", text: "Help me decide between two options. Ask me what they are, then compare them honestly." },
-  { title: "Explain simply", text: "Explain how a neural network learns, using one everyday example." },
-  { title: "Write code", text: "Write a Python script that finds duplicate files in a folder, and explain how it works." },
-  { title: "Surprise me", text: "Tell me something true that most people get wrong." },
+  { title: "Today's news", text: "What are the most important technology news stories today?" },
+  { title: "Make a spreadsheet", text: "Make a spreadsheet for a monthly budget with income, rent, food, savings and what is left over." },
 ] as const;
 
-export function Home({ state, appearance, visible }: { state: VoidState; appearance: Appearance; visible: boolean }) {
+export function Home({ state, appearance, visible, request }: {
+  state: VoidState;
+  appearance: Appearance;
+  visible: boolean;
+  /** A task started from another screen; a new object sends it in a new chat. */
+  request: { text: string } | null;
+}) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [matches, setMatches] = useState<Conversation[] | null>(null);
   const [query, setQuery] = useState("");
@@ -128,8 +136,8 @@ export function Home({ state, appearance, visible }: { state: VoidState; appeara
   const current = conversations.find((c) => c.id === selected);
 
   const submit = useCallback(
-    async (text: string): Promise<boolean> => {
-      if (!text.trim() || sending.current) return false;
+    async (text: string, spoken = false): Promise<string | null> => {
+      if (!text.trim() || sending.current) return null;
       sending.current = true;
       setBusy(true);
       setNotice(null);
@@ -139,7 +147,7 @@ export function Home({ state, appearance, visible }: { state: VoidState; appeara
           const created = await window.void.createConversation();
           if (!created.ok) {
             setNotice(created.error);
-            return false;
+            return null;
           }
           id = created.value.id;
           upsert(created.value);
@@ -149,16 +157,16 @@ export function Home({ state, appearance, visible }: { state: VoidState; appeara
             select(id);
           }
         }
-        const r = await window.void.sendMessage(id, text, { model: mode.model, reasoning: mode.reasoning });
+        const r = await window.void.sendMessage(id, text, { model: mode.model, reasoning: mode.reasoning, spoken });
         if (!r.ok) {
           setNotice(r.error);
-          return false;
+          return null;
         }
         upsert(r.value.conversation);
         const sentTo = id;
         setDrafts((d) => (d[sentTo] === undefined || d[sentTo]?.trim() !== text.trim() ? d : { ...d, [sentTo]: "" }));
         if (selectedRef.current === id) setSends((n) => n + 1);
-        return true;
+        return id;
       } finally {
         sending.current = false;
         setBusy(false);
@@ -166,6 +174,17 @@ export function Home({ state, appearance, visible }: { state: VoidState; appeara
     },
     [mode.model, mode.reasoning, select, upsert],
   );
+
+  const sendSpoken = useCallback((text: string) => submit(text, true), [submit]);
+  const talk = useTalk(state.subscribe, sendSpoken, setNotice);
+
+  const handled = useRef(request);
+  useEffect(() => {
+    if (!request || handled.current === request) return;
+    handled.current = request;
+    select(null);
+    void submit(request.text);
+  }, [request, select, submit]);
 
   const lastUser = messages.findLast((m) => m.role === "user")?.text;
   const askAgain = useMemo(() => (lastUser ? () => void submit(lastUser) : undefined), [lastUser, submit]);
@@ -278,7 +297,7 @@ export function Home({ state, appearance, visible }: { state: VoidState; appeara
           <div className="hero">
             <h1>What's on your mind?</h1>
             <p className="muted">
-              {chatAvailable ? "Everything stays on this PC." : "Waiting for the local model to be ready."}
+              {chatAvailable ? "Ask, or press the voice button and talk. Chats stay on this PC; web searches go online." : "Waiting for the local model to be ready."}
             </p>
           </div>
         ) : (
@@ -311,6 +330,7 @@ export function Home({ state, appearance, visible }: { state: VoidState; appeara
               </button>
             </div>
           )}
+          <TalkBar phase={talk.phase} onInterrupt={talk.interrupt} onEnd={() => talk.end()} />
           <Composer
             inputRef={input}
             draft={draft}
@@ -335,6 +355,8 @@ export function Home({ state, appearance, visible }: { state: VoidState; appeara
                   }
                 : { muted: true, listening: false, speaking: false, asrAvailable: false }
             }
+            talking={talk.phase !== "off"}
+            onTalk={() => (talk.phase === "off" ? talk.start() : talk.end())}
             onMicToggle={micToggle}
             onMuteToggle={muteToggle}
             onStopSpeaking={() =>

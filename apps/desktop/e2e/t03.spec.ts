@@ -69,6 +69,7 @@ test("the Tools screen previews, approves and executes a verified Notepad write"
   const { page } = main;
   await page.getByRole("button", { name: "Tools" }).click();
   await expect(page.getByRole("heading", { name: "Tools" })).toBeVisible();
+  await page.getByText("Manual tools:").click();
   await page.getByRole("button", { name: "Preview Notepad" }).click();
   await expect(page.getByText(/notes\/hello\.txt/)).toBeVisible();
   await expect(page.getByText("approval: pending")).toBeVisible();
@@ -126,7 +127,7 @@ test("an approved action can be revoked before it runs", async () => {
 test("voice mute from the UI blocks speech and listening at the API", async () => {
   const { page } = main;
   await page.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByText(/tiny\.en \(local/)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/small\.en \(local/)).toBeVisible({ timeout: 10_000 });
   const muteBox = page.getByRole("checkbox", { name: /Mute voice/ });
   await muteBox.click();
   await expect.poll(async () => (await raw("/v1/voice/status", "GET")).json.muted).toBe(true);

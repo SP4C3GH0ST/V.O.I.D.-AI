@@ -14,6 +14,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class RuntimeKind(StrEnum):
+    ASSISTANT = "assistant"
     OPENCLAW = "openclaw"
     FIXTURE = "fixture"
 
@@ -36,7 +37,7 @@ class Settings(BaseSettings):
     db_name: str = "void"
     db_user: str = "void"
 
-    runtime: RuntimeKind = RuntimeKind.OPENCLAW
+    runtime: RuntimeKind = RuntimeKind.ASSISTANT
     privacy_mode: Literal["local_only"] = "local_only"
     default_model: str = "ollama/qwen3:8b"
     allowed_local_models: tuple[str, ...] = ("ollama/qwen3:8b", "ollama/qwen3:14b")
@@ -52,8 +53,11 @@ class Settings(BaseSettings):
 
     # Local speech recognition (Phase 3). The model files live outside the repo, on the owner's
     # models drive by default; see `asr_root`.
-    asr_model: str = "tiny.en"
+    asr_model: str = "small.en"
     asr_model_root: Path = Path(r"E:\ollama-models\whisper")
+    # Kokoro speech output; without its files the Windows voices are used. See scripts/setup_voice.py.
+    tts_voice: str = "bm_george"
+    tts_model_root: Path = Path(r"E:\ollama-models\kokoro")
 
     @field_validator("bind")
     @classmethod
@@ -112,6 +116,13 @@ class Settings(BaseSettings):
         if candidate.exists() or candidate.parent.exists():
             return candidate
         return self.data_dir / "models" / "whisper"
+
+    @property
+    def tts_root(self) -> Path:
+        candidate = self.tts_model_root
+        if candidate.exists() or candidate.parent.exists():
+            return candidate
+        return self.data_dir / "models" / "kokoro"
 
 
 @lru_cache

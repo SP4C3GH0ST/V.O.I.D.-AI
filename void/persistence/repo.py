@@ -159,6 +159,27 @@ async def user_messages(s: AsyncSession, conversation_id: UUID, limit: int = 200
     return [r or "" for r in rows]
 
 
+async def chat_turns(s: AsyncSession, session_ref: str, limit: int = 60) -> list[dict[str, str]]:
+    """Finished exchanges, oldest first, as chat messages. Failed, stopped and running turns are left out."""
+    kinds = {
+        EventType.CONVERSATION_USER_SUBMITTED.value: "user",
+        EventType.MODEL_STREAM_COMPLETED.value: "assistant",
+    }
+    rows = await s.execute(
+        select(EventRow.type, EventRow.payload["text"].astext)
+        .join(RunRow, RunRow.id == EventRow.run_id)
+        .join(ConversationRow, ConversationRow.id == EventRow.conversation_id)
+        .where(
+            ConversationRow.runtime_session_ref == session_ref,
+            RunRow.status == RunStatus.SUCCEEDED.value,
+            EventRow.type.in_(list(kinds)),
+        )
+        .order_by(EventRow.seq.desc())
+        .limit(limit)
+    )
+    return [{"role": kinds[kind], "content": content or ""} for kind, content in reversed(rows.all())]
+
+
 async def conversation_history(s: AsyncSession, conversation_id: UUID, limit: int) -> list[Event]:
     """The newest `limit` events in order. Deltas of succeeded runs are left out: the completion has the text."""
     finished = select(RunRow.id).where(

@@ -31,7 +31,6 @@ if (Test-Path $pidFile) {
     Remove-Item $pidFile
 }
 if (Test-PortListening 8765) { throw 'Port 8765 is in use. Is V.O.I.D. already running?' }
-if (-not $Fixture -and (Test-PortListening 18789)) { throw 'Port 18789 is in use by another OpenClaw gateway.' }
 
 Write-Step 'Database'
 if (-not (Test-Postgres)) { Invoke-Compose @('up', '-d', '--wait') }
@@ -59,9 +58,9 @@ $token = New-RandomToken
 $api = $null
 $desktop = $null
 try {
-    Write-Step "API ($(if ($Fixture) { 'FIXTURE runtime' } else { 'OpenClaw runtime' }))"
+    Write-Step "API ($(if ($Fixture) { 'FIXTURE runtime' } else { 'local model with tools' }))"
     $env:VOID_API_TOKEN = $token
-    $env:VOID_RUNTIME = if ($Fixture) { 'fixture' } else { 'openclaw' }
+    $env:VOID_RUNTIME = if ($Fixture) { 'fixture' } else { 'assistant' }
     $api = Start-Process -PassThru -WindowStyle Hidden -FilePath $script:Python -ArgumentList '-m', 'services.api' `
         -RedirectStandardOutput (Join-Path $script:LogDir 'api.out.log') -RedirectStandardError (Join-Path $script:LogDir 'api.log')
     Remove-Item Env:VOID_RUNTIME

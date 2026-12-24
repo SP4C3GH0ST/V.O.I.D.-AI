@@ -2,6 +2,18 @@ import type { RunStatus, VoidEvent } from "@void/contracts";
 
 export type MessageStatus = RunStatus | "streaming";
 
+/** One tool V.O.I.D. ran for a reply, from its `tool.started` and `tool.executed` events. */
+export interface ToolStep {
+  id: string;
+  tool: string;
+  label: string;
+  state: "running" | "ok" | "failed";
+  summary: string;
+  file?: { name: string; path: string; location: string };
+  image: boolean;
+  sources: { title: string; url: string }[];
+}
+
 export interface ChatMessage {
   key: string;
   role: "user" | "assistant" | "system";
@@ -14,6 +26,7 @@ export interface ChatMessage {
   reasoning?: boolean;
   startedAt?: number;
   endedAt?: number;
+  steps?: ToolStep[];
 }
 
 /** Events per conversation keyed by seq: duplicates collapse and late history merges in order. */
@@ -34,6 +47,20 @@ export function addEvents(store: EventStore, events: readonly VoidEvent[]): Even
 }
 
 const TERMINAL: ReadonlySet<string> = new Set(["succeeded", "failed", "cancelled"]);
+
+function finishStep(step: ToolStep, p: Record<string, unknown>): void {
+  const detail = (p.detail ?? {}) as Record<string, unknown>;
+  step.state = p.verified === true ? "ok" : "failed";
+  step.summary = String(p.summary ?? "");
+  step.image = detail.image === true;
+  const file = detail.file as Record<string, unknown> | undefined;
+  if (file) step.file = { name: String(file.name), path: String(file.path), location: String(file.location) };
+  if (Array.isArray(detail.sources)) {
+    step.sources = (detail.sources as Record<string, unknown>[])
+      .map((s) => ({ title: String(s.title ?? s.url), url: String(s.url) }))
+      .filter((s) => s.url.startsWith("https://"));
+  }
+}
 
 export function foldMessages(events: ReadonlyMap<number, VoidEvent> | undefined): ChatMessage[] {
   if (!events) return [];
@@ -68,6 +95,26 @@ export function foldMessages(events: ReadonlyMap<number, VoidEvent> | undefined)
           reply.text += String(p.delta ?? "");
           if (!reply.status || !TERMINAL.has(reply.status)) reply.status = "streaming";
         }
+        break;
+      }
+      case "tool.started": {
+        const reply = runId ? assistant.get(runId) : undefined;
+        if (reply) {
+          (reply.steps ??= []).push({
+            id: String(p.call_id),
+            tool: String(p.tool),
+            label: String(p.label ?? p.tool),
+            state: "running",
+            summary: "",
+            image: false,
+            sources: [],
+          });
+        }
+        break;
+      }
+      case "tool.executed": {
+        const step = (runId ? assistant.get(runId) : undefined)?.steps?.find((s) => s.id === p.call_id);
+        if (step) finishStep(step, p);
         break;
       }
       case "model.stream.completed": {

@@ -14,8 +14,9 @@ import {
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { ApiClient, EventStream } from "./api";
+import { ApiClient, EventStream, VOICE_TURN_TIMEOUT_MS } from "./api";
 import { CHANNELS, RECENT_EVENTS, type BridgeResult, type ConnectionState } from "./bridge";
+import { animateIcon } from "./icon";
 import {
   bool,
   conversationPatch,
@@ -30,6 +31,7 @@ import {
   toolExecuteRequest,
   toolRequest,
   uuid,
+  workspacePath,
 } from "./validate";
 
 // The token arrives from scripts/dev.ps1 and is removed from the environment so no child process inherits it.
@@ -131,6 +133,8 @@ function registerIpc(client: ApiClient): void {
       ...(r.approvalId ? { approval_id: r.approvalId } : {}),
     });
   });
+  handle(CHANNELS.fileOpen, (file) => client.request("POST", "/v1/files/open", { path: workspacePath(file) }));
+  handle(CHANNELS.fileImage, (file) => client.request("POST", "/v1/files/image", { path: workspacePath(file) }));
   handle(CHANNELS.approvalsList, () => client.request("GET", "/v1/approvals?limit=100"));
   handle(CHANNELS.approvalDecide, (id, approve) =>
     client.request("POST", `/v1/approvals/${uuid(id, "approval id")}/decide`, {
@@ -145,6 +149,8 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.voiceStop, () => client.request("POST", "/v1/voice/stop"));
   handle(CHANNELS.voiceListenStart, () => client.request("POST", "/v1/voice/listen/start"));
   handle(CHANNELS.voiceListenStop, () => client.request("POST", "/v1/voice/listen/stop"));
+  handle(CHANNELS.voiceTurn, () => client.request("POST", "/v1/voice/turn", undefined, VOICE_TURN_TIMEOUT_MS));
+  handle(CHANNELS.voiceCancel, () => client.request("POST", "/v1/voice/cancel"));
   handle(CHANNELS.voiceMute, (muted) => client.request("POST", "/v1/voice/mute", { muted: bool(muted, "muted") }));
   handle(CHANNELS.reportFrames, async (report) => {
     const r = frameReport(report);
@@ -316,12 +322,15 @@ if (!app.requestSingleInstanceLock()) {
       app.exit(2);
       return;
     }
+    // Its own taskbar button and icon, rather than a generic Electron one.
+    app.setAppUserModelId("VOID.Desktop");
     harden();
     Menu.setApplicationMenu(null);
     const client = new ApiClient(apiBase, token);
     registerIpc(client);
     win = createWindow();
     createTray(client);
+    const stopIcon = tray ? animateIcon(assets, win, tray) : () => undefined;
     const stream = new EventStream(
       apiBase,
       token,
@@ -337,6 +346,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     app.on("before-quit", () => {
       stream.stop();
+      stopIcon();
       tray?.destroy();
     });
   });

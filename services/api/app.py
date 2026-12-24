@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hmac
+import io
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import JSONResponse
+from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -22,6 +26,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from services.api.events import EventBus, EventWriter, SubscriberOverflow
 from services.api.runs import ACTOR_VOID, ConversationGone, RunCapacity, RunConflict, RunManager
 from services.api.voice_service import VoiceBusy, VoiceError, VoiceMuted, VoiceService
+from void.control import documents
 from void.control.approvals import APPROVAL_TTL, approval_hash
 from void.control.tools import (
     TOOLS,
@@ -49,10 +54,12 @@ from void.domain.models import (
 )
 from void.persistence import repo
 from void.persistence.db import make_engine, make_sessionmaker
+from void.runtime.assistant import AssistantRuntime
 from void.runtime.base import AgentRuntime, RuntimeUnavailable
 from void.runtime.fixture import FixtureRuntime
 from void.runtime.openclaw import OpenClawRuntime
 from void.runtime.supervisor import GatewaySupervisor
+from void.security.paths import PathPolicyError, resolve_in_workspace
 from void.security.policy import Action, PolicyBroker, Principal
 from void.settings import RuntimeKind, Settings
 
@@ -72,6 +79,7 @@ class MessageIn(BaseModel):
     text: str = Field(min_length=1)
     model: str | None = None
     reasoning: bool = True
+    spoken: bool = False
 
 
 class ConversationPatch(BaseModel):
@@ -154,11 +162,30 @@ class VoiceStatusOut(BaseModel):
     microphone: str | None
     asr_model: str
     asr_available: bool
+    tts_voice: str
     tts_available: bool
 
 
 class ListenOut(BaseModel):
     text: str
+
+
+class TurnOut(BaseModel):
+    text: str
+    ended: Literal["speech", "silence", "cancelled"]
+
+
+class FileIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, max_length=400)
+
+
+class FileOpenOut(BaseModel):
+    opened: bool
+
+
+class ImageOut(BaseModel):
+    data_url: str
 
 
 class VoiceActionOut(BaseModel):
@@ -183,8 +210,22 @@ class AppState:
 
 
 def build_runtime(
-    settings: Settings, gateway_token: str | None
+    settings: Settings, gateway_token: str | None, sm: async_sessionmaker[AsyncSession]
 ) -> tuple[AgentRuntime, GatewaySupervisor | None]:
+    if settings.runtime is RuntimeKind.ASSISTANT:
+
+        async def load_history(session_ref: str) -> list[dict[str, Any]]:
+            async with sm() as s:
+                return [dict(turn) for turn in await repo.chat_turns(s, session_ref)]
+
+        assistant = AssistantRuntime(
+            settings.ollama_base_url,
+            settings.allowed_local_models,
+            settings.workspace_dir,
+            load_history,
+            run_timeout_s=settings.run_timeout_s,
+        )
+        return assistant, None
     if settings.runtime is RuntimeKind.FIXTURE:
         return FixtureRuntime(settings.allowed_local_models), None
     if not gateway_token:
@@ -215,7 +256,9 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = make_engine(settings, db_password, db_name)
         sm = make_sessionmaker(engine)
-        rt, supervisor = (runtime, None) if runtime is not None else build_runtime(settings, gateway_token)
+        rt, supervisor = (
+            (runtime, None) if runtime is not None else build_runtime(settings, gateway_token, sm)
+        )
         bus = EventBus()
         writer = EventWriter(sm, bus)
         state = AppState(
@@ -449,7 +492,7 @@ def _routes(app: FastAPI) -> None:
                 Capability(
                     name="tools",
                     available=True,
-                    reason="allowlisted tools; workspace writes need owner approval",
+                    reason="web search and new files from chat; overwriting a file needs owner approval",
                 ),
                 Capability(
                     name="agents",
@@ -459,7 +502,7 @@ def _routes(app: FastAPI) -> None:
                 Capability(
                     name="desktop_control",
                     available=False,
-                    reason="UFO disabled (ENABLE_UFO=false): no test account yet; the narrow bridge is under Tools",
+                    reason="UFO disabled (ENABLE_UFO=false): no test account yet; making and opening files works",
                 ),
                 Capability(
                     name="voice",
@@ -606,7 +649,9 @@ def _routes(app: FastAPI) -> None:
         if len(body.text) > st.settings.max_message_chars:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "message too long")
         try:
-            run, conv = await st.runs.submit(conv, p.id, body.text, model, reasoning=body.reasoning)
+            run, conv = await st.runs.submit(
+                conv, p.id, body.text, model, reasoning=body.reasoning, spoken=body.spoken
+            )
         except ConversationGone:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found") from None
         except RunConflict:
@@ -638,6 +683,7 @@ def _routes(app: FastAPI) -> None:
         request: Request, p: Annotated[Principal, Depends(authorize(Action.RUN_CANCEL))]
     ) -> StopOut:
         st = _state(request)
+        await st.voice.cancel()
         stopped = await st.runs.stop_all(p.id)
         await _audit(
             st,
@@ -880,6 +926,36 @@ def _routes(app: FastAPI) -> None:
             approval_id=used_approval,
         )
 
+    @app.post("/v1/files/open", response_model=FileOpenOut)
+    async def open_workspace_file(
+        request: Request, body: FileIn, p: Annotated[Principal, Depends(authorize(Action.TOOL_EXECUTE))]
+    ) -> FileOpenOut:
+        st = _state(request)
+        path = _workspace_file(st, body.path)
+        try:
+            opened = await asyncio.to_thread(documents.open_file, st.settings.workspace_dir, path)
+        except (ValueError, OSError) as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "this file cannot be opened") from e
+        await _audit(
+            st,
+            p.id,
+            Action.TOOL_EXECUTE,
+            "file:open",
+            PolicyDecisionKind.ALLOW,
+            "ok" if opened else "error",
+            f"open {path.suffix} file",
+        )
+        return FileOpenOut(opened=opened)
+
+    @app.post("/v1/files/image", response_model=ImageOut)
+    async def workspace_image(
+        request: Request, body: FileIn, _: Annotated[Principal, Depends(authorize(Action.TOOL_READ))]
+    ) -> ImageOut:
+        path = _workspace_file(_state(request), body.path)
+        if path.suffix.lower() != ".png":
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "only VOID's PNG images can be shown")
+        return ImageOut(data_url=await asyncio.to_thread(_preview_image, path))
+
     @app.get("/v1/approvals", response_model=list[Approval])
     async def list_approvals(
         request: Request,
@@ -1066,6 +1142,46 @@ def _routes(app: FastAPI) -> None:
         )
         return ListenOut(text=text)
 
+    @app.post("/v1/voice/turn", response_model=TurnOut)
+    async def voice_turn(
+        request: Request, p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))]
+    ) -> TurnOut:
+        """Hands-free: listen until the owner pauses, then transcribe. Holds the request for up to a minute."""
+        st = _state(request)
+        try:
+            text, ended = await st.voice.listen_turn()
+        except (VoiceMuted, VoiceBusy) as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        except VoiceError as e:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e)) from e
+        await _audit(
+            st,
+            p.id,
+            Action.VOICE_USE,
+            "voice:turn",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"hands-free turn ended by {ended}, {len(text)} chars",
+        )
+        return TurnOut.model_validate({"text": text, "ended": ended})
+
+    @app.post("/v1/voice/cancel", response_model=VoiceActionOut)
+    async def voice_cancel(
+        request: Request, p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))]
+    ) -> VoiceActionOut:
+        st = _state(request)
+        await st.voice.cancel()
+        await _audit(
+            st,
+            p.id,
+            Action.VOICE_USE,
+            "voice:cancel",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            "voice conversation ended",
+        )
+        return VoiceActionOut()
+
     @app.post("/v1/voice/mute", response_model=VoiceStatusOut)
     async def voice_mute(
         request: Request, body: MuteIn, p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))]
@@ -1153,6 +1269,26 @@ async def _db_health(st: AppState) -> ComponentHealth:
         return ComponentHealth(name="database", status="ok")
     except Exception as e:
         return ComponentHealth(name="database", status="down", detail=type(e).__name__)
+
+
+def _workspace_file(st: AppState, relative: str) -> Path:
+    try:
+        path = resolve_in_workspace(st.settings.workspace_dir, relative)
+    except PathPolicyError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
+    if not path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "the file is no longer there")
+    return path
+
+
+def _preview_image(path: Path) -> str:
+    """A smaller JPEG for the chat; the full-size PNG stays in the workspace."""
+    with Image.open(path) as image:
+        small = image.convert("RGB")
+        small.thumbnail((1920, 1200))
+        out = io.BytesIO()
+        small.save(out, format="JPEG", quality=85)
+    return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode()
 
 
 async def _owned_conversation(st: AppState, conversation_id: UUID, p: Principal) -> Conversation:

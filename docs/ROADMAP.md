@@ -7,7 +7,7 @@ Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each phase ends
 | 0 | Upstream audit, compatibility spike, ADRs | Smoke demo | **Done; gate passed 2026-12-23** |
 | 1 | Monorepo, FastAPI, Postgres, Electron shell, `AgentRuntime` + OpenClaw HTTP adapter, policy broker skeleton, scripts | T01, T05 basic, T12, T25 | **Done; gate passed 2026-12-24** |
 | 2 | 3D neural core, primary screens, ambient orb | T02, T22 preliminary | **Done; gate passed 2026-12-24** |
-| 3 | Voice, Windows bridge, Playwright, approvals | T03–T05, T11, T14, T17 | **Done; gate passed 2026-12-24** |
+| 3 | Voice, Windows bridge, Playwright, approvals | T03–T05, T11, T14, T17 | **Done; gate passed 2026-12-24** (reopened and completed with chat/voice tools, live web search, hands-free voice, and animated brain icon) |
 | 4 | Memory (pgvector) and model routing | T12–T14, T18, T24 basic | |
 | 5 | Agent factory (VOID-driven worker runs) | T06, T07, T11, T18 | |
 | 6 | Durable projects, LangGraph, scheduler, effect ledger | T08–T10, T19, T21, T24 | |

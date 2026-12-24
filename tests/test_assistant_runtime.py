@@ -1,0 +1,90 @@
+"""The assistant loop against a scripted Ollama: no model and no network."""
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from void.control import documents
+from void.runtime.assistant import MAX_STEPS, AssistantRuntime, trim_history
+from void.runtime.base import Chunk, Completed, ModelNotAllowed, RuntimeError_, ToolFinished, ToolStarted
+
+MODEL = "ollama/qwen3:8b"
+NOTE = {"function": {"name": "create_note", "arguments": {"filename": "n", "text": "hi"}}}
+
+
+def _reply(content: str = "", calls: list[Any] | None = None) -> httpx.Response:
+    message = {"role": "assistant", "content": content, "tool_calls": calls or []}
+    lines = [{"message": message, "done": False}, {"message": {}, "done": True, "eval_count": 3}]
+    return httpx.Response(200, text="\n".join(map(json.dumps, lines)))
+
+
+async def _run(
+    tmp_path: Path, answer: Callable[[int, dict[str, Any]], httpx.Response], **kw: Any
+) -> tuple[list[Chunk], list[dict[str, Any]]]:
+    bodies: list[dict[str, Any]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return answer(len(bodies), bodies[-1])
+
+    async def history(_ref: str) -> list[dict[str, Any]]:
+        return [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "yes"}]
+
+    transport = httpx.MockTransport(handle)
+    rt = AssistantRuntime("http://127.0.0.1:1", (MODEL,), tmp_path, history, transport=transport)
+    try:
+        args = {"session_ref": "s", "model": MODEL, "text": "make a note", **kw}
+        return [c async for c in rt.stream(**args)], bodies
+    finally:
+        await rt.aclose()
+
+
+@pytest.fixture(autouse=True)
+def _no_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(documents, "open_file", lambda *_a, **_k: True)
+
+
+async def test_tool_call_runs_and_its_result_reaches_the_model(tmp_path: Path) -> None:
+    chunks, bodies = await _run(
+        tmp_path, lambda n, _b: _reply(calls=[NOTE]) if n == 1 else _reply("Made it.")
+    )
+    started = next(c for c in chunks if isinstance(c, ToolStarted))
+    finished = next(c for c in chunks if isinstance(c, ToolFinished))
+    assert started.call_id == finished.call_id and finished.verified
+    assert (tmp_path / "notes" / "n.txt").read_text(encoding="utf-8") == "hi"
+    assert bodies[1]["messages"][-1]["role"] == "tool" and "n.txt" in bodies[1]["messages"][-1]["content"]
+    assert [m["content"] for m in bodies[0]["messages"][1:]] == ["earlier", "yes", "make a note"]
+    assert isinstance(chunks[-1], Completed) and chunks[-1].text == "Made it."
+
+
+async def test_empty_reply_is_retried_once_with_thinking(tmp_path: Path) -> None:
+    chunks, bodies = await _run(tmp_path, lambda n, _b: _reply("" if n == 1 else "Hello"), reasoning=False)
+    assert [b["think"] for b in bodies] == [False, True]
+    assert isinstance(chunks[-1], Completed) and chunks[-1].text == "Hello"
+    with pytest.raises(RuntimeError_):
+        await _run(tmp_path, lambda _n, _b: _reply(""))
+
+
+async def test_a_model_that_keeps_calling_tools_is_stopped(tmp_path: Path) -> None:
+    chunks, bodies = await _run(
+        tmp_path, lambda _n, b: _reply(calls=[NOTE]) if b["tools"] else _reply("Done.")
+    )
+    assert len(bodies) == MAX_STEPS + 1 and bodies[-1]["tools"] == []
+    assert isinstance(chunks[-1], Completed)
+
+
+async def test_other_models_and_server_errors_are_refused(tmp_path: Path) -> None:
+    with pytest.raises(ModelNotAllowed):
+        await _run(tmp_path, lambda _n, _b: _reply("x"), model="openai/gpt")
+    with pytest.raises(RuntimeError_):
+        await _run(tmp_path, lambda _n, _b: httpx.Response(500))
+
+
+def test_history_keeps_the_newest_turns_and_starts_with_the_owner() -> None:
+    turns = [{"role": r, "content": c * 10} for r, c in [("user", "a"), ("assistant", "b"), ("user", "c")]]
+    assert [m["content"][0] for m in trim_history(turns, 20)] == ["c"]
+    assert len(trim_history(turns, 1_000)) == 3

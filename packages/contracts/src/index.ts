@@ -25,6 +25,9 @@ export type ToolOutcomeOut = Schemas["ToolOutcomeOut"];
 export type VoiceStatusOut = Schemas["VoiceStatusOut"];
 export type VoiceActionOut = Schemas["VoiceActionOut"];
 export type ListenOut = Schemas["ListenOut"];
+export type TurnOut = Schemas["TurnOut"];
+export type FileOpenOut = Schemas["FileOpenOut"];
+export type ImageOut = Schemas["ImageOut"];
 
 /** Frames sent by `WS /v1/events`. Not part of OpenAPI, which does not describe WebSockets. */
 export type EventFrame =

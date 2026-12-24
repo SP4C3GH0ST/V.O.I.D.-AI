@@ -41,6 +41,7 @@ export function App() {
   const state = useVoid();
   const [appearance, setAppearance] = useAppearance();
   const [screen, setScreen] = useState<ScreenId>("home");
+  const [request, setRequest] = useState<{ text: string } | null>(null);
   const [orbEnabled, setOrbEnabled] = useState(false);
   const [stopNotice, setStopNotice] = useState<string | null>(null);
 
@@ -134,8 +135,15 @@ export function App() {
         </nav>
         <main className="outlet">
           {/* Stays mounted so the open chat, drafts and scroll positions survive a visit to another screen. */}
-          <Home state={state} appearance={appearance} visible={screen === "home"} />
-          {screen === "tools" && <Tools />}
+          <Home state={state} appearance={appearance} visible={screen === "home"} request={request} />
+          {screen === "tools" && (
+            <Tools
+              onAsk={(text) => {
+                setRequest({ text });
+                setScreen("home");
+              }}
+            />
+          )}
           {screen === "approvals" && <Approvals state={state} />}
           {screen === "agents" && <Agents state={state} />}
           {screen === "activity" && <Activity state={state} />}

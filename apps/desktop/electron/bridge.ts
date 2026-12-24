@@ -5,7 +5,9 @@ import type {
   Conversation,
   ConversationPatch,
   EventFrame,
+  FileOpenOut,
   Health,
+  ImageOut,
   ListenOut,
   Run,
   StopOut,
@@ -13,6 +15,7 @@ import type {
   ToolInfoOut,
   ToolOutcomeOut,
   ToolPreviewOut,
+  TurnOut,
   VoiceActionOut,
   VoiceStatusOut,
   VoidEvent,
@@ -38,6 +41,8 @@ export interface FrameReport {
 export interface SendOptions {
   model: string;
   reasoning: boolean;
+  /** Said aloud: the reply is kept short enough to be read out. */
+  spoken: boolean;
 }
 
 export interface ToolRequest {
@@ -76,6 +81,9 @@ export interface VoidBridge {
   listTools(): Promise<BridgeResult<ToolInfoOut[]>>;
   previewTool(request: ToolRequest): Promise<BridgeResult<ToolPreviewOut>>;
   executeTool(request: ToolExecuteRequest): Promise<BridgeResult<ToolOutcomeOut>>;
+  /** Open one of V.O.I.D.'s own files; `path` is relative to its workspace and checked by the API. */
+  openFile(path: string): Promise<BridgeResult<FileOpenOut>>;
+  workspaceImage(path: string): Promise<BridgeResult<ImageOut>>;
   listApprovals(): Promise<BridgeResult<Approval[]>>;
   decideApproval(approvalId: string, approve: boolean): Promise<BridgeResult<Approval>>;
   revokeApproval(approvalId: string): Promise<BridgeResult<Approval>>;
@@ -84,6 +92,9 @@ export interface VoidBridge {
   stopSpeaking(): Promise<BridgeResult<VoiceActionOut>>;
   listenStart(): Promise<BridgeResult<VoiceActionOut>>;
   listenStop(): Promise<BridgeResult<ListenOut>>;
+  /** Hands-free: resolves when the owner pauses, after a silence, or when cancelled. */
+  voiceTurn(): Promise<BridgeResult<TurnOut>>;
+  voiceCancel(): Promise<BridgeResult<VoiceActionOut>>;
   setMuted(muted: boolean): Promise<BridgeResult<VoiceStatusOut>>;
   reportFrames(report: FrameReport): Promise<BridgeResult<null>>;
   shellInfo(): Promise<BridgeResult<ShellInfo>>;
@@ -114,6 +125,8 @@ export const CHANNELS = {
   listTools: "void:tools:list",
   toolPreview: "void:tools:preview",
   toolExecute: "void:tools:execute",
+  fileOpen: "void:files:open",
+  fileImage: "void:files:image",
   approvalsList: "void:approvals:list",
   approvalDecide: "void:approvals:decide",
   approvalRevoke: "void:approvals:revoke",
@@ -122,6 +135,8 @@ export const CHANNELS = {
   voiceStop: "void:voice:stop",
   voiceListenStart: "void:voice:listen-start",
   voiceListenStop: "void:voice:listen-stop",
+  voiceTurn: "void:voice:turn",
+  voiceCancel: "void:voice:cancel",
   voiceMute: "void:voice:mute",
   reportFrames: "void:telemetry:frames",
   shellInfo: "void:shell:info",

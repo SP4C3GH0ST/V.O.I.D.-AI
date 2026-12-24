@@ -22,7 +22,8 @@ export class TestApi {
 
   constructor(
     readonly port = 8775,
-    readonly runtime: "fixture" | "openclaw" = "fixture",
+    readonly runtime: "fixture" | "openclaw" | "assistant" = "fixture",
+    readonly opts: { module?: string; env?: Record<string, string> } = {},
   ) {
     this.url = `http://127.0.0.1:${port}`;
   }
@@ -37,7 +38,7 @@ export class TestApi {
     });
     if (reset.status !== 0) throw new Error(`could not reset void_test:\n${reset.stderr.slice(-2000)}`);
     const log = fs.openSync(path.join(this.dataDir, "api.log"), "a");
-    this.proc = spawn(python, ["-m", "services.api"], {
+    this.proc = spawn(python, ["-m", this.opts.module ?? "services.api"], {
       cwd: ROOT,
       env: {
         ...process.env,
@@ -46,6 +47,7 @@ export class TestApi {
         VOID_API_PORT: String(this.port),
         VOID_DATA_DIR: this.dataDir,
         VOID_DB_NAME: "void_test",
+        ...this.opts.env,
       },
       stdio: ["ignore", log, log],
       windowsHide: true,

@@ -11,9 +11,25 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.api.events import EventWriter
-from void.domain.models import Conversation, Event, EventType, Run, RunStatus
+from void.domain.models import (
+    AuditRecord,
+    Conversation,
+    Event,
+    EventType,
+    PolicyDecisionKind,
+    Run,
+    RunStatus,
+)
 from void.persistence import repo
-from void.runtime.base import AgentRuntime, Completed, Delta, RuntimeError_, RuntimeUnavailable
+from void.runtime.base import (
+    AgentRuntime,
+    Completed,
+    Delta,
+    RuntimeError_,
+    RuntimeUnavailable,
+    ToolFinished,
+    ToolStarted,
+)
 from void.runtime.prompting import compose, title_from
 
 log = logging.getLogger("void.runs")
@@ -22,6 +38,10 @@ FLUSH_INTERVAL_S = 0.1
 FLUSH_CHARS = 400
 ACTOR_RUNTIME = "runtime"
 ACTOR_VOID = "void"
+SPOKEN_NOTE = (
+    "\n\n(This was said aloud and your reply will be read out. Do the task fully, then reply in one to three "
+    "short, natural sentences: no lists, links, headings or symbols.)"
+)
 
 
 class RunConflict(Exception):
@@ -52,7 +72,14 @@ class RunManager:
         return len(self._tasks)
 
     async def submit(
-        self, conversation: Conversation, actor: str, text: str, model: str, *, reasoning: bool = True
+        self,
+        conversation: Conversation,
+        actor: str,
+        text: str,
+        model: str,
+        *,
+        reasoning: bool = True,
+        spoken: bool = False,
     ) -> tuple[Run, Conversation]:
         if len(self._tasks) >= self._max:
             raise RunCapacity
@@ -65,6 +92,8 @@ class RunManager:
             if await repo.active_run_for_conversation(s, conversation.id) is not None:
                 raise RunConflict
             prompt, repeated = compose(text, await repo.user_messages(s, conversation.id))
+            if spoken:
+                prompt += SPOKEN_NOTE
             # Without reasoning qwen3 often copies its earlier reply word for word, so a repeat always reasons.
             reasons = reasoning or repeated
             run = await repo.create_run(s, conversation.id, model, self._runtime.name)
@@ -171,6 +200,9 @@ class RunManager:
                             or sum(map(len, buffer)) >= FLUSH_CHARS
                         ):
                             await flush()
+                    elif isinstance(chunk, ToolStarted | ToolFinished):
+                        await flush()
+                        await self._tool_event(run, chunk)
                     elif isinstance(chunk, Completed):
                         await flush()
                         await self._complete(run, chunk)
@@ -197,6 +229,40 @@ class RunManager:
             await flush()
         finally:
             await self._transition(run, RunStatus.CANCELLED)
+
+    async def _tool_event(self, run: Run, chunk: ToolStarted | ToolFinished) -> None:
+        async def tx(s: AsyncSession) -> tuple[None, list[Event]]:
+            payload: dict[str, Any] = {"call_id": chunk.call_id, "tool": chunk.tool}
+            if isinstance(chunk, ToolStarted):
+                kind = EventType.TOOL_STARTED
+                payload["label"] = chunk.label
+            else:
+                kind = EventType.TOOL_EXECUTED
+                payload |= {"verified": chunk.verified, "summary": chunk.summary, "detail": chunk.detail}
+                # The summary can hold file names and search text, so the audit keeps only the outcome.
+                await repo.write_audit(
+                    s,
+                    AuditRecord(
+                        actor=ACTOR_RUNTIME,
+                        action="tool.execute",
+                        scope=f"tool:{chunk.tool}",
+                        policy_decision=PolicyDecisionKind.ALLOW,
+                        result="ok" if chunk.verified else "error",
+                        redacted_summary=f"requested in chat, run {run.id}",
+                    ),
+                )
+            event = await repo.append_event(
+                s,
+                kind,
+                actor=ACTOR_RUNTIME,
+                conversation_id=run.conversation_id,
+                run_id=run.id,
+                correlation_id=run.id,
+                payload=payload,
+            )
+            return None, [event]
+
+        await self._writer.write(tx)
 
     async def _complete(self, run: Run, done: Completed) -> None:
         async def tx(s: AsyncSession) -> tuple[None, list[Event]]:
