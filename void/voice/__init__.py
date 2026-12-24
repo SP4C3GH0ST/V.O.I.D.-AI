@@ -9,9 +9,11 @@ from void.voice.asr import (
     wait_for_turn,
     warm_up,
 )
+from void.voice.mouth import MOUTH_FPS
 from void.voice.tts import Speaker, speak_to_wav
 
 __all__ = [
+    "MOUTH_FPS",
     "Recorder",
     "Speaker",
     "asr_available",

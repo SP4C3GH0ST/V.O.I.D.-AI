@@ -25,9 +25,10 @@ const STARTERS = [
   { title: "Make a spreadsheet", text: "Make a spreadsheet for a monthly budget with income, rent, food, savings and what is left over." },
 ] as const;
 
-export function Home({ state, appearance, visible, request }: {
+export function Home({ state, appearance, setAppearance, visible, request }: {
   state: VoidState;
   appearance: Appearance;
+  setAppearance: (patch: Partial<Appearance>) => void;
   visible: boolean;
   /** A task started from another screen; a new object sends it in a new chat. */
   request: { text: string } | null;
@@ -382,6 +383,7 @@ export function Home({ state, appearance, visible, request }: {
         <BrainPanel
           state={state}
           appearance={appearance}
+          setAppearance={setAppearance}
           titleFor={(id) => {
             const c = conversations.find((x) => x.id === id);
             return c ? titleOf(c) : "Chat";

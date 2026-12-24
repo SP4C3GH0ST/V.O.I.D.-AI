@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,8 +40,19 @@ ACTOR_RUNTIME = "runtime"
 ACTOR_VOID = "void"
 SPOKEN_NOTE = (
     "\n\n(This was said aloud and your reply will be read out. Do the task fully, then reply in one to three "
-    "short, natural sentences: no lists, links, headings or symbols.)"
+    "short, natural sentences: no lists, links, headings or symbols. Make the first sentence only two to six "
+    "words long, and let it already say something.)"
 )
+
+
+class ReplyVoice(Protocol):
+    """Says a reply aloud while it is being written."""
+
+    async def begin_reply(self) -> None: ...
+
+    def feed_reply(self, text: str) -> None: ...
+
+    async def end_reply(self, *, completed: bool) -> None: ...
 
 
 class RunConflict(Exception):
@@ -58,8 +69,16 @@ class ConversationGone(Exception):
 
 class RunManager:
     def __init__(
-        self, writer: EventWriter, runtime: AgentRuntime, *, max_concurrent: int, timeout_s: float
+        self,
+        writer: EventWriter,
+        runtime: AgentRuntime,
+        *,
+        max_concurrent: int,
+        timeout_s: float,
+        voice: ReplyVoice | None = None,
     ) -> None:
+        self._voice = voice
+        self._spoken_run: UUID | None = None
         self._writer = writer
         self._runtime = runtime
         self._max = max_concurrent
@@ -95,7 +114,8 @@ class RunManager:
             if spoken:
                 prompt += SPOKEN_NOTE
             # Without reasoning qwen3 often copies its earlier reply word for word, so a repeat always reasons.
-            reasons = reasoning or repeated
+            # Thinking first would leave a long silence in a spoken conversation.
+            reasons = (reasoning or repeated) and not spoken
             run = await repo.create_run(s, conversation.id, model, self._runtime.name)
             submitted = await repo.append_event(
                 s,
@@ -111,7 +131,7 @@ class RunManager:
 
         run, conv, prompt, reasons = await self._writer.write(tx)
         task = asyncio.create_task(
-            self._execute(run, conv.runtime_session_ref, prompt, reasons), name=f"run-{run.id}"
+            self._execute(run, conv.runtime_session_ref, prompt, reasons, spoken), name=f"run-{run.id}"
         )
         self._tasks[run.id] = task
         task.add_done_callback(lambda t: self._on_done(run, t))
@@ -124,6 +144,14 @@ class RunManager:
             fin = asyncio.create_task(self._transition(run, RunStatus.CANCELLED))
             self._finalizers.add(fin)
             fin.add_done_callback(self._finalizers.discard)
+
+    async def cancel_spoken(self) -> None:
+        """The owner interrupted: end the reply being spoken, and wait until the chat is free again."""
+        task = self._tasks.get(self._spoken_run) if self._spoken_run else None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await asyncio.gather(*list(self._finalizers), return_exceptions=True)
 
     def cancel(self, run_id: UUID) -> bool:
         task = self._tasks.get(run_id)
@@ -160,7 +188,25 @@ class RunManager:
         await asyncio.gather(*tasks, return_exceptions=True)
         await asyncio.gather(*list(self._finalizers), return_exceptions=True)
 
-    async def _execute(self, run: Run, session_ref: str, prompt: str, reasoning: bool) -> None:
+    async def _execute(self, run: Run, session_ref: str, prompt: str, reasoning: bool, spoken: bool) -> None:
+        voice = self._voice if spoken else None
+        if voice is None:
+            await self._generate(run, session_ref, prompt, reasoning, None)
+            return
+        self._spoken_run = run.id
+        completed = False
+        await voice.begin_reply()
+        try:
+            completed = await self._generate(run, session_ref, prompt, reasoning, voice)
+        finally:
+            if self._spoken_run == run.id:
+                self._spoken_run = None
+            await voice.end_reply(completed=completed)
+
+    async def _generate(
+        self, run: Run, session_ref: str, prompt: str, reasoning: bool, voice: ReplyVoice | None
+    ) -> bool:
+        """Runs the model to the end. True when the reply completed."""
         buffer: list[str] = []
         last_flush = time.monotonic()
 
@@ -195,6 +241,8 @@ class RunManager:
                 async for chunk in stream:
                     if isinstance(chunk, Delta):
                         buffer.append(chunk.text)
+                        if voice is not None:
+                            voice.feed_reply(chunk.text)
                         if (
                             time.monotonic() - last_flush >= FLUSH_INTERVAL_S
                             or sum(map(len, buffer)) >= FLUSH_CHARS
@@ -206,7 +254,7 @@ class RunManager:
                     elif isinstance(chunk, Completed):
                         await flush()
                         await self._complete(run, chunk)
-                        return
+                        return True
             raise RuntimeError_("runtime finished without a completion")
         except asyncio.CancelledError:
             await asyncio.shield(self._finish_after_cancel(run, flush))
@@ -223,6 +271,7 @@ class RunManager:
         except Exception:
             log.exception("run %s crashed", run.id)
             await self._transition(run, RunStatus.FAILED, error="internal error")
+        return False
 
     async def _finish_after_cancel(self, run: Run, flush: Any) -> None:
         try:

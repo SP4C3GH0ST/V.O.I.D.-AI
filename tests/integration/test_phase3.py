@@ -253,3 +253,34 @@ async def test_a_hands_free_turn_ends_and_releases_the_microphone(
         if not turn.done():
             await api.http.post("/v1/voice/cancel")
             await turn
+
+
+async def test_a_spoken_reply_is_voiced_as_it_is_written_and_can_be_interrupted(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said: list[str] = []
+    ends: list[bool] = []
+    voice = api.app.state.void.voice
+
+    async def begin() -> None:
+        said.clear()
+
+    async def end(*, completed: bool) -> None:
+        ends.append(completed)
+
+    monkeypatch.setattr(voice, "begin_reply", begin)
+    monkeypatch.setattr(voice, "feed_reply", said.append)
+    monkeypatch.setattr(voice, "end_reply", end)
+    conv = (await api.http.post("/v1/conversations")).json()["id"]
+    url = f"/v1/conversations/{conv}/messages"
+    async with await _ws(api) as ws:
+        run = (await api.http.post(url, json={"text": "one two", "spoken": True})).json()["run"]["id"]
+        done = await _read_until(ws, run)
+        written = next(e for e in done if e["type"] == "model.stream.completed")["payload"]["text"]
+        assert "".join(said) == written and len(said) > 1
+        run = (await api.http.post(url, json={"text": "word " * 200, "spoken": True})).json()["run"]["id"]
+        assert (await api.http.post("/v1/voice/stop")).status_code == 200
+        assert (await _read_until(ws, run))[-1]["payload"]["status"] == "cancelled"
+    assert ends == [True, False]
+    # The chat is free again as soon as the interruption returns.
+    assert (await api.http.post(url, json={"text": "next"})).status_code == 202

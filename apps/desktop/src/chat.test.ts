@@ -124,9 +124,9 @@ describe("tool steps", () => {
 });
 
 describe("voice conversation", () => {
-  it("speaks only the finished reply of its own chat", () => {
+  it("follows only the reply of its own chat", () => {
     const done = ev(6, "model.stream.completed", { text: "Hello" });
-    expect(replyOutcome(done, CONV)).toEqual({ say: "Hello" });
+    expect(replyOutcome(done, CONV)).toBe("completed");
     expect(replyOutcome(done, "other")).toBeNull();
     expect(replyOutcome(ev(4, "model.stream.delta", { delta: "He" }), CONV)).toBeNull();
     expect(replyOutcome(ev(7, "run.state.changed", { status: "failed" }), CONV)).toBe("ended");

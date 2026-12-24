@@ -1,4 +1,4 @@
-"""Local speech recognition with faster-whisper (CPU, int8). Audio is decoded here, never by PyAV.
+"""Local speech recognition with faster-whisper, on the GPU when it can be used. Audio is decoded here, never by PyAV.
 
 The model is loaded lazily on first use and cached for the life of the process. Model files live outside
 the repository (settings.asr_root, on the owner's models drive by default).
@@ -7,27 +7,33 @@ the repository (settings.asr_root, on the owner's models drive by default).
 from __future__ import annotations
 
 import importlib.util
+import logging
+import os
 import threading
 import wave
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
+log = logging.getLogger("void.voice")
 
 if TYPE_CHECKING:
     from faster_whisper import WhisperModel
 
 TARGET_RATE = 16_000
 MAX_RECORD_S = 60
-END_SILENCE_S = 1.1
+END_SILENCE_S = 0.7
 NO_SPEECH_S = 20.0
-_POLL_S = 0.2
+_POLL_S = 0.1
 _WINDOW_S = 6
 
 _model: WhisperModel | None = None
 _model_key: tuple[str, str] | None = None
-_model_lock = threading.Lock()
+# Everything runs on this one thread: a GPU model loaded on one thread and used on another crashes at exit.
+_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="void-asr")
 
 
 def asr_available() -> bool:
@@ -37,24 +43,41 @@ def asr_available() -> bool:
     )
 
 
+def _add_gpu_libraries() -> None:
+    """CTranslate2 needs NVIDIA's cuBLAS 12, which Ollama installs for its own use."""
+    folder = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "lib" / "ollama" / "cuda_v12"
+    if (folder / "cublas64_12.dll").is_file():
+        os.add_dll_directory(str(folder))
+        # CTranslate2 loads the library by name later, which searches PATH.
+        if str(folder) not in os.environ.get("PATH", ""):
+            os.environ["PATH"] = f"{folder}{os.pathsep}{os.environ.get('PATH', '')}"
+
+
 def _load_model(root: Path, name: str) -> WhisperModel:
     global _model, _model_key
     key = (str(root), name)
-    with _model_lock:
-        if _model is None or _model_key != key:
-            from faster_whisper import WhisperModel
+    if _model is None or _model_key != key:
+        from faster_whisper import WhisperModel
 
-            def load(local: bool) -> WhisperModel:
-                return WhisperModel(
-                    name, device="cpu", compute_type="int8", download_root=str(root), local_files_only=local
-                )
+        def load(device: str, kind: str, local: bool) -> WhisperModel:
+            model = WhisperModel(
+                name, device=device, compute_type=kind, download_root=str(root), local_files_only=local
+            )
+            # Runs the model once: a missing GPU library only shows up here, not on loading.
+            list(model.transcribe(np.zeros(TARGET_RATE, dtype=np.float32), beam_size=1)[0])
+            return model
 
+        try:
+            _add_gpu_libraries()
+            _model = load("cuda", "int8_float16", True)
+        except Exception as e:
+            log.info("speech recognition on the CPU: %s", e)
             try:
-                _model = load(True)  # no network once the model is on disk
+                _model = load("cpu", "int8", True)  # no network once the model is on disk
             except Exception:
-                _model = load(False)
-            _model_key = key
-        return _model
+                _model = load("cpu", "int8", False)
+        _model_key = key
+    return _model
 
 
 def resample_to_16k(samples: np.ndarray, sample_rate: int) -> np.ndarray:
@@ -71,14 +94,17 @@ def transcribe_samples(samples: np.ndarray, sample_rate: int, root: Path, name: 
     if len(samples) == 0:
         return ""
     audio = resample_to_16k(np.asarray(samples, dtype=np.float32).reshape(-1), sample_rate)
-    model = _load_model(root, name)
-    segments, _info = model.transcribe(audio, beam_size=1, vad_filter=True)
-    return "".join(segment.text for segment in segments).strip()
+
+    def run() -> str:
+        segments, _info = _load_model(root, name).transcribe(audio, beam_size=1, vad_filter=True)
+        return "".join(segment.text for segment in segments).strip()
+
+    return _worker.submit(run).result()
 
 
-def warm_up(root: Path, name: str) -> None:
+def warm_up(root: Path, name: str) -> Future[Any]:
     """Load the model while the owner is still talking."""
-    threading.Thread(target=_load_model, args=(root, name), daemon=True, name="void-asr-load").start()
+    return _worker.submit(_load_model, root, name)
 
 
 def wait_for_turn(

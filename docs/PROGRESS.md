@@ -1,5 +1,16 @@
 # Progress log
 
+## Real-time voice and the face (24 Dec 2026)
+
+**Status:** implemented and gated; owner review pending. The face is part of Phase 9, moved up at the owner's request.
+
+- **Speech while writing:** replies are spoken sentence by sentence as the model writes them. Recognition moved to the GPU, the end-of-speech pause went from 1.1 s to 0.7 s, spoken turns skip reasoning, and the models load when the API starts.
+- **Measured delay**, end of speech to first sound: 1.1 to 1.9 s over 8 short questions with no tools (0.7 s of it is the pause). Added up from separately timed stages with real models and synthesized questions, not measured at the loudspeaker; tool use adds its own time.
+- **Face (`apps/desktop/src/core/{face.ts,FaceCore.tsx,mouth.ts}`):** an original procedural head, optional beside the brain, which stays the default. Mouth opening and width come from the audio being played; eyelids, brows and gaze follow V.O.I.D.'s real state; reduced motion holds it still.
+- **Gate `scripts\test.ps1 -Ui`:** all green: pytest 133 passed / 1 skipped, UI harness 23 passed / 8 skipped, vitest 40. Live chat 3/3 and live voice 1/1; the live chat tests ran before the last speech-recognition threading fix.
+
+Not done: interrupting by voice (needs echo cancellation), lip movement with the Windows fallback voice, face frame rate during model use, and loading a custom avatar file.
+
 ## Phase 3: voice, vision and safe PC control (24 Dec 2026)
 
 **Status:** implemented; gate evidence ready 24 Dec 2026, owner approved 24 Dec 2026; committed and pushed. Evidence: [`acceptance/phase3.md`](acceptance/phase3.md).

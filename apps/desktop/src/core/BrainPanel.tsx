@@ -1,8 +1,9 @@
-import { RotateCcw, Square, ZoomIn, ZoomOut } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { BrainCircuit, RotateCcw, ScanFace, Square, ZoomIn, ZoomOut } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { Appearance } from "../settings";
 import type { VoidState } from "../useVoid";
 import { CoreStage } from "./CoreStage";
+import { FACE_VIEW } from "./FaceCore";
 import { HOME_VIEW, newBrainView } from "./NeuralCore";
 import { elapsed, HUBS, hubStates, type HubId } from "./routes";
 import { satelliteColor } from "./visual";
@@ -13,13 +14,16 @@ const RESUME_AFTER_MS = 6000;
 interface Props {
   state: VoidState;
   appearance: Appearance;
+  setAppearance: (patch: Partial<Appearance>) => void;
   titleFor: (conversationId: string | null) => string;
   onOpen: (conversationId: string) => void;
   onStop: (runId: string) => void;
 }
 
 /** The brain tile and, under it, what is running. */
-export function BrainPanel({ state, appearance, titleFor, onOpen, onStop }: Props) {
+export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen, onStop }: Props) {
+  const face = appearance.display === "face";
+  const home = face ? FACE_VIEW : HOME_VIEW;
   const [view] = useState(newBrainView);
   const [labels] = useState(() => new Map<HubId, HTMLElement>());
   const [hovered, setHovered] = useState<HubId | null>(null);
@@ -73,9 +77,13 @@ export function BrainPanel({ state, appearance, titleFor, onOpen, onStop }: Prop
     touch();
   };
   const reset = () => {
-    Object.assign(view, HOME_VIEW);
+    Object.assign(view, home);
     touch();
   };
+  useLayoutEffect(() => {
+    Object.assign(view, home);
+    view.redraw();
+  }, [view, home]);
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || (e.target as Element).closest("button")) return;
@@ -114,7 +122,7 @@ export function BrainPanel({ state, appearance, titleFor, onOpen, onStop }: Prop
       <div
         className="brain-tile"
         role="group"
-        aria-label="3D brain. Arrow keys turn it, plus and minus zoom."
+        aria-label={`3D ${face ? "face" : "brain"}. Arrow keys turn it, plus and minus zoom.`}
         tabIndex={appearance.enable3d ? 0 : -1}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -127,7 +135,7 @@ export function BrainPanel({ state, appearance, titleFor, onOpen, onStop }: Prop
         <CoreStage state={state} appearance={appearance} view={view} selected={shown} labels={labels}>
           {appearance.enable3d && (
             <>
-              {HUBS.map((h) => (
+              {!face && HUBS.map((h) => (
                 <button
                   key={h.id}
                   type="button"
@@ -152,13 +160,22 @@ export function BrainPanel({ state, appearance, titleFor, onOpen, onStop }: Prop
                 </button>
               ))}
               <div className="brain-tools">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={face ? "Show the brain" : "Show the face"}
+                  title={face ? "Show the brain" : "Show the face"}
+                  onClick={() => setAppearance({ display: face ? "brain" : "face" })}
+                >
+                  {face ? <BrainCircuit size={15} aria-hidden /> : <ScanFace size={15} aria-hidden />}
+                </button>
                 <button type="button" className="icon-btn" aria-label="Zoom in" title="Zoom in" onClick={() => zoom(1.2)}>
                   <ZoomIn size={15} aria-hidden />
                 </button>
                 <button type="button" className="icon-btn" aria-label="Zoom out" title="Zoom out" onClick={() => zoom(1 / 1.2)}>
                   <ZoomOut size={15} aria-hidden />
                 </button>
-                <button type="button" className="icon-btn" aria-label="Reset brain view" title="Reset view (double-click)" onClick={reset}>
+                <button type="button" className="icon-btn" aria-label={`Reset ${face ? "face" : "brain"} view`} title="Reset view (double-click)" onClick={reset}>
                   <RotateCcw size={14} aria-hidden />
                 </button>
               </div>

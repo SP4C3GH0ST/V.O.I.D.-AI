@@ -57,7 +57,8 @@ async def test_tool_call_runs_and_its_result_reaches_the_model(tmp_path: Path) -
     assert started.call_id == finished.call_id and finished.verified
     assert (tmp_path / "notes" / "n.txt").read_text(encoding="utf-8") == "hi"
     assert bodies[1]["messages"][-1]["role"] == "tool" and "n.txt" in bodies[1]["messages"][-1]["content"]
-    assert [m["content"] for m in bodies[0]["messages"][1:]] == ["earlier", "yes", "make a note"]
+    sent = [m["content"] for m in bodies[0]["messages"][1:]]
+    assert sent[:2] == ["earlier", "yes"] and sent[2].startswith("make a note")
     assert isinstance(chunks[-1], Completed) and chunks[-1].text == "Made it."
 
 

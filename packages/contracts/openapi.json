@@ -485,7 +485,8 @@
           "tool.started",
           "tool.executed",
           "tool.denied",
-          "voice.state_changed"
+          "voice.state_changed",
+          "voice.mouth"
         ],
         "title": "EventType",
         "type": "string"

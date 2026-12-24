@@ -36,6 +36,7 @@ def main() -> int:
             db_password=db_password,
             gateway_token=gateway_token,
             request_shutdown=request_shutdown,
+            preload=True,
         )
     except (SecretMissingError, RuntimeError) as e:
         print(f"VOID API cannot start: {e}", file=sys.stderr)

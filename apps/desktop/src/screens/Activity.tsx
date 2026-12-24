@@ -3,6 +3,8 @@ import type { AuditRecord, VoidEvent } from "@void/contracts";
 import type { VoidState } from "../useVoid";
 
 const MAX_ROWS = 300;
+/** Many small updates that say nothing on their own. */
+const HIDDEN = new Set(["model.stream.delta", "voice.mouth"]);
 
 /** One line per event. Streamed text chunks are omitted; message text is never shown here. */
 export function describe(e: VoidEvent): string | null {
@@ -35,7 +37,7 @@ export function Activity({ state }: { state: VoidState }) {
 
   const load = useCallback(async () => {
     const [ev, au] = await Promise.all([window.void.recentEvents(), window.void.audit()]);
-    if (ev.ok) setEvents(ev.value.filter((e) => e.type !== "model.stream.delta").reverse());
+    if (ev.ok) setEvents(ev.value.filter((e) => !HIDDEN.has(e.type)).reverse());
     if (au.ok) setAudit(au.value);
     setError(!ev.ok ? ev.error : !au.ok ? au.error : null);
   }, []);
@@ -47,7 +49,7 @@ export function Activity({ state }: { state: VoidState }) {
   useEffect(
     () =>
       state.subscribe((e) => {
-        if (e.type === "model.stream.delta") return;
+        if (HIDDEN.has(e.type)) return;
         setEvents((cur) => (cur.some((x) => x.seq === e.seq) ? cur : [e, ...cur].slice(0, MAX_ROWS)));
       }),
     [state],

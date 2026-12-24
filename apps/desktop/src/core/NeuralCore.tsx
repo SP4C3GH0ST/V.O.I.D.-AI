@@ -3,6 +3,7 @@ import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 
 import type { VoidEvent } from "@void/contracts";
 import * as THREE from "three";
 import { getBrain } from "./brain";
+import { usePacedFrames } from "./pacing";
 import { HUBS, hubIndex, ongoing, ROUTES, signalsFor, type HubId, type Signal } from "./routes";
 import type { ActiveRun, CoreStatus } from "./state";
 import { QualityGovernor, runSeed, satelliteColor, summarizeFrames, visualTarget, type FrameStats, type VisualTarget } from "./visual";
@@ -32,7 +33,7 @@ export function newBrainView(): BrainView {
   return { ...HOME_VIEW, held: false, resumeAt: 0, redraw: () => undefined };
 }
 
-interface Props {
+export interface CoreProps {
   status: CoreStatus;
   runs: readonly ActiveRun[];
   settings: CoreSettings;
@@ -58,7 +59,7 @@ const MAX_PULSES = 64;
 const TRAIL = 7;
 const LABEL_GAP_PX = 20;
 
-export function NeuralCore(props: Props) {
+export function NeuralCore(props: CoreProps) {
   return (
     <CoreErrorBoundary>
       <Canvas
@@ -86,7 +87,7 @@ interface Pulse extends Signal {
   color: THREE.Color;
 }
 
-function Scene({ status, runs, settings, fixture, subscribe, view, selected, labels, compact = false, onStats }: Props) {
+function Scene({ status, runs, settings, fixture, subscribe, view, selected, labels, compact = false, onStats }: CoreProps) {
   const { invalidate } = useThree();
   const brain = getBrain(compact);
   const busy = status === "executing" || status === "planning";
@@ -177,29 +178,9 @@ function Scene({ status, runs, settings, fixture, subscribe, view, selected, lab
     invalidate();
   }, [settings.reducedMotion, target, steady, uniforms, invalidate]);
 
-  // Frame pacing: invalidate at the capped rate while visible; nothing renders while hidden or minimized.
-  useEffect(() => {
-    if (settings.reducedMotion) return;
-    let raf = 0;
-    let last = 0;
-    const tick = (now: number) => {
-      raf = requestAnimationFrame(tick);
-      if (document.hidden) return;
-      if (now - last >= 1000 / fps - 1) {
-        last = now;
-        invalidate();
-      }
-    };
-    raf = requestAnimationFrame(tick);
-    const onVisible = () => {
-      frames.current.last = 0;
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      cancelAnimationFrame(raf);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [fps, settings.reducedMotion, invalidate]);
+  usePacedFrames(fps, settings.reducedMotion, invalidate, () => {
+    frames.current.last = 0;
+  });
 
   useFrame(({ camera, size, gl }, delta) => {
     const dt = Math.min(delta, 0.1);
@@ -629,7 +610,7 @@ const SPARK_FS = /* glsl */ `
   }
 `;
 
-class CoreErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+export class CoreErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };

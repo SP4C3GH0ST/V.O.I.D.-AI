@@ -1,22 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { VoidEvent } from "@void/contracts";
-import { MAX_SPEAK_CHARS } from "../../electron/bridge";
 
 export type TalkPhase = "off" | "listening" | "working" | "speaking";
 
 const GOODBYE = /^(stop listening|goodbye|bye|that's all|end (the )?conversation)[.!]?$/i;
 
 /** What one event means for a voice conversation waiting on `conversationId`. */
-export function replyOutcome(e: VoidEvent, conversationId: string): { say: string } | "ended" | null {
+export function replyOutcome(e: VoidEvent, conversationId: string): "completed" | "ended" | null {
   if (e.conversation_id !== conversationId) return null;
   const p = e.payload as Record<string, unknown>;
-  if (e.type === "model.stream.completed") return { say: String(p.text ?? "") };
+  if (e.type === "model.stream.completed") return "completed";
   if (e.type === "run.state.changed" && (p.status === "failed" || p.status === "cancelled")) return "ended";
   return null;
 }
 
 /**
- * Hands-free conversation: listen until the owner pauses, send it, speak the reply, listen again.
+ * Hands-free conversation: listen until the owner pauses, send it, hear the reply, listen again. The API speaks
+ * the reply while it is being written; this follows along and says when to listen.
  * It starts only when the owner presses the button, and stops by itself after a silence.
  */
 export function useTalk(
@@ -28,6 +28,7 @@ export function useTalk(
   const phaseRef = useRef<TalkPhase>("off");
   const waitingFor = useRef<string | null>(null);
   const early = useRef<VoidEvent[]>([]);
+  const completed = useRef(false);
   // Each start or end begins a new session, so answers to an older one are ignored.
   const session = useRef(0);
   const latest = useRef({ send, notify });
@@ -50,23 +51,9 @@ export function useTalk(
     [setPhase],
   );
 
-  const speak = useCallback(
-    async (text: string, listen: () => Promise<void>) => {
-      const mine = session.current;
-      waitingFor.current = null;
-      setPhase("speaking");
-      const r = await window.void.speak(text.trim().slice(0, MAX_SPEAK_CHARS) || "Done.");
-      if (session.current !== mine) return;
-      if (!r.ok) {
-        latest.current.notify(r.error);
-        void listen();
-      }
-    },
-    [setPhase],
-  );
-
   const listen = useCallback(async (): Promise<void> => {
     const mine = session.current;
+    waitingFor.current = null;
     setPhase("listening");
     const r = await window.void.voiceTurn();
     if (session.current !== mine) return;
@@ -77,37 +64,38 @@ export function useTalk(
     if (!text) return listen();
     if (GOODBYE.test(text)) return end();
     early.current = [];
+    completed.current = false;
     setPhase("working");
     const id = await latest.current.send(text);
     if (session.current !== mine) return;
     if (!id) return end();
     waitingFor.current = id;
-    // A very quick reply can finish before the send call returns.
-    for (const e of early.current) {
-      const outcome = replyOutcome(e, id);
-      if (outcome === "ended") return end();
-      if (outcome) return speak(outcome.say, listen);
-    }
-  }, [end, setPhase, speak]);
+    // A very quick reply can begin, or finish, before the send call returns.
+    for (const e of early.current) follow.current(e);
+  }, [end, setPhase]);
+
+  const follow = useRef<(e: VoidEvent) => void>(() => undefined);
+  follow.current = (e) => {
+    if (!waitingFor.current) return;
+    const outcome = replyOutcome(e, waitingFor.current);
+    if (outcome === "ended") return end();
+    if (outcome === "completed") completed.current = true;
+    if (e.type !== "voice.state_changed") return;
+    const voice = (e.payload as Record<string, unknown>).state;
+    if (voice === "speaking") setPhase("speaking");
+    // Speech ends after the reply is complete, even when there was nothing to say.
+    else if (voice === "idle" && completed.current) void listen();
+  };
 
   useEffect(
     () =>
       subscribe((e) => {
-        if (phaseRef.current === "working") {
-          if (!waitingFor.current) {
-            early.current.push(e);
-            return;
-          }
-          const outcome = replyOutcome(e, waitingFor.current);
-          if (outcome === "ended") end();
-          else if (outcome) void speak(outcome.say, listen);
-        } else if (e.type === "voice.state_changed") {
-          const voice = (e.payload as Record<string, unknown>).state;
-          if (voice === "muted") end();
-          else if (voice === "idle" && phaseRef.current === "speaking") void listen();
-        }
+        if (phaseRef.current === "off") return;
+        if (e.type === "voice.state_changed" && (e.payload as Record<string, unknown>).state === "muted") return end();
+        if (phaseRef.current === "working" && !waitingFor.current) early.current.push(e);
+        else follow.current(e);
       }),
-    [subscribe, end, listen, speak],
+    [subscribe, end],
   );
 
   const start = useCallback(() => {
@@ -116,8 +104,14 @@ export function useTalk(
     void listen();
   }, [listen]);
 
-  /** Cut the spoken reply short; listening resumes when the API reports that speech has stopped. */
-  const interrupt = useCallback(() => void window.void.stopSpeaking(), []);
+  /** Cut the reply short, also when it is still being written, and listen. */
+  const interrupt = useCallback(() => {
+    const mine = session.current;
+    waitingFor.current = null;
+    void window.void.stopSpeaking().then(() => {
+      if (session.current === mine) void listen();
+    });
+  }, [listen]);
 
   return { phase, start, end, interrupt };
 }

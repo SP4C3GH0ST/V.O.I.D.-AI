@@ -13,11 +13,14 @@ import queue
 import re
 import subprocess
 import threading
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from void.voice.mouth import mouth_track
 
 log = logging.getLogger("void.voice")
 
@@ -116,18 +119,51 @@ def spoken_parts(text: str) -> list[str]:
     return [part for part in clean if re.search(r"\w", part)]
 
 
+_SENTENCE_END = re.compile(r"[.!?:](?=\s)|\n")
+_CLAUSE_END = re.compile(r"[,;](?=\s)")
+FIRST_CLAUSE_CHARS = 8
+
+
+def split_ready(buffer: str, first: bool) -> tuple[str, str]:
+    """Text that can be spoken now, and what must wait for more. Nothing is cut inside a code block or link.
+
+    The very first piece may end at a comma, so speech starts sooner.
+    """
+    ends = [m.end() for m in _SENTENCE_END.finditer(buffer)]
+    if not ends and first:
+        ends = [m.end() for m in _CLAUSE_END.finditer(buffer) if m.end() >= FIRST_CLAUSE_CHARS][:1]
+    for end in reversed(ends):
+        head = buffer[:end]
+        if head.count("```") % 2 == 0 and head.rfind("[") <= head.rfind("]"):
+            return head, buffer[end:]
+    return "", buffer
+
+
 class Speaker:
     """Speaks through the default output device, one utterance at a time; stop is immediate.
 
-    Kokoro when its model files are present, otherwise the Windows voices.
+    An utterance can be fed while it is still being written: `begin`, `feed`..., `end`. Kokoro is used when its
+    model files are present, otherwise the Windows voices.
     """
 
-    def __init__(self, root: Path, voice: str, on_finish: Callable[[], None] | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        voice: str,
+        on_start: Callable[[], None] | None = None,
+        on_finish: Callable[[], None] | None = None,
+        on_mouth: Callable[[list[list[int]], float], None] | None = None,
+    ) -> None:
         self._root = root
         self._voice = voice
+        self._on_start = on_start
         self._on_finish = on_finish
+        self._on_mouth = on_mouth
+        self._loader: threading.Thread | None = None
         self._stop = threading.Event()
+        self._audible = threading.Event()
         self._thread: threading.Thread | None = None
+        self._text: queue.Queue[str | None] = queue.Queue()
 
     @property
     def voice_name(self) -> str:
@@ -135,13 +171,35 @@ class Speaker:
 
     @property
     def speaking(self) -> bool:
-        return self._thread is not None and self._thread.is_alive() and not self._stop.is_set()
+        """True only while sound is coming out."""
+        return self._audible.is_set() and not self._stop.is_set()
+
+    def warm_up(self) -> None:
+        if natural_voice_available(self._root):
+            if self._loader is None:
+                args = ("Ready.", self._root, self._voice)  # the first use is far slower than the rest
+                self._loader = threading.Thread(
+                    target=synthesize, args=args, daemon=True, name="void-tts-load"
+                )
+                self._loader.start()
 
     def start(self, text: str) -> None:
+        self.begin()
+        self.feed(text)
+        self.end()
+
+    def begin(self) -> None:
         self.stop()
-        stop = self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._run, args=(text, stop), daemon=True, name="void-tts")
+        self._stop, self._audible, self._text = threading.Event(), threading.Event(), queue.Queue()
+        args = (self._text, self._stop, self._audible)
+        self._thread = threading.Thread(target=self._run, args=args, daemon=True, name="void-tts")
         self._thread.start()
+
+    def feed(self, text: str) -> None:
+        self._text.put(text)
+
+    def end(self) -> None:
+        self._text.put(None)
 
     def stop(self) -> None:
         self._stop.set()
@@ -149,17 +207,28 @@ class Speaker:
         if thread is not None:
             thread.join(timeout=3)
 
-    def _run(self, text: str, stop: threading.Event) -> None:
-        parts = spoken_parts(text)
+    def _run(self, text: queue.Queue[str | None], stop: threading.Event, audible: threading.Event) -> None:
+        def started() -> None:
+            if not audible.is_set() and not stop.is_set():
+                audible.set()
+                if self._on_start is not None:
+                    self._on_start()
+
+        given: list[str] = []
+        parts = _incoming(text, stop, given)
         try:
-            if parts and natural_voice_available(self._root):
+            natural = natural_voice_available(self._root)
+            if natural:
                 try:
-                    self._play(parts, stop)
+                    self._play(parts, stop, started)
                 except Exception:
                     log.exception("natural voice failed; using the Windows voice")
-                    self._sapi(" ".join(parts), stop)
-            elif parts:
-                self._sapi(" ".join(parts), stop)
+                    natural = False
+            if not natural:
+                given.extend(_incoming(text, stop, []))
+                if given and not stop.is_set():
+                    started()
+                    self._sapi(" ".join(given), stop)
         except Exception:
             log.exception("speech output failed")
         if not stop.is_set():
@@ -167,7 +236,7 @@ class Speaker:
             if self._on_finish is not None:
                 self._on_finish()
 
-    def _play(self, parts: list[str], stop: threading.Event) -> None:
+    def _play(self, parts: Iterator[str], stop: threading.Event, started: Callable[[], None]) -> None:
         import sounddevice as sd
 
         # The next sentence is prepared while the current one plays, so there are no gaps.
@@ -176,8 +245,6 @@ class Speaker:
         def produce() -> None:
             try:
                 for part in parts:
-                    if stop.is_set():
-                        return
                     ready.put(synthesize(part, self._root, self._voice))
                 ready.put(None)
             except Exception as e:
@@ -188,7 +255,7 @@ class Speaker:
         try:
             while not stop.is_set():
                 try:
-                    item = ready.get(timeout=0.05)
+                    item = ready.get(timeout=0.02)
                 except queue.Empty:
                     continue
                 if item is None:
@@ -197,8 +264,12 @@ class Speaker:
                     raise item
                 samples, rate = item
                 if stream is None:
-                    stream = sd.OutputStream(samplerate=rate, channels=1, dtype="float32")
+                    stream = sd.OutputStream(samplerate=rate, channels=1, dtype="float32", latency="low")
                     stream.start()
+                    started()
+                if self._on_mouth is not None:
+                    # Everything before this sentence is already in the device's buffer.
+                    self._on_mouth(mouth_track(samples, rate), time.time() + float(stream.latency))
                 step = rate // 20
                 for at in range(0, len(samples), step):
                     if stop.is_set():
@@ -225,3 +296,22 @@ class Speaker:
             if stop.wait(0.05):
                 proc.kill()
                 proc.wait(timeout=3)
+
+
+def _incoming(text: queue.Queue[str | None], stop: threading.Event, given: list[str]) -> Iterator[str]:
+    """Speakable sentences as soon as each is complete. Everything yielded is also kept in `given`."""
+    buffer, first = "", True
+    while not stop.is_set():
+        try:
+            piece = text.get(timeout=0.05)
+        except queue.Empty:
+            continue
+        if piece is None:
+            text.put(None)  # leave the end marker for a fallback reader
+        head, buffer = (buffer, "") if piece is None else split_ready(buffer + piece, first)
+        for part in spoken_parts(head):
+            first = False
+            given.append(part)
+            yield part
+        if piece is None:
+            return

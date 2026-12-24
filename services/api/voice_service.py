@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from concurrent.futures import Future, wait
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +19,7 @@ from void.domain.models import Event, EventType
 from void.persistence import repo
 from void.settings import Settings
 from void.voice import (
+    MOUTH_FPS,
     Recorder,
     Speaker,
     asr_available,
@@ -48,10 +50,18 @@ class VoiceService:
     def __init__(self, writer: EventWriter, settings: Settings) -> None:
         self._writer = writer
         self._settings = settings
-        self._speaker = Speaker(settings.tts_root, settings.tts_voice, self._speaker_finished)
+        self._speaker = Speaker(
+            settings.tts_root,
+            settings.tts_voice,
+            self._speaker_changed,
+            self._speaker_changed,
+            self._mouth_moves,
+        )
         self._recorder = Recorder()
         self._muted = False
         self._listening = False
+        self._replying = False
+        self._asr_loader: Future[Any] | None = None
         self._turn: threading.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._asr_available = asr_available()
@@ -81,32 +91,62 @@ class VoiceService:
             "tts_voice": self._speaker.voice_name,
         }
 
+    def preload(self) -> None:
+        """Have both speech models ready, so the first conversation is as quick as the rest."""
+        self._speaker.warm_up()
+        if self._asr_loader is None and self._asr_available:
+            self._asr_loader = warm_up(self._settings.asr_root, self._settings.asr_model)
+
     async def _emit(self, state: str) -> None:
+        await self._write(EventType.VOICE_STATE_CHANGED, {"state": state})
+
+    async def _write(self, kind: EventType, payload: dict[str, Any]) -> None:
         async def tx(s: AsyncSession) -> tuple[None, list[Event]]:
-            event = await repo.append_event(
-                s, EventType.VOICE_STATE_CHANGED, actor=ACTOR_VOICE, payload={"state": state}
-            )
-            return None, [event]
+            return None, [await repo.append_event(s, kind, actor=ACTOR_VOICE, payload=payload)]
 
         try:
             await self._writer.write(tx)
         except Exception:
-            log.exception("could not record voice state %s", state)
+            log.exception("could not record %s", kind.value)
 
-    def _speaker_finished(self) -> None:
+    def _mouth_moves(self, track: list[list[int]], at: float) -> None:
+        """Mouth shapes for the sentence that becomes audible at `at`. They do not reveal the words."""
+        payload = {"fps": MOUTH_FPS, "at_ms": round(at * 1000), "track": track}
         if self._loop is not None:
-            asyncio.run_coroutine_threadsafe(self._emit(self.state), self._loop)
+            asyncio.run_coroutine_threadsafe(self._write(EventType.VOICE_MOUTH, payload), self._loop)
+
+    def _speaker_changed(self) -> None:
+        state = self.state
+        if self._loop is not None:
+            asyncio.run_coroutine_threadsafe(self._emit(state), self._loop)
+
+    async def begin_reply(self) -> None:
+        """Speak a reply while the model is still writing it. Silent while muted."""
+        if not self._muted:
+            await asyncio.to_thread(self._speaker.begin)
+            self._replying = True
+
+    def feed_reply(self, text: str) -> None:
+        if self._replying:
+            self._speaker.feed(text)
+
+    async def end_reply(self, *, completed: bool) -> None:
+        if self._replying:
+            self._replying = False
+            if completed:
+                self._speaker.end()
+            else:
+                await self.stop_speaking()
 
     async def speak(self, text: str) -> None:
         if self._muted:
             raise VoiceMuted("voice is muted")
         if self._listening:
             raise VoiceBusy("recording in progress")
-        # Announced first, so "speaking" always precedes the "idle" that ends it.
-        await self._emit("speaking")
         await asyncio.to_thread(self._speaker.start, text)
 
     async def stop_speaking(self) -> None:
+        self._replying = False
         await asyncio.to_thread(self._speaker.stop)
         await self._emit(self.state)
 
@@ -117,9 +157,9 @@ class VoiceService:
             raise VoiceMuted("voice is muted")
         if self._listening:
             raise VoiceBusy("already listening")
-        if self._speaker.speaking:
-            await asyncio.to_thread(self._speaker.stop)
-        warm_up(self._settings.asr_root, self._settings.asr_model)
+        self._replying = False
+        await asyncio.to_thread(self._speaker.stop)
+        self.preload()
         try:
             await asyncio.to_thread(self._recorder.start)
         except Exception as e:
@@ -153,6 +193,7 @@ class VoiceService:
 
     async def cancel(self) -> None:
         """Stop speech and drop any recording, untranscribed."""
+        self._replying = False
         await asyncio.to_thread(self._speaker.stop)
         if self._turn is not None:
             self._turn.set()
@@ -187,3 +228,6 @@ class VoiceService:
         await asyncio.to_thread(self._speaker.stop)
         await asyncio.to_thread(self._recorder.stop)
         self._listening = False
+        if self._asr_loader is not None:
+            # Leaving while the GPU is loading the model would crash.
+            await asyncio.to_thread(wait, [self._asr_loader], 60)

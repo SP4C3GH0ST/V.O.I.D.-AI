@@ -43,9 +43,15 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
         <div className="form-grid">
           <label className="check">
             <input type="checkbox" checked={appearance.enable3d} onChange={(e) => setAppearance({ enable3d: e.target.checked })} />
-            3D brain
+            3D display
           </label>
           <span className="hint">Off shows status as text only and uses no GPU.</span>
+
+          <label htmlFor="display">Show</label>
+          <select id="display" value={appearance.display} onChange={(e) => setAppearance({ display: e.target.value === "face" ? "face" : "brain" })}>
+            <option value="brain">Brain</option>
+            <option value="face">Face: speaks with V.O.I.D.&apos;s voice</option>
+          </select>
 
           <label htmlFor="motion">Motion</label>
           <select id="motion" value={appearance.motion} onChange={(e) => setAppearance({ motion: e.target.value as Appearance["motion"] })}>

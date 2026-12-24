@@ -135,7 +135,7 @@ export function App() {
         </nav>
         <main className="outlet">
           {/* Stays mounted so the open chat, drafts and scroll positions survive a visit to another screen. */}
-          <Home state={state} appearance={appearance} visible={screen === "home"} request={request} />
+          <Home state={state} appearance={appearance} setAppearance={setAppearance} visible={screen === "home"} request={request} />
           {screen === "tools" && (
             <Tools
               onAsk={(text) => {

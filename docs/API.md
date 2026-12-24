@@ -32,8 +32,10 @@ Every route except `/healthz` needs `Authorization: Bearer <per-launch token>` a
 | `GET /v1/voice/status` | Voice engine state: available, muted, listening, speaking, microphone | Phase 3 |
 | `POST /v1/voice/speak` | Speak `{"text"}` with the local Windows voice | Phase 3; 409 while muted; audited with character count only |
 | `POST /v1/voice/stop` | Stop speaking immediately (barge-in) | Phase 3 |
-| `POST /v1/voice/listen/start` | Start push-to-talk listening | Phase 3; 409 while muted |
-| `POST /v1/voice/listen/stop` | Stop listening and return the transcript (fills the composer draft; never auto-sent) | Phase 3 |
+| `POST /v1/voice/listen/start` | Start dictation | Phase 3; 409 while muted |
+| `POST /v1/voice/listen/stop` | Stop dictation and return the transcript for the composer draft | Phase 3 |
+| `POST /v1/voice/turn` | One hands-free turn: listen until the owner pauses, return the transcript | Phase 3 |
+| `POST /v1/voice/cancel` | Stop speech and drop any recording, untranscribed | Phase 3 |
 | `POST /v1/voice/mute` | Set mute (`{"muted": true|false}`); muting stops speech and listening | Phase 3 |
 | `GET /v1/events?since=&conversation_id=&limit=` | Event replay page | `limit` 1–1000 |
 | `GET /v1/events/head` | Latest event `seq` | Desktop starts its stream here |

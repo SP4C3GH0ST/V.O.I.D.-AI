@@ -45,6 +45,7 @@ class EventType(StrEnum):
     TOOL_EXECUTED = "tool.executed"
     TOOL_DENIED = "tool.denied"
     VOICE_STATE_CHANGED = "voice.state_changed"
+    VOICE_MOUTH = "voice.mouth"
 
 
 class ApprovalStatus(StrEnum):

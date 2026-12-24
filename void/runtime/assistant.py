@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+import logging
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import aclosing
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -30,6 +32,8 @@ from void.runtime.base import (
 from void.runtime.persona import SOUL
 from void.runtime.toolbox import LABELS, Toolbox
 
+log = logging.getLogger("void.runtime")
+
 MAX_STEPS = 6
 CONTEXT_TOKENS = 16_384
 HISTORY_CHARS = 16_000
@@ -40,7 +44,7 @@ HistoryLoader = Callable[[str], Awaitable[list[Message]]]
 RULES = """\
 # Working
 
-Right now it is {now} on the owner's PC. Your training data is older than that, so treat what you remember about
+Today is {now}. Your training data is older than that, so treat what you remember about
 versions, prices, news, office holders and recent events as out of date: use web_search or news_search first.
 
 - When the owner asks for something a tool can do, do it with the tool. Do not explain how they could do it.
@@ -62,7 +66,7 @@ versions, prices, news, office holders and recent events as out of date: use web
 
 
 def system_prompt(now: datetime) -> str:
-    return f"{SOUL}\n{RULES.format(now=now.strftime('%A %d %B %Y, %H:%M'))}"
+    return f"{SOUL}\n{RULES.format(now=now.strftime('%A %d %B %Y'))}"
 
 
 def trim_history(messages: list[Message], limit: int = HISTORY_CHARS) -> list[Message]:
@@ -121,6 +125,21 @@ class AssistantRuntime:
             )
         return ComponentHealth(name="runtime", status="ok", detail="local model with VOID tools")
 
+    async def warm_up(self, model: str) -> None:
+        """Load the model and let it read the fixed instructions, which it then remembers between turns."""
+        messages: list[Message] = [
+            {"role": "system", "content": system_prompt(datetime.now())},
+            {"role": "user", "content": "Hello"},
+        ]
+        try:
+            async with aclosing(
+                self._chat(model, messages, Toolbox(self._workspace, "").specs(), False)
+            ) as parts:
+                async for _ in parts:
+                    break
+        except (RuntimeError_, RuntimeUnavailable) as e:
+            log.info("model not preloaded: %s", e)
+
     async def stream(
         self, *, session_ref: str, model: str, text: str, reasoning: bool = True
     ) -> AsyncIterator[Chunk]:
@@ -130,7 +149,7 @@ class AssistantRuntime:
         messages: list[Message] = [
             {"role": "system", "content": system_prompt(datetime.now())},
             *trim_history(await self._load_history(session_ref)),
-            {"role": "user", "content": text},
+            {"role": "user", "content": f"{text}\n\n(The time is {datetime.now():%H:%M}.)"},
         ]
         said: list[str] = []
         done: list[str] = []
@@ -180,7 +199,7 @@ class AssistantRuntime:
 
     async def _chat(
         self, model: str, messages: list[Message], tools: list[dict[str, Any]], reasoning: bool
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncGenerator[dict[str, Any]]:
         body = {
             "model": model.removeprefix("ollama/"),
             "messages": messages,

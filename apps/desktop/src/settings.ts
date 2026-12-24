@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 /** Appearance preferences. Stored in the renderer's local storage; they contain no personal data. */
 export interface Appearance {
   enable3d: boolean;
+  /** What the 3D tile shows. */
+  display: "brain" | "face";
   motion: "system" | "reduced" | "full";
   fps: 30 | 60;
   lowPowerDuringRuns: boolean;
@@ -12,6 +14,7 @@ export interface Appearance {
 
 export const DEFAULT_APPEARANCE: Appearance = {
   enable3d: true,
+  display: "brain",
   motion: "system",
   fps: 30,
   lowPowerDuringRuns: true,
@@ -33,6 +36,7 @@ export function parseAppearance(raw: string | null): Appearance {
   const d = DEFAULT_APPEARANCE;
   return {
     enable3d: typeof v.enable3d === "boolean" ? v.enable3d : d.enable3d,
+    display: v.display === "face" || v.display === "brain" ? v.display : d.display,
     motion: v.motion === "reduced" || v.motion === "full" || v.motion === "system" ? v.motion : d.motion,
     fps: v.fps === 60 ? 60 : v.fps === 30 ? 30 : d.fps,
     lowPowerDuringRuns: typeof v.lowPowerDuringRuns === "boolean" ? v.lowPowerDuringRuns : d.lowPowerDuringRuns,

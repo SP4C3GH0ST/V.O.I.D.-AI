@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { motionReduced, usePrefersReducedMotion, type Appearance } from "../settings";
 import type { VoidState } from "../useVoid";
 import { recordFrames, setGpu } from "./frames";
+import { FaceCore } from "./FaceCore";
 import { NeuralCore, newBrainView, type BrainView } from "./NeuralCore";
 import type { HubId } from "./routes";
 import { STATUS_LABEL } from "./state";
@@ -21,15 +22,17 @@ export function CoreStage({ state, appearance, compact, view, selected, labels, 
   const systemReduced = usePrefersReducedMotion();
   const reduced = motionReduced(appearance, systemReduced);
   const core = state.core;
+  const Display = appearance.display === "face" ? FaceCore : NeuralCore;
   return (
     <div
       className={`core-stage ${compact ? "compact" : ""}`}
       data-status={core.status}
       data-motion={appearance.enable3d ? (reduced ? "reduced" : "full") : "off"}
+      data-display={appearance.display}
       data-testid="core-stage"
     >
       {appearance.enable3d ? (
-        <NeuralCore
+        <Display
           status={core.status}
           runs={core.runs}
           fixture={state.caps?.runtime_is_fixture ?? false}

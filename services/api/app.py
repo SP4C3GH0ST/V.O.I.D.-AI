@@ -248,6 +248,7 @@ def create_app(
     runtime: AgentRuntime | None = None,
     gateway_token: str | None = None,
     request_shutdown: Callable[[], None] | None = None,
+    preload: bool = False,
 ) -> FastAPI:
     if len(api_token) < MIN_TOKEN_CHARS:
         raise RuntimeError("VOID_API_TOKEN is missing or too short; start VOID with scripts/dev.ps1")
@@ -261,6 +262,7 @@ def create_app(
         )
         bus = EventBus()
         writer = EventWriter(sm, bus)
+        voice = VoiceService(writer, settings)
         state = AppState(
             settings=settings,
             token=api_token,
@@ -271,14 +273,23 @@ def create_app(
             bus=bus,
             writer=writer,
             runs=RunManager(
-                writer, rt, max_concurrent=settings.max_concurrent_runs, timeout_s=settings.run_timeout_s
+                writer,
+                rt,
+                max_concurrent=settings.max_concurrent_runs,
+                timeout_s=settings.run_timeout_s,
+                voice=voice,
             ),
             broker=PolicyBroker(),
-            voice=VoiceService(writer, settings),
+            voice=voice,
         )
         state.voice.attach_loop()
         settings.workspace_dir.mkdir(parents=True, exist_ok=True)
         app.state.void = state
+        warming: asyncio.Task[None] | None = None
+        if preload:
+            voice.preload()
+            if isinstance(rt, AssistantRuntime):
+                warming = asyncio.create_task(rt.warm_up(settings.default_model))
         await _fail_orphaned_runs(state)
         starter: asyncio.Task[None] | None = None
         if supervisor is not None and isinstance(rt, OpenClawRuntime):
@@ -288,6 +299,8 @@ def create_app(
         finally:
             if starter is not None:
                 starter.cancel()
+            if warming is not None:
+                warming.cancel()
             await state.runs.shutdown()
             await state.voice.shutdown()
             await rt.aclose()
@@ -1093,6 +1106,7 @@ def _routes(app: FastAPI) -> None:
     ) -> VoiceActionOut:
         st = _state(request)
         await st.voice.stop_speaking()
+        await st.runs.cancel_spoken()
         await _audit(
             st, p.id, Action.VOICE_USE, "voice:stop", PolicyDecisionKind.ALLOW, "ok", "speech stopped"
         )
