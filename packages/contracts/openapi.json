@@ -1095,6 +1095,80 @@
         "title": "FileOpenOut",
         "type": "object"
       },
+      "FilePreviewOut": {
+        "properties": {
+          "data_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Url"
+          },
+          "kind": {
+            "enum": [
+              "text",
+              "image",
+              "office",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "location": {
+            "title": "Location",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "path",
+          "location",
+          "name",
+          "kind"
+        ],
+        "title": "FilePreviewOut",
+        "type": "object"
+      },
+      "FileRevealOut": {
+        "properties": {
+          "location": {
+            "title": "Location",
+            "type": "string"
+          },
+          "revealed": {
+            "title": "Revealed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revealed",
+          "location"
+        ],
+        "title": "FileRevealOut",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1455,6 +1529,40 @@
           "models"
         ],
         "title": "ModelCatalogOut",
+        "type": "object"
+      },
+      "ModelWarmIn": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "ModelWarmIn",
+        "type": "object"
+      },
+      "ModelWarmOut": {
+        "properties": {
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "warming": {
+            "title": "Warming",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model",
+          "warming"
+        ],
+        "title": "ModelWarmOut",
         "type": "object"
       },
       "MuteIn": {
@@ -3926,6 +4034,82 @@
         "summary": "Open Workspace File"
       }
     },
+    "/v1/files/preview": {
+      "post": {
+        "operationId": "preview_workspace_file_v1_files_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilePreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Workspace File"
+      }
+    },
+    "/v1/files/reveal": {
+      "post": {
+        "operationId": "reveal_workspace_file_v1_files_reveal_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileRevealOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reveal Workspace File"
+      }
+    },
     "/v1/health": {
       "get": {
         "operationId": "health_v1_health_get",
@@ -4215,6 +4399,45 @@
           }
         },
         "summary": "List Models"
+      }
+    },
+    "/v1/models/warm": {
+      "post": {
+        "description": "Load a local model into VRAM in the background (Deep cold-start from USB is otherwise minutes).",
+        "operationId": "warm_model_v1_models_warm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelWarmIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelWarmOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Warm Model"
       }
     },
     "/v1/notices/{notice_id}/reveal": {

@@ -95,7 +95,10 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
     void window.void.listConversations().then((r) => {
       if (r.ok) setConversations(r.value);
     });
-  }, [state.connection]);
+    // Warm the selected mode (Deep from USB otherwise waits until the first message).
+    void window.void.setBootModel(mode.model);
+    void window.void.warmModel(mode.model);
+  }, [state.connection, mode.model]);
 
   useEffect(() => {
     const q = query.trim();

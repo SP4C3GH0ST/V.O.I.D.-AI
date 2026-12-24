@@ -39,7 +39,7 @@ if (-not $Fixture) {
     Write-Step 'Ollama'
     if (-not (Start-OllamaIfNeeded)) { throw 'Ollama is not reachable on 127.0.0.1:11434.' }
     Write-Ok 'ollama reachable on 127.0.0.1:11434'
-    Start-ModelWarmup 'gemma4:12b'
+    Start-ModelWarmup
 }
 $env:VOID_DB_PASSWORD = Get-VoidSecret 'db-password'
 try {

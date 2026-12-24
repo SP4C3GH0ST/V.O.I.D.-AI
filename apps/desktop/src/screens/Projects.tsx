@@ -1,5 +1,6 @@
 import type { ProjectPlan, ProjectRunRecord, ProjectSchedule } from "@void/contracts";
 import { useCallback, useEffect, useState } from "react";
+import { ArtifactCard } from "../conversation/Artifact";
 import type { VoidState } from "../useVoid";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -306,17 +307,21 @@ export function Projects({ state }: { state: VoidState }) {
                       ))}
                     </div>
                   </td>
-                  <td className="muted">
+                  <td>
                     {(r.artifacts ?? []).length > 0 ? (
-                      <div>Artifacts: {(r.artifacts ?? []).join(", ")}</div>
+                      <div className="artifact-stack">
+                        {(r.artifacts ?? []).map((a) => (
+                          <ArtifactCard key={a} path={a} name={a.split(/[/\\]/).pop()} />
+                        ))}
+                      </div>
                     ) : null}
                     {(r.effects ?? []).length > 0 ? (
-                      <div>
+                      <div className="muted" style={{ marginTop: 6 }}>
                         Effects: {(r.effects ?? []).map((e) => `${e.effect_kind}:${e.status}`).join(", ")}
                       </div>
-                    ) : (
-                      <span>—</span>
-                    )}
+                    ) : !(r.artifacts ?? []).length ? (
+                      <span className="muted">—</span>
+                    ) : null}
                   </td>
                   <td>
                     {!TERMINAL.has(r.status) ? (

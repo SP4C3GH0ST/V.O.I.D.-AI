@@ -23,7 +23,11 @@ from void.control.windows import launch_notepad, list_visible_windows
 
 Cell = str | int | float | bool | None
 
-OPENABLE = frozenset({".xlsx", ".docx", ".txt", ".png"})
+OPENABLE = frozenset({".xlsx", ".docx", ".txt", ".md", ".csv", ".json", ".png"})
+PREVIEW_TEXT = frozenset(
+    {".txt", ".md", ".csv", ".json", ".py", ".log", ".html", ".htm", ".xml", ".yaml", ".yml"}
+)
+PREVIEW_MAX_CHARS = 120_000
 SAFE_FUNCTIONS = frozenset(
     {"SUM", "AVERAGE", "MIN", "MAX", "COUNT", "COUNTA", "ROUND", "IF", "SUMIF", "COUNTIF", "ABS", "MEDIAN"}
 )
@@ -167,7 +171,7 @@ def open_file(workspace: Path, path: Path, timeout_s: float = 20.0) -> bool:
     if suffix not in OPENABLE:
         raise ValueError(f"{suffix} files are not opened by VOID")
     app = _installed_app(_APPS[suffix]) if suffix in _APPS else None
-    if suffix == ".txt":
+    if suffix in {".txt", ".md", ".csv", ".json"}:
         launch_notepad(target)
     elif app is not None:
         subprocess.Popen(  # noqa: S603
@@ -186,3 +190,35 @@ def open_file(workspace: Path, path: Path, timeout_s: float = 20.0) -> bool:
                 return True
         time.sleep(0.3)
     return False
+
+
+def reveal_file(workspace: Path, path: Path) -> bool:
+    """Select the file in Explorer. Only workspace files."""
+    target = path.resolve(strict=True)
+    if not target.is_relative_to(workspace.resolve()) or not target.is_file():
+        raise ValueError("only files in the VOID workspace can be shown")
+    # /select highlights the file; the working directory is irrelevant.
+    explorer = Path(os.environ.get("WINDIR", r"C:\Windows")) / "explorer.exe"
+    subprocess.Popen(  # noqa: S603
+        [str(explorer), f"/select,{target}"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return True
+
+
+def read_preview(path: Path) -> tuple[str, str | None]:
+    """Kind and optional text for an in-app preview. Images and Office files have no text body here."""
+    suffix = path.suffix.lower()
+    if suffix == ".png":
+        return "image", None
+    if suffix in {".xlsx", ".docx"}:
+        return "office", None
+    if suffix in PREVIEW_TEXT:
+        raw = path.read_bytes()
+        text = raw.decode("utf-8", errors="replace")
+        if len(text) > PREVIEW_MAX_CHARS:
+            text = text[:PREVIEW_MAX_CHARS] + "\n\n… (truncated)"
+        return "text", text
+    return "file", None

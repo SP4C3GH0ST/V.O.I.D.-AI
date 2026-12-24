@@ -68,7 +68,8 @@ def without_echo(text: str, said: str) -> str:
 
 _OPEN_END = re.compile(
     r"(\.\.\.|\u2026|,|-|\b(and|or|but|so|because|to|the|a|an|of|for|with|about|in|on|my|your|if|when|that|which|"
-    r"like|is|are|um|uh))\W*$",
+    r"like|is|are|um|uh|also|then|please|make|create|write|find|get|tell|give|can|could|would|should|"
+    r"research|open|save|into|from|as|at|by|into))\W*$",
     re.IGNORECASE,
 )
 

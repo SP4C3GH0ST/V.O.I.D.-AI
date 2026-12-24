@@ -7,9 +7,10 @@ import base64
 import hmac
 import io
 import logging
+import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -315,8 +316,32 @@ class FileOpenOut(BaseModel):
     opened: bool
 
 
+class FileRevealOut(BaseModel):
+    revealed: bool
+    location: str
+
+
+class FilePreviewOut(BaseModel):
+    path: str
+    location: str
+    name: str
+    kind: Literal["text", "image", "office", "file"]
+    text: str | None = None
+    data_url: str | None = None
+
+
 class ImageOut(BaseModel):
     data_url: str
+
+
+class ModelWarmIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str = Field(min_length=1, max_length=128)
+
+
+class ModelWarmOut(BaseModel):
+    model: str
+    warming: bool
 
 
 class NoticeTextOut(BaseModel):
@@ -347,6 +372,7 @@ class AppState:
     voice: VoiceService
     companion: Companion
     runtime_error: str | None = None
+    warm_tasks: set[asyncio.Task[None]] = field(default_factory=set)
 
 
 def build_runtime(
@@ -445,7 +471,14 @@ def create_app(
         if preload:
             voice.preload()
             if isinstance(rt, AssistantRuntime):
-                warming = asyncio.create_task(rt.warm_up(settings.default_model))
+                boot_model = settings.default_model
+                pref = Path(os.environ.get("LOCALAPPDATA", "")) / "VOID" / "preferred-model.txt"
+                if pref.is_file():
+                    name = pref.read_text(encoding="utf-8").strip()
+                    candidate = f"ollama/{name}" if not name.startswith("ollama/") else name
+                    if candidate in settings.allowed_local_models:
+                        boot_model = candidate
+                warming = asyncio.create_task(rt.warm_up(boot_model))
         await _fail_orphaned_runs(state)
         await state.agents.fail_orphaned()
         await state.projects.reclaim()
@@ -1168,6 +1201,36 @@ def _routes(app: FastAPI) -> None:
             f"open {path.suffix} file",
         )
         return FileOpenOut(opened=opened)
+
+    @app.post("/v1/files/reveal", response_model=FileRevealOut)
+    async def reveal_workspace_file(
+        request: Request, body: FileIn, p: Annotated[Principal, Depends(authorize(Action.TOOL_READ))]
+    ) -> FileRevealOut:
+        st = _state(request)
+        path = _workspace_file(st, body.path)
+        try:
+            await asyncio.to_thread(documents.reveal_file, st.settings.workspace_dir, path)
+        except (ValueError, OSError) as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "this file cannot be shown") from e
+        await _audit(
+            st, p.id, Action.TOOL_READ, "file:reveal", PolicyDecisionKind.ALLOW, "ok", "show file in Explorer"
+        )
+        return FileRevealOut(revealed=True, location=str(path))
+
+    @app.post("/v1/files/preview", response_model=FilePreviewOut)
+    async def preview_workspace_file(
+        request: Request, body: FileIn, _: Annotated[Principal, Depends(authorize(Action.TOOL_READ))]
+    ) -> FilePreviewOut:
+        st = _state(request)
+        path = _workspace_file(st, body.path)
+        kind, text = await asyncio.to_thread(documents.read_preview, path)
+        data_url = None
+        if kind == "image":
+            data_url = await asyncio.to_thread(_preview_image, path)
+        rel = str(path.relative_to(st.settings.workspace_dir.resolve())).replace("\\", "/")
+        return FilePreviewOut(
+            path=rel, location=str(path), name=path.name, kind=kind, text=text, data_url=data_url
+        )
 
     @app.post("/v1/files/image", response_model=ImageOut)
     async def workspace_image(
@@ -2258,6 +2321,34 @@ def _routes(app: FastAPI) -> None:
             default_model=st.settings.default_model,
             models=router.list_models(),
         )
+
+    @app.post("/v1/models/warm", response_model=ModelWarmOut)
+    async def warm_model(
+        request: Request,
+        body: ModelWarmIn,
+        _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))],
+    ) -> ModelWarmOut:
+        """Load a local model into VRAM in the background (Deep cold-start from USB is otherwise minutes)."""
+        st = _state(request)
+        allowed = {m.removeprefix("ollama/") for m in st.settings.allowed_local_models}
+        name = body.model.removeprefix("ollama/")
+        if name not in allowed and f"ollama/{name}" not in st.settings.allowed_local_models:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "model not allowed")
+        model = body.model if body.model.startswith("ollama/") else f"ollama/{name}"
+
+        rt = st.runtime
+        if not isinstance(rt, AssistantRuntime):
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, "model warmup needs the assistant runtime"
+            )
+
+        async def load() -> None:
+            await rt.warm_up(model)
+
+        task = asyncio.create_task(load(), name=f"warm-{name}")
+        st.warm_tasks.add(task)
+        task.add_done_callback(st.warm_tasks.discard)
+        return ModelWarmOut(model=model, warming=True)
 
     @app.websocket("/v1/events")
     async def events_ws(websocket: WebSocket, since: Annotated[int, Query(ge=0)] = 0) -> None:

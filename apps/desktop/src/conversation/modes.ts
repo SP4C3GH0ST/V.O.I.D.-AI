@@ -34,6 +34,11 @@ export function useMode(allowed: readonly string[]): [Mode, (id: ModeId) => void
   const choose = (next: ModeId) => {
     localStorage.setItem(KEY, next);
     setId(next);
+    const picked = available.find((m) => m.id === next) ?? available.find((m) => m.id === "balanced");
+    if (picked) {
+      void window.void.setBootModel(picked.model);
+      void window.void.warmModel(picked.model);
+    }
   };
   return [mode, choose, available];
 }

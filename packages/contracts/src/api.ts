@@ -442,6 +442,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/files/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Workspace File */
+        post: operations["preview_workspace_file_v1_files_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/files/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reveal Workspace File */
+        post: operations["reveal_workspace_file_v1_files_reveal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/health": {
         parameters: {
             query?: never;
@@ -524,6 +558,26 @@ export interface paths {
         get: operations["list_models_v1_models_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/models/warm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Warm Model
+         * @description Load a local model into VRAM in the background (Deep cold-start from USB is otherwise minutes).
+         */
+        post: operations["warm_model_v1_models_warm_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1576,6 +1630,31 @@ export interface components {
             /** Opened */
             opened: boolean;
         };
+        /** FilePreviewOut */
+        FilePreviewOut: {
+            /** Data Url */
+            data_url?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "text" | "image" | "office" | "file";
+            /** Location */
+            location: string;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Text */
+            text?: string | null;
+        };
+        /** FileRevealOut */
+        FileRevealOut: {
+            /** Location */
+            location: string;
+            /** Revealed */
+            revealed: boolean;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1722,6 +1801,18 @@ export interface components {
             }[];
             /** Privacy Mode */
             privacy_mode: string;
+        };
+        /** ModelWarmIn */
+        ModelWarmIn: {
+            /** Model */
+            model: string;
+        };
+        /** ModelWarmOut */
+        ModelWarmOut: {
+            /** Model */
+            model: string;
+            /** Warming */
+            warming: boolean;
         };
         /** MuteIn */
         MuteIn: {
@@ -3126,6 +3217,72 @@ export interface operations {
             };
         };
     };
+    preview_workspace_file_v1_files_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilePreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reveal_workspace_file_v1_files_reveal_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileRevealOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     health_v1_health_get: {
         parameters: {
             query?: never;
@@ -3345,6 +3502,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelCatalogOut"];
+                };
+            };
+        };
+    };
+    warm_model_v1_models_warm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelWarmIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelWarmOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

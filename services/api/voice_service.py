@@ -58,7 +58,7 @@ ABANDONED_S = 10.0
 # A turn that ends this soon after a reply may be the end of that reply, heard late.
 ECHO_TURN_S = 6.0
 # Someone who stopped in the middle of a sentence gets longer to finish it.
-THINKING_S = 1.6
+THINKING_S = 2.4
 # After a false alarm the voice stays low for this many looks.
 DUCK_LOOKS = 8
 # The room, and a Bluetooth speaker, go on sounding after the last sound was handed over.

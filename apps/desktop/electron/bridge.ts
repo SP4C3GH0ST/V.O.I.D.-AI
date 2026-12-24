@@ -11,8 +11,11 @@ import type {
   ConversationPatch,
   EventFrame,
   FileOpenOut,
+  FilePreviewOut,
+  FileRevealOut,
   Health,
   ImageOut,
+  ModelWarmOut,
   ListenOut,
   MemoryCreateIn,
   MemoryItem,
@@ -104,7 +107,13 @@ export interface VoidBridge {
   executeTool(request: ToolExecuteRequest): Promise<BridgeResult<ToolOutcomeOut>>;
   /** Open one of V.O.I.D.'s own files; `path` is relative to its workspace and checked by the API. */
   openFile(path: string): Promise<BridgeResult<FileOpenOut>>;
+  revealFile(path: string): Promise<BridgeResult<FileRevealOut>>;
+  previewFile(path: string): Promise<BridgeResult<FilePreviewOut>>;
   workspaceImage(path: string): Promise<BridgeResult<ImageOut>>;
+  /** Load a local model into VRAM now (Deep cold start from USB otherwise takes minutes). */
+  warmModel(model: string): Promise<BridgeResult<ModelWarmOut>>;
+  /** Remember which model to warm on the next boot. */
+  setBootModel(model: string): Promise<BridgeResult<null>>;
   listApprovals(): Promise<BridgeResult<Approval[]>>;
   decideApproval(approvalId: string, approve: boolean): Promise<BridgeResult<Approval>>;
   revokeApproval(approvalId: string): Promise<BridgeResult<Approval>>;
@@ -188,6 +197,10 @@ export const CHANNELS = {
   toolExecute: "void:tools:execute",
   fileOpen: "void:files:open",
   fileImage: "void:files:image",
+  fileReveal: "void:files:reveal",
+  filePreview: "void:files:preview",
+  modelsWarm: "void:models:warm",
+  bootModel: "void:boot-model",
   approvalsList: "void:approvals:list",
   approvalDecide: "void:approvals:decide",
   approvalRevoke: "void:approvals:revoke",

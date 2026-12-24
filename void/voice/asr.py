@@ -26,11 +26,15 @@ if TYPE_CHECKING:
     from faster_whisper import WhisperModel
 
 TARGET_RATE = 16_000
-MAX_RECORD_S = 60
-END_SILENCE_S = 0.7
+# Long requests (research, dictation) need more than a minute; 60s was cutting people off.
+MAX_RECORD_S = 180
+# Natural mid-sentence pauses were ending the turn early at 0.7s.
+END_SILENCE_S = 1.35
 NO_SPEECH_S = 20.0
 _POLL_S = 0.1
-_WINDOW_S = 6
+_WINDOW_S = 8
+# If sound is still in the last this many seconds, the turn is not over.
+_STILL_TALKING_S = 0.45
 # Given noise, Whisper writes a stock phrase such as "Thank you." It hardly believes the first word itself (3%,
 # against 85% for a real one, measured 2026-12-24), so a short text with such a word was never said.
 _SHORT_WORDS = 4
@@ -193,6 +197,18 @@ def voice_in(audio: np.ndarray) -> bool:
     return bool(get_speech_timestamps(audio, VadOptions(min_speech_duration_ms=130, speech_pad_ms=0)))
 
 
+def needed_silence_s(audio_len: int, base: float = END_SILENCE_S) -> float:
+    """Longer utterances get a longer pause before the turn ends, so thinking time is not cut short."""
+    secs = audio_len / TARGET_RATE
+    if secs >= 45:
+        return max(base, 2.1)
+    if secs >= 20:
+        return max(base, 1.8)
+    if secs >= 8:
+        return max(base, 1.5)
+    return base
+
+
 def wait_for_turn(
     snapshot: Callable[[], np.ndarray],
     cancel: threading.Event,
@@ -204,7 +220,8 @@ def wait_for_turn(
     """Wait until the owner has spoken and then paused. False when cancelled or nothing was said."""
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
-    options = VadOptions(min_speech_duration_ms=250, min_silence_duration_ms=300, speech_pad_ms=0)
+    options = VadOptions(min_speech_duration_ms=200, min_silence_duration_ms=280, speech_pad_ms=40)
+    tail_opts = VadOptions(min_speech_duration_ms=80, min_silence_duration_ms=100, speech_pad_ms=0)
     heard = False
     while not cancel.wait(poll_s):
         audio = snapshot()
@@ -212,7 +229,11 @@ def wait_for_turn(
         speech = get_speech_timestamps(window, options) if len(window) >= TARGET_RATE // 2 else []
         heard = heard or bool(speech)
         quiet = len(window) - (speech[-1]["end"] if speech else 0)
-        if heard and quiet >= end_silence_s * TARGET_RATE:
+        need = needed_silence_s(len(audio), end_silence_s)
+        # VAD can miss a soft continuation; do not end while the last half-second still has voice.
+        tail = audio[-int(_STILL_TALKING_S * TARGET_RATE) :]
+        still = bool(get_speech_timestamps(tail, tail_opts)) if len(tail) >= TARGET_RATE // 10 else False
+        if heard and not still and quiet >= need * TARGET_RATE:
             return True
         if len(audio) >= (MAX_RECORD_S if heard else no_speech_s) * TARGET_RATE:
             return heard

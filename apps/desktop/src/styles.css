@@ -450,10 +450,23 @@ html.orb-window, html.orb-window body, html.orb-window #root { background: trans
 @keyframes step-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .step.running svg { animation: none; } }
 .file-card, .shot { border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 12px; background: color-mix(in srgb, currentColor 4%, transparent); }
-.file-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; max-width: 620px; }
+.file-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; max-width: 720px; }
 .file-card > svg { flex: none; }
-.file-text { flex: 1; min-width: 0; display: grid; }
+.file-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .file-text .muted, .shot figcaption .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.file-path { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; text-align: left; background: none; border: 0; padding: 0; color: color-mix(in srgb, currentColor 70%, transparent); cursor: pointer; font-family: ui-monospace, Consolas, monospace; }
+.file-path:hover { color: inherit; text-decoration: underline; }
+.file-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: none; }
+.artifact-stack { display: grid; gap: 8px; }
+.artifact-card { flex-wrap: wrap; }
+.artifact-modal { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 24px; }
+.artifact-backdrop { position: absolute; inset: 0; border: 0; background: color-mix(in srgb, #000 45%, transparent); cursor: pointer; }
+.artifact-panel { position: relative; z-index: 1; width: min(920px, 100%); max-height: min(88vh, 900px); display: flex; flex-direction: column; border-radius: 16px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: color-mix(in srgb, Canvas 92%, transparent); backdrop-filter: blur(12px); overflow: hidden; }
+.artifact-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; padding: 16px 18px; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+.artifact-head h2 { margin: 0 0 4px; font-size: 16px; }
+.artifact-body { overflow: auto; padding: 16px 18px; min-height: 160px; }
+.artifact-body img { max-width: 100%; height: auto; border-radius: 8px; }
+.artifact-text { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 1.45; }
 .shot { margin: 0; overflow: hidden; }
 .shot img { display: block; width: 100%; height: auto; }
 .shot figcaption { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; }

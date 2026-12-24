@@ -76,10 +76,19 @@ function Start-OllamaIfNeeded {
     return (Wait-Http 'http://127.0.0.1:11434/api/tags' 60)
 }
 
-# Load the default model into VRAM while the database and API come up.
-# Models live on a USB disk here, so the first load otherwise waits until the first chat.
-function Start-ModelWarmup([string]$Model = 'gemma4:12b') {
+# Load the owner's preferred model into VRAM while the database and API come up.
+# Models live on a USB disk here, so the first Deep chat otherwise waits minutes.
+function Get-PreferredModel([string]$Fallback = 'gemma4:12b') {
+    $pref = Join-Path $env:LOCALAPPDATA 'VOID\preferred-model.txt'
+    if (-not (Test-Path -LiteralPath $pref)) { return $Fallback }
+    $name = (Get-Content -LiteralPath $pref -Raw -ErrorAction SilentlyContinue).Trim()
+    if ($name -match '^(gemma4:12b|qwen3:8b|qwen3:14b)$') { return $name }
+    return $Fallback
+}
+
+function Start-ModelWarmup([string]$Model = '') {
     if (-not (Test-Ollama)) { return }
+    if (-not $Model) { $Model = Get-PreferredModel }
     New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null
     $payload = '{"model":"' + $Model + '","keep_alive":"30m","prompt":"","stream":false,"options":{"num_ctx":512}}'
     $tmp = Join-Path $env:TEMP ('void-warm-' + [guid]::NewGuid().ToString('n') + '.json')

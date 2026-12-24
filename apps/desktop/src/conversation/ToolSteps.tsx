@@ -1,6 +1,9 @@
-import { Check, FileSpreadsheet, FileText, Loader, TriangleAlert } from "lucide-react";
+import { Check, Loader, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ToolStep } from "../chat";
+import { ArtifactCard, OpenButton } from "./Artifact";
+
+export { OpenButton };
 
 /** What V.O.I.D. did for this reply: live progress, the files it made, screenshots and web sources. */
 export function ToolSteps({ steps, active }: { steps: readonly ToolStep[]; active: boolean }) {
@@ -18,7 +21,11 @@ export function ToolSteps({ steps, active }: { steps: readonly ToolStep[]; activ
           );
         })}
       </ul>
-      {steps.map((s) => s.file && (s.image ? <Shot key={s.id} step={s} /> : <FileCard key={s.id} step={s} />))}
+      {steps.map((s) =>
+        s.file && (s.image ? <Shot key={s.id} step={s} /> : (
+          <ArtifactCard key={s.id} path={s.file.path} location={s.file.location} name={s.file.name} />
+        )),
+      )}
       {sources.size > 0 && !active && (
         <details className="sources">
           <summary>
@@ -46,53 +53,6 @@ function hostOf(url: string): string {
   } catch {
     return "";
   }
-}
-
-export function OpenButton({ path }: { path: string }) {
-  const [note, setNote] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  return (
-    <>
-      <button
-        type="button"
-        className="ghost small"
-        disabled={busy}
-        onClick={() => {
-          setBusy(true);
-          setNote(null);
-          void window.void.openFile(path).then((r) => {
-            setBusy(false);
-            setNote(r.ok ? (r.value.opened ? null : "No window was seen") : r.error);
-          });
-        }}
-      >
-        {busy ? "Opening\u2026" : "Open"}
-      </button>
-      {note && (
-        <span className="muted" role="alert">
-          {note}
-        </span>
-      )}
-    </>
-  );
-}
-
-function FileCard({ step }: { step: ToolStep }) {
-  const file = step.file;
-  if (!file) return null;
-  const Icon = file.name.endsWith(".xlsx") ? FileSpreadsheet : FileText;
-  return (
-    <div className="file-card">
-      <Icon size={22} aria-hidden />
-      <div className="file-text">
-        <strong>{file.name}</strong>
-        <span className="muted" title={file.location}>
-          {file.location}
-        </span>
-      </div>
-      <OpenButton path={file.path} />
-    </div>
-  );
 }
 
 function Shot({ step }: { step: ToolStep }) {

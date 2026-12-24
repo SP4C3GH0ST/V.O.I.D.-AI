@@ -144,7 +144,22 @@ function registerIpc(client: ApiClient): void {
     });
   });
   handle(CHANNELS.fileOpen, (file) => client.request("POST", "/v1/files/open", { path: workspacePath(file) }));
+  handle(CHANNELS.fileReveal, (file) => client.request("POST", "/v1/files/reveal", { path: workspacePath(file) }));
+  handle(CHANNELS.filePreview, (file) => client.request("POST", "/v1/files/preview", { path: workspacePath(file) }));
   handle(CHANNELS.fileImage, (file) => client.request("POST", "/v1/files/image", { path: workspacePath(file) }));
+  handle(CHANNELS.modelsWarm, (model) => {
+    const name = typeof model === "string" && model.length <= 128 ? model : "";
+    if (!name) throw new InvalidInput("model invalid");
+    return client.request("POST", "/v1/models/warm", { model: name });
+  });
+  handle(CHANNELS.bootModel, async (model) => {
+    const name = typeof model === "string" ? model.replace(/^ollama\//, "").trim() : "";
+    if (!/^[a-zA-Z0-9._:-]{1,64}$/.test(name)) throw new InvalidInput("model invalid");
+    const dir = path.join(process.env.LOCALAPPDATA ?? "", "VOID");
+    await fs.promises.mkdir(dir, { recursive: true });
+    await fs.promises.writeFile(path.join(dir, "preferred-model.txt"), name, "utf8");
+    return { ok: true, value: null };
+  });
   handle(CHANNELS.approvalsList, () => client.request("GET", "/v1/approvals?limit=100"));
   handle(CHANNELS.approvalDecide, (id, approve) =>
     client.request("POST", `/v1/approvals/${uuid(id, "approval id")}/decide`, {

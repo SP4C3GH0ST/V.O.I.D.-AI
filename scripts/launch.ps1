@@ -79,7 +79,7 @@ try {
     }
     if (Test-Ollama) {
         $label.Text = 'Loading the model...'
-        Start-ModelWarmup 'gemma4:12b'
+        Start-ModelWarmup
         $label.Text = 'Starting V.O.I.D.'
     }
 
