@@ -1,20 +1,57 @@
-# V.O.I.D. — Virtual Orchestration Intelligence Daemon
+# V.O.I.D. (Virtual Orchestration Intelligence Daemon)
 
-A local-first Windows personal intelligence environment: chat and voice, a reactive 3D identity, agents and workflows that persist across restarts, and every side effect gated by owner-approved policy.
+A personal assistant that runs on one Windows PC: chat and voice, a 3D brain or face, web research, files and documents, specialist agents, and background projects. The language models, speech recognition and voice all run locally. Web searches do leave the PC.
 
-**Status:** Phase 1 (runnable foundation) is complete: a desktop chat with a local model through OpenClaw, an authenticated loopback API and a default-deny policy core. Phase 2 (3D neural core, primary screens, tray and ambient orb) is built and awaiting gate review.
+## Where the project stands
 
-- Build specification: [`VOID_BUILD_SPEC.md`](VOID_BUILD_SPEC.md)
-- Progress and next steps: [`docs/PROGRESS.md`](docs/PROGRESS.md)
-- Runtime decision: [`docs/adr/ADR-001-runtime.md`](docs/adr/ADR-001-runtime.md)
-- Evidence: [Phase 0](docs/acceptance/phase0-spike.md), [Phase 1](docs/acceptance/phase1.md), [Phase 2](docs/acceptance/phase2.md)
-- Operations and troubleshooting: [`docs/OPERATIONS.md`](docs/OPERATIONS.md)
+**Phases 0 to 6 are pushed. Phase 7 is next.** Last updated 24 December 2026.
+
+| Phase | What it adds | Status |
+|---|---|---|
+| 0 | Research, compatibility tests, first decisions | Done, approved |
+| 1 | Desktop chat with a local model, API, database, permissions | Done, approved |
+| 2 | 3D brain, main screens, orb | Done, approved |
+| 3 | Voice, web, files, screenshots, approvals | Done, approved; extended since |
+| 4 | Memory and model routing | Built and pushed; owner review open |
+| 5 | Specialist agents | Built and pushed; owner review open |
+| 6 | Background projects and schedules | Built and pushed; **gate not fully passed**, owner review open |
+| 7 | New tools made and tested in a sandbox, learned skills | **Not started; next** |
+| 8 | Phone access, installer, hardening | Not started |
+| 9 | Polished avatar (optional) | Not started as a phase; an early talking face exists |
+
+What each gate requires, and which tests passed, are partial or were not run: [`docs/ROADMAP.md`](docs/ROADMAP.md). What changed and when: [`docs/PROGRESS.md`](docs/PROGRESS.md).
+
+## What it does today
+
+- **Talk or type.** Conversations with an open microphone. V.O.I.D. does not listen while it speaks, until you teach it your voice (Settings, "Know my voice"); after that you can interrupt by talking.
+- **Do things.** Makes spreadsheets, documents and notes and opens them, takes screenshots, opens installed apps and websites the owner named, lists what is running.
+- **Look things up.** Reads Wikipedia, news and web pages before answering factual questions, and shows its sources.
+- **Step aside.** While a game or editor needs the graphics card, the large model leaves it and `qwen3:8b` answers when spoken to.
+- **Keep notifications private.** Says which app has a message. Who it is from and what it says is read only after a yes.
+- **Remember, delegate, continue.** Scoped memory, bounded specialist agents, and projects that carry on after a restart.
+
+It does not log in to websites, pay, delete files, control arbitrary programs, or act on messages. It runs a 12-billion-parameter model, which makes mistakes that a large cloud model would not.
 
 ## Run
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\setup.ps1   # once
+.venv\Scripts\python.exe scripts\setup_voice.py                                # once: voice models
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1     # start V.O.I.D.
 ```
 
-Requires Windows 11, Node 26.15+, uv, Docker Desktop, Ollama with `gemma4:12b`, and an NVIDIA GPU. See [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
+Requires Windows 11, Node 26.15+, uv, Docker Desktop, an NVIDIA GPU, and Ollama with `gemma4:12b` (default), `qwen3:8b` (low power) and `qwen3:14b` (Deep).
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Phases, gates and the result of every acceptance test |
+| [`docs/PROGRESS.md`](docs/PROGRESS.md) | Log of changes, measurements, corrections and known gaps |
+| [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | Starting, using, settings, logs, troubleshooting |
+| [`docs/SECURITY.md`](docs/SECURITY.md) | Every safeguard by phase, and known risks |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Parts, boundaries and design decisions |
+| [`docs/API.md`](docs/API.md) | Local API |
+| [`docs/acceptance/`](docs/acceptance/) | Evidence for each phase |
+| [`docs/adr/`](docs/adr/) | Decision records |
+| [`VOID_BUILD_SPEC.md`](VOID_BUILD_SPEC.md) | The full plan |

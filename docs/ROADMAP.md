@@ -1,19 +1,62 @@
 # Roadmap
 
-Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each phase ends at a gate that needs owner approval and evidence in `docs/acceptance/`.
+Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each ends at a gate that needs evidence in [`acceptance/`](acceptance/) and the owner's approval.
 
-| Phase | Scope | Gate tests | Status |
+**Phases 0 to 6 are pushed; Phase 7 is next.** "Pushed" means the code is on `main` with a passing test run. It does not by itself mean that the gate passed.
+
+| Phase | Scope | Gate tests | Commit | Status |
+|---|---|---|---|---|
+| 0 | Upstream audit, compatibility spike, ADRs | Smoke demo | `180032d` | **Gate passed** 2026-12-23. [Evidence](acceptance/phase0-spike.md) |
+| 1 | FastAPI, Postgres, Electron, runtime adapter, policy broker | T01, T05, T12, T25 | `c61870c` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase1.md) |
+| 2 | 3D brain, main screens, orb | T02, T22 preliminary | `3c6f07b` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase2.md) |
+| 3 | Voice, Windows bridge, web, approvals | T03–T05, T11, T14, T17 | `3057c0e`, `5f25d31` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase3.md). Extended since: conversations, face, research, voice recognition of the owner, low power, notifications |
+| 4 | Memory (pgvector) and model routing | T12–T14, T18, T24 basic | `d768bf1` | **Built, review open.** T18 partial, T24 restore not run. [Evidence](acceptance/phase4.md) |
+| 5 | Agent factory | T06, T07, T11, T18 | `95e58f8` | **Built, review open.** T07 and T18 partial. [Evidence](acceptance/phase5.md) |
+| 6 | Durable projects, scheduler, effect ledger | T08–T10, T19, T21, T24 | `4f94093` and later fixes | **Built, gate not fully passed.** T08, T10 and T21 partial; T19 and T24 not run. [Evidence](acceptance/phase6.md) |
+| 7 | Tool factory, sandbox, learned skills, evaluator | T11, T15–T18 | | **Not started; next** |
+| 8 | Phone access, installer, hardening | T20, T22–T25 | | Not started |
+| 9 | Polished avatar (optional) | | | Not started as a phase; an early talking face came with Phase 3 |
+
+## Acceptance tests
+
+Passed: an automated test or recorded check covers the whole requirement. Partial: only what is named was shown.
+
+| Test | Requirement | Result | What is missing |
 |---|---|---|---|
-| 0 | Upstream audit, compatibility spike, ADRs | Smoke demo | **Done; gate passed 2026-12-23** |
-| 1 | Monorepo, FastAPI, Postgres, Electron shell, `AgentRuntime` + OpenClaw HTTP adapter, policy broker skeleton, scripts | T01, T05 basic, T12, T25 | **Done; gate passed 2026-12-24** |
-| 2 | 3D neural core, primary screens, ambient orb | T02, T22 preliminary | **Done; gate passed 2026-12-24** |
-| 3 | Voice, Windows bridge, Playwright, approvals | T03–T05, T11, T14, T17 | **Done; gate passed 2026-12-24** (reopened and completed with chat/voice tools, live web search, hands-free voice, and animated brain icon) |
-| 4 | Memory (pgvector) and model routing | T12–T14, T18, T24 basic | |
-| 5 | Agent factory (VOID-driven worker runs) | T06, T07, T11, T18 | |
-| 6 | Durable projects, LangGraph, scheduler, effect ledger | T08–T10, T19, T21, T24 | |
-| 7 | Tool factory, sandbox, evaluator | T11, T15–T18 | |
-| 8 | Mobile PWA, installer, hardening | T20, T22–T25 | |
-| 9 | Optional original avatar | — | |
+| T01 | Chat, reconnect, no duplicates | Passed | |
+| T02 | 3D states match real events | Passed | |
+| T03 | Local voice, mute, interruption, no hidden capture | Passed with recorded speech | The owner's own microphone and speaker |
+| T04 | Notepad opened, written, verified | Passed | |
+| T05 | File boundaries | Passed | |
+| T06 | Agent factory accepts valid and rejects unsafe proposals | Passed | |
+| T07 | Specialist survives a restart | Partial | Shown after reloading the desktop, not after restarting the API |
+| T08 | Workflow graph | Partial | Cycles are rejected and steps run in order. Steps never run in parallel, so a parallel join is not shown |
+| T09 | Crash recovery | Passed with a simulated dead worker | Killing the real process |
+| T10 | Uncertain effects | Partial | They stop the run and are never repeated. There is no way yet to resolve one in the app |
+| T11 | Stop | Passed for chat, agents and voice | Sandboxed tools (Phase 7) |
+| T12 | No cloud in `local_only` | Passed | |
+| T13 | Memory isolation | Passed | |
+| T14 | Instructions inside web pages are not followed | Passed | |
+| T15 | Tool factory | Not started | Phase 7 |
+| T16 | Sandbox | Not started | Phase 7 |
+| T17 | Approval changed, expired or replayed | Passed | |
+| T18 | Retry and budget limits | Partial | Agent runs try once and have caps; no test of repeated failure across agents |
+| T19 | Cited report from public sources | Not run | Only with the labelled test model |
+| T20 | Phone access | Not started | Phase 8 |
+| T21 | Schedules | Partial | No overlap and correct clock changes. A restart at the moment a run starts is not tested |
+| T22 | Performance | Preliminary | Final measurement in Phase 8 |
+| T23 | Installer | Not started | Phase 8 |
+| T24 | Backup restored elsewhere | Not run | `scripts/backup-db.ps1` makes backups; none has been restored |
+| T25 | A missing service is reported, not hidden | Passed | |
+
+## What has to happen before Phase 6 can be called done
+
+1. A real cited report by the local model, opened and checked (T19).
+2. A backup restored into a separate database, with checked contents (T24).
+3. Steps that run in parallel and join (T08), and a way to resolve an uncertain effect (T10).
+4. The owner's review of Phases 4, 5 and 6.
+
+The spec names LangGraph for Phase 6; V.O.I.D. uses its own small executor instead ([ADR-002](adr/ADR-002-own-loop-and-executor.md)).
 
 ## Phase 1 entry conditions
 

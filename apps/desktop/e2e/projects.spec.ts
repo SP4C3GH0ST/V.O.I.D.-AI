@@ -39,7 +39,14 @@ test("owner creates, activates, runs, and approves a durable project from the Pr
   // Should complete with artifact and confirmed effects
   await expect(page.getByText(/Artifacts: projects\//)).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText(/artifact:confirmed/)).toBeVisible();
+
+  // A weekly schedule shows when it runs next, and can be turned off.
+  await page.getByRole("button", { name: "Schedule weekly Solar policy Cited Report" }).click();
+  const weekly = page.getByRole("checkbox", { name: /Every Monday at 09:00/ });
+  await expect(weekly).toBeChecked();
   await shot(page, "projects-phase6");
+  await weekly.click();
+  await expect(weekly).not.toBeChecked();
 
   const result = await new AxeBuilder({ page })
     .setLegacyMode(true)

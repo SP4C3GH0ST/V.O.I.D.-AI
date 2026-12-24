@@ -1,8 +1,9 @@
 """The tools a chat turn may use, and the rules the model cannot change.
 
 The owner's message authorizes a turn. Within it: files are only ever created, never overwritten; a screenshot
-is offered only when the owner's own words ask for one; pages are read only if the owner gave the address or a
-search in this turn returned it, so text on a page cannot send data to an address of its choosing.
+is offered only when the owner's own words ask for one; apps and sites are opened only if he named them;
+pages are read only if the owner gave the address or a search in this turn returned it, so text on a page
+cannot send data to an address of its choosing.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from void.control import activity, documents, notices, search, web
+from void.control import activity, apps, documents, notices, search, web
 from void.control.windows import save_screenshot
 
 MAX_ROWS = 500
@@ -25,6 +26,10 @@ PAGE_CHARS_FOR_MODEL = 9_000
 _WANTS_SCREENSHOT = re.compile(
     r"\bscreen\s?-?shots?\b|\b(capture|snap|picture of|photo of)\b.{0,20}\bscreen\b", re.IGNORECASE
 )
+_WANTS_OPEN = re.compile(
+    r"\b(open|launch|start|run|play|show|go to|bring up|pull up|switch to)\b", re.IGNORECASE
+)
+_OPENS = {"open_app", "open_website"}
 _ABOUT_NOTICES = re.compile(
     r"\b(notifications?|messages?|whats\s?app|telegram|discord|texts?|texted|dms?|e-?mails?|mails?|alerts?|pinged)\b",
     re.IGNORECASE,
@@ -32,7 +37,7 @@ _ABOUT_NOTICES = re.compile(
 _WANTS_NOTICE_TEXT = re.compile(
     r"\b(read|who|whom|whose|sender|from|says?|said|contents?|details?|wrote)\b", re.IGNORECASE
 )
-_GOES_ONLINE = {"web_search", "news_search", "read_article", "read_page"}
+_GOES_ONLINE = {"web_search", "news_search", "read_article", "read_page", "open_website"}
 MAX_NOTICES_READ = 8
 _RESULT_ROW = re.compile(r"\b(totals?|left\s?over|remaining|balance|net|savings left)\b", re.IGNORECASE)
 _URL = re.compile(r"https://[^\s<>\"')\]]+")
@@ -115,6 +120,19 @@ SPECS: dict[str, dict[str, Any]] = {
         {"filename": _TEXT, "text": _TEXT},
         ["filename", "text"],
     ),
+    "open_app": _spec(
+        "open_app",
+        "Open an app that is installed on this PC, for example: Spotify. `name` is the app's name.",
+        {"name": _TEXT},
+        ["name"],
+    ),
+    "open_website": _spec(
+        "open_website",
+        "Show a website in the owner's browser: the front page of a site they named, or a page you found. "
+        "`url` is the full https address.",
+        {"url": _TEXT},
+        ["url"],
+    ),
     "running_apps": _spec(
         "running_apps",
         "List the programs running on this PC now, with their memory, processor and graphics use.",
@@ -141,6 +159,8 @@ LABELS = {
     "create_spreadsheet": "Making a spreadsheet",
     "create_document": "Writing a Word document",
     "create_note": "Writing a note",
+    "open_app": "Opening an app",
+    "open_website": "Opening a website",
     "running_apps": "Checking what is running",
     "check_notifications": "Checking notifications",
     "take_screenshot": "Taking a screenshot",
@@ -178,6 +198,8 @@ class Toolbox:
         self._notices_asked = bool(_ABOUT_NOTICES.search(owner_text))
         self._notice_text_asked = self._notices_asked and bool(_WANTS_NOTICE_TEXT.search(owner_text))
         self._private = False
+        self._owner_text = owner_text
+        self._open_asked = bool(_WANTS_OPEN.search(owner_text))
         self._readable = {u.rstrip(".,;:!?") for u in _URL.findall(owner_text)}
 
     def specs(self) -> list[dict[str, Any]]:
@@ -186,6 +208,7 @@ class Toolbox:
             for name, s in SPECS.items()
             if (name != "take_screenshot" or self._screenshot_asked)
             and (name != "check_notifications" or self._notices_asked)
+            and (name not in _OPENS or self._open_asked)
             and not (self._private and name in _GOES_ONLINE)
             and (self._allowed is None or name in self._allowed)
         ]
@@ -199,6 +222,11 @@ class Toolbox:
                 # Otherwise a message could make the model send its own contents out in a search.
                 raise ToolRefused("nothing goes online in a turn that has read private notifications")
             match name:
+                case "open_app" if self._open_asked:
+                    return self._open_app(args)
+                case "open_website" if self._open_asked:
+                    url = apps.open_website(_str(args, "url", 2_000), self._owner_text, self._readable)
+                    return ToolResult(f"Opened {url}", True, f"Done. {url} was opened in the browser.")
                 case "running_apps":
                     return self._running()
                 case "check_notifications" if self._notices_asked:
@@ -220,11 +248,21 @@ class Toolbox:
                 case "take_screenshot" if self._screenshot_asked:
                     return self._screenshot()
             raise ToolRefused(f"{name} is not available for this message")
-        except (ToolRefused, search.SearchError, web.WebToolError) as e:
+        except (ToolRefused, apps.CannotOpen, search.SearchError, web.WebToolError) as e:
             return ToolResult(str(e), False, f"FAILED: {e}")
         except Exception as e:
             reason = f"{LABELS.get(name, name)} failed ({type(e).__name__})"
             return ToolResult(reason, False, f"FAILED: {reason}")
+
+    def _open_app(self, args: dict[str, Any]) -> ToolResult:
+        name, seen = apps.open_app(_str(args, "name", 100), self._owner_text)
+        if seen:
+            return ToolResult(f"{name}: opened", True, f"Done. {name} is open.")
+        return ToolResult(
+            f"{name}: started, but no window was seen",
+            True,
+            f"{name} was started, but no window was seen yet.",
+        )
 
     def _running(self) -> ToolResult:
         apps = activity.running_apps()

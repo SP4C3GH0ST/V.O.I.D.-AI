@@ -1,6 +1,6 @@
 # API surface
 
-## VOID API (Phases 1–5, implemented)
+## VOID API (Phases 1–6, implemented)
 
 Served by `services/api` on `http://127.0.0.1:8765`. The OpenAPI document is generated into [`packages/contracts/openapi.json`](../packages/contracts/openapi.json) and the desktop's TypeScript types into `packages/contracts/src/api.ts` (`npm run contracts`). CI fails if they drift.
 
@@ -52,14 +52,26 @@ Every route except `/healthz` needs `Authorization: Bearer <per-launch token>` a
 | `GET /v1/agent-runs?definition_id=&limit=` | Agent run history, newest first | Phase 5 |
 | `GET /v1/agent-runs/{id}` | One agent run with output, error and usage | Phase 5 |
 | `POST /v1/agent-runs/{id}/cancel` | Cancel a queued or running agent run | Phase 5; 202; also cancelled by `POST /v1/runs/stop-all` |
+| `GET` / `POST /v1/projects` | List plans, or store a validated plan as a draft | Phase 6; 400 for an invalid graph |
+| `POST /v1/projects/demo-report` | Draft the five-step cited report for `{"topic"}` | Phase 6; 201 |
+| `GET` / `PATCH /v1/projects/{id}` | One plan; edit a draft | Phase 6 |
+| `POST /v1/projects/{id}/activate` \| `pause` \| `archive` | Owner lifecycle | Phase 6; 409 on an invalid transition |
+| `POST /v1/projects/{id}/runs` | Start a run | Phase 6; 201; 409 unless active |
+| `GET /v1/project-runs`, `GET /v1/project-runs/{id}` | Runs with steps, files and effects | Phase 6 |
+| `POST /v1/project-runs/{id}/approve/{node_id}` | Decide an approval step `{"approve": true\|false}` | Phase 6; 409 if the step is not waiting |
+| `POST /v1/project-runs/{id}/resume` \| `cancel` | Continue from the last finished step, or cancel | Phase 6 |
+| `GET` / `POST /v1/projects/{id}/schedules` | List or create weekly schedules `{"timezone", "weekday", "hour", "minute", "enabled"}` | Phase 6; weekday 0 is Monday |
+| `POST /v1/project-schedules/{id}/toggle` | Turn a schedule on or off `{"enabled"}` | Phase 6 |
+| `POST /v1/voice/profile/owner` \| `own` | Voice setup: learn the owner's voice, then V.O.I.D.'s own as heard here | Opens the microphone; 409 while muted, busy or stopped; 422 when the voices cannot be told apart |
+| `DELETE /v1/voice/profile` | Forget the owner's voice | |
+| `GET` / `PUT /v1/companion` | Low power, notification settings, and waiting notifications (app and time only) | `{"power": "auto"\|"low"\|"full", "announce", "listen_for_answer"}` |
+| `POST /v1/notices/{id}/reveal` | Read one notification because the owner asked | Audited without contents; 404 when it is gone |
 | `GET /v1/events?since=&conversation_id=&limit=` | Event replay page | `limit` 1–1000 |
 | `GET /v1/events/head` | Latest event `seq` | Desktop starts its stream here |
 | `WS /v1/events?since=` | Replay then live events | Frames `{"type":"event","event":{...}}` and one `{"type":"replay.complete","seq":n}`; unauthorized → HTTP 403 before accept; a subscriber that falls 2,000 events behind is closed with code 1013 and should reconnect with its last `seq` |
 | `POST /v1/system/shutdown` | Graceful stop (used by `dev.ps1`) | Owner only, audited |
 
-Event types: `conversation.user_submitted`, `model.stream.delta` (coalesced every 0.1 s or 400 characters), `model.stream.completed`, `run.state.changed`, `system.degraded`, `system.stopped` (payload `{"cancelled_runs": [...]}`). Phase 3 adds `approval.requested`, `approval.decided`, `tool.executed`, `tool.denied` and `voice.state_changed` (state only — never a transcript). Phase 4 adds `memory.updated`. Phase 5 adds `agent.proposed`, `agent.updated`, `agent.run.started` and `agent.run.finished`; agent events carry the agent run id in the payload because `events.run_id` belongs to chat runs. Events have a global, gap-free `seq`.
-
-Still to come: the projects endpoints in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §5 (Phase 6).
+Event types: `conversation.user_submitted`, `model.stream.delta` (coalesced every 0.1 s or 400 characters), `model.stream.completed`, `run.state.changed`, `system.degraded`, `system.stopped` (payload `{"cancelled_runs": [...]}`). Phase 3 adds `approval.requested`, `approval.decided`, `tool.executed`, `tool.denied` and `voice.state_changed` (state only — never a transcript). Phase 4 adds `memory.updated`. Phase 5 adds `agent.proposed`, `agent.updated`, `agent.run.started` and `agent.run.finished`; agent events carry the agent run id in the payload because `events.run_id` belongs to chat runs. Phase 6 adds `project.*` events. `system.power` reports low power on or off, and `notice.arrived` names an app and a count, never the text. Events have a global, gap-free `seq`.
 
 ## Upstream calls VOID makes (verified against OpenClaw 2026.12.17)
 

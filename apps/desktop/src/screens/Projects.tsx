@@ -1,19 +1,24 @@
-import type { ProjectPlan, ProjectRunRecord } from "@void/contracts";
+import type { ProjectPlan, ProjectRunRecord, ProjectSchedule } from "@void/contracts";
 import { useCallback, useEffect, useState } from "react";
 import type { VoidState } from "../useVoid";
 
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 
 export function Projects({ state }: { state: VoidState }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [plans, setPlans] = useState<ProjectPlan[]>([]);
   const [runs, setRuns] = useState<ProjectRunRecord[]>([]);
+  const [schedules, setSchedules] = useState<ProjectSchedule[]>([]);
   const [topic, setTopic] = useState("solar policy");
 
   const reload = useCallback(async () => {
     const [p, r] = await Promise.all([window.void.listProjects(), window.void.listProjectRuns()]);
-    if (p.ok) setPlans(p.value);
-    else setNotice(p.error);
+    if (p.ok) {
+      setPlans(p.value);
+      const found = await Promise.all(p.value.map((plan) => window.void.listProjectSchedules(plan.id)));
+      setSchedules(found.flatMap((s) => (s.ok ? s.value : [])));
+    } else setNotice(p.error);
     if (r.ok) setRuns(r.value);
     else setNotice(r.error);
   }, []);
@@ -84,9 +89,16 @@ export function Projects({ state }: { state: VoidState }) {
     });
     if (r.ok) {
       setNotice(`Weekly schedule enabled (next run: ${new Date(r.value.next_run_at).toLocaleString()}).`);
+      void reload();
     } else {
       setNotice(r.error);
     }
+  };
+
+  const toggleSchedule = async (scheduleId: string, enabled: boolean) => {
+    const r = await window.void.toggleProjectSchedule(scheduleId, enabled);
+    if (r.ok) void reload();
+    else setNotice(r.error);
   };
 
   return (
@@ -160,6 +172,15 @@ export function Projects({ state }: { state: VoidState }) {
                       {p.name} <span className="muted">v{p.version}</span>
                     </strong>
                     <div className="muted">{p.description}</div>
+                    {schedules
+                      .filter((s) => s.project_id === p.id)
+                      .map((s) => (
+                        <label className="check" key={s.id}>
+                          <input type="checkbox" checked={s.enabled} onChange={(e) => void toggleSchedule(s.id, e.target.checked)} />
+                          Every {DAYS[s.weekday]} at {String(s.hour).padStart(2, "0")}:{String(s.minute).padStart(2, "0")} ({s.timezone})
+                          {s.enabled ? `, next ${new Date(s.next_run_at).toLocaleString()}` : ", off"}
+                        </label>
+                      ))}
                   </td>
                   <td>
                     <span className={`run-chip ${p.status}`}>{p.status}</span>
@@ -187,14 +208,16 @@ export function Projects({ state }: { state: VoidState }) {
                           >
                             Run now
                           </button>
-                          <button
-                            type="button"
-                            className="ghost small"
-                            aria-label={`Schedule weekly ${p.name}`}
-                            onClick={() => void addWeeklySchedule(p.id)}
-                          >
-                            Schedule weekly
-                          </button>
+                          {!schedules.some((s) => s.project_id === p.id) && (
+                            <button
+                              type="button"
+                              className="ghost small"
+                              aria-label={`Schedule weekly ${p.name}`}
+                              onClick={() => void addWeeklySchedule(p.id)}
+                            >
+                              Schedule weekly
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="ghost small"

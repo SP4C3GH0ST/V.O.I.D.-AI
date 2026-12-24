@@ -62,6 +62,8 @@ class ProjectService:
         self._worker_id = worker_id or f"worker-{uuid4().hex[:8]}"
         self._tasks: dict[UUID, asyncio.Task[None]] = {}
         self._scheduler_task: asyncio.Task[None] | None = None
+        self._stopping = False
+        self._lease_lost: set[UUID] = set()
 
     @property
     def worker_id(self) -> str:
@@ -76,6 +78,8 @@ class ProjectService:
             self._scheduler_task = asyncio.create_task(self._scheduler_loop(), name="project-scheduler")
 
     async def shutdown(self) -> None:
+        """Stop working. Unfinished runs keep their state and go on when V.O.I.D. starts again."""
+        self._stopping = True
         if self._scheduler_task is not None:
             self._scheduler_task.cancel()
             await asyncio.gather(self._scheduler_task, return_exceptions=True)
@@ -206,10 +210,11 @@ class ProjectService:
             self._spawn(run_id, principal_id)
         return updated
 
-    async def reclaim_on_startup(self) -> int:
-        """Resume any unfinished project runs whose worker lease expired (restart recovery)."""
+    async def reclaim(self) -> int:
+        """Resume unfinished runs that no worker holds: after a restart, or when a worker died."""
         async with self._writer.sm() as s:
-            reclaimable = await project_repo.list_reclaimable_runs(s)
+            found = await project_repo.list_reclaimable_runs(s)
+        reclaimable = [run for run in found if run.id not in self._tasks]
         for run in reclaimable:
             self._spawn(run.id, run.principal_id)
         return len(reclaimable)
@@ -252,6 +257,7 @@ class ProjectService:
         while True:
             try:
                 await asyncio.sleep(SCHEDULER_POLL_S)
+                await self.reclaim()
                 await self.tick_schedules()
             except asyncio.CancelledError:
                 raise
@@ -259,12 +265,32 @@ class ProjectService:
                 log.exception("project scheduler tick failed")
 
     def _spawn(self, run_id: UUID, principal_id: str) -> None:
+        if self._stopping:
+            return
         existing = self._tasks.get(run_id)
         if existing is not None and not existing.done():
             return
         task = asyncio.create_task(self._execute(run_id, principal_id), name=f"project-run-{run_id}")
         self._tasks[run_id] = task
         task.add_done_callback(lambda _: self._tasks.pop(run_id, None))
+
+    async def _keep_lease(self, run_id: UUID, work: asyncio.Task[None]) -> None:
+        """A step can take minutes, far longer than a lease. If another worker has the run, stop this one."""
+        while True:
+            await asyncio.sleep(LEASE_SECONDS / 3)
+            try:
+                async with self._writer.sm.begin() as s:
+                    held = await project_repo.acquire_lease(
+                        s, run_id=run_id, worker_id=self._worker_id, lease_seconds=LEASE_SECONDS
+                    )
+            except Exception:
+                log.exception("lease of project run %s not renewed; trying again", run_id)
+                continue
+            if not held:
+                log.warning("project run %s is no longer ours", run_id)
+                self._lease_lost.add(run_id)
+                work.cancel()
+                return
 
     async def _execute(self, run_id: UUID, principal_id: str) -> None:
         # Acquire PostgreSQL worker lease
@@ -275,6 +301,9 @@ class ProjectService:
         if not leased:
             return
 
+        work = asyncio.current_task()
+        assert work is not None
+        lease = asyncio.create_task(self._keep_lease(run_id, work), name=f"project-lease-{run_id}")
         try:
             async with self._writer.sm() as s:
                 run = await project_repo.get_project_run(s, principal_id=principal_id, run_id=run_id)
@@ -323,7 +352,8 @@ class ProjectService:
                     run_id=run_id,
                     node=node,
                     upstream_context=upstream,
-                    prior_attempts=cp.attempts if cp else 0,
+                    # An attempt cut off by a restart did not fail, so it does not count.
+                    prior_attempts=(cp.attempts - (cp.status is NodeStatus.RUNNING)) if cp else 0,
                 )
                 if err is not None:
                     await self._finish_run(run_id, NodeStatus.FAILED, error=f"node {node.id}: {err}")
@@ -338,12 +368,15 @@ class ProjectService:
 
             await self._finish_run(run_id, NodeStatus.SUCCEEDED)
         except asyncio.CancelledError:
-            await asyncio.shield(self._finish_run(run_id, NodeStatus.CANCELLED, error="cancelled"))
+            if not self._stopping and run_id not in self._lease_lost:
+                await asyncio.shield(self._finish_run(run_id, NodeStatus.CANCELLED, error="cancelled"))
             raise
         except Exception:
             log.exception("project run %s crashed", run_id)
             await self._finish_run(run_id, NodeStatus.FAILED, error="internal error")
         finally:
+            lease.cancel()
+            self._lease_lost.discard(run_id)
             async with self._writer.sm.begin() as s:
                 await project_repo.release_lease(s, run_id=run_id, worker_id=self._worker_id)
 

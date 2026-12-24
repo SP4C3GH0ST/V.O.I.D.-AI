@@ -13,7 +13,7 @@
 
 System Python 3.14 is untouched; project code uses uv-managed Python.
 
-## Running V.O.I.D. (Phase 1)
+## Running V.O.I.D.
 
 All commands run from the repository root in Windows PowerShell. `-ExecutionPolicy RemoteSigned` applies to that one process only.
 
@@ -40,7 +40,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\test.ps1 -Li
 cd apps\desktop; $env:VOID_LIVE = '1'; npx playwright test t22; Remove-Item Env:VOID_LIVE
 ```
 
-## Using the desktop (Phase 2)
+## Using the desktop
 
 - **Stop:** the red Stop button in the top bar, **Ctrl+Shift+S** anywhere in the window, or "Stop all runs" in the tray menu cancels every active run. The core shows STOPPED for a few seconds.
 - **Neural core states:** IDLE (slow sway), QUEUED (pulses between API and database), EXECUTING (pulses along the routes in use; one orbiting light per active run, listed under the brain), ERROR (red), STOPPED (grey, almost still), DISCONNECTED (grey; the API or event stream is down). Listening, speaking and approval states arrive with voice and approvals in Phase 3.
@@ -60,18 +60,44 @@ What `dev.ps1` does, in order:
 6. Opens the desktop window with the token in its environment.
 7. When the window closes (or Ctrl+C), asks the API to shut down gracefully (20 s), then force-stops it. The gateway exits with the API.
 
-Ollama must already be running (tray app) with `gemma4:12b` pulled.
+Ollama is started if it is not running. `gemma4:12b`, `qwen3:8b` and `qwen3:14b` must have been pulled.
 
-## Using voice and tools (Phase 3)
+## Using voice and tools
 
 - **Tools screen:** the fixed registry — List windows and Read a public page (read-only, no approval), Open a note in Notepad and Write a spreadsheet (approval), Screenshot (approval; whole screen). For an approval-gated action: Preview → read the exact preview and hash → Approve → Execute. The green "Verified" line plus the outcome JSON is a checked postcondition, not a guess. Files are written inside the VOID workspace (`<data_dir>\workspace`, i.e. `%LOCALAPPDATA%\VOID\workspace` on this PC unless `workspace_root` is configured); editing arbitrary existing files is deliberately not offered.
 - **Approvals screen:** every preview created, with risk, status (pending/approved/denied/consumed/revoked/expired) and expiry time. Approve or deny pending ones; revoke approved ones before they run. Approvals expire after five minutes and work once. Changing the arguments after approval invalidates it — that is the tamper defence (T17) working as designed.
-- **Voice:** the voice button starts a conversation: talk, pause, and V.O.I.D. acts and answers aloud, then listens again. Say goodbye, press End, or stay silent for 20 seconds to finish; Interrupt cuts a reply short and listens at once. The microphone button only dictates into the message box. Mute turns microphone and speech off. Install the natural voice with `scripts\setup_voice.py`. The face button on the brain tile, or Settings → Appearance → Show, switches between the brain and the face.
+- **Voice:** the voice button starts a conversation: talk, pause, and V.O.I.D. acts and answers aloud, then listens again. Say goodbye, press End, or stay silent for three minutes to finish; Interrupt cuts a reply short and listens at once. The microphone button only dictates into the message box. Mute turns microphone and speech off. Install the natural voice with `scripts\setup_voice.py`. The face button on the brain tile, or Settings → Appearance → Show, switches between the brain and the face.
 - **Settings → Voice:** transcription engine and microphone status, current voice state, and the mute checkbox. The whisper model files live on `E:\ollama-models\whisper` on this PC (`asr_model_root` setting).
-- **If V.O.I.D. answers itself:** look in `%LOCALAPPDATA%\VOID\logs` for lines with `after echo removal`. They give the level before and after and the measured delay of the speaker. Less than 15 dB of difference means the echo is not being found.
+- **If V.O.I.D. answers itself:** it should not be able to, because it does not listen while it speaks. Please keep the log: look in `%LOCALAPPDATA%\VOID\logs` for lines with `after echo removal`. They give the level before and after and the measured delay of the speaker. Less than 15 dB of difference means the echo is not being found.
 - **Test account for broader desktop control:** UFO-style automation stays disabled until it can run in the separate standard account. The owner creates it once, elevated: `powershell -ExecutionPolicy RemoteSigned -File scripts\setup-test-account.ps1` (prompts for a password; the script stores nothing). Remove it later with `Remove-LocalUser -Name voidtest` in an elevated shell.
 
-## Troubleshooting (Phase 1)
+## Teaching V.O.I.D. your voice
+
+Settings → Voice → **Start voice setup (1 minute)**. Sit where you usually sit, at your usual volume. Read the text aloud, then stay quiet while V.O.I.D. speaks. Repeat it after moving the microphone or speaker, or after changing either.
+
+- **Before setup:** V.O.I.D. does not listen while it talks. Press Interrupt to cut in.
+- **After setup:** talk over it and it stops. Other voices, a television, and its own voice are ignored.
+- **"The voices cannot be told apart":** move the microphone away from the speaker or lower the volume, then try again. Nothing is saved.
+- **It ignores you:** run the setup again, or choose "Forget my voice".
+
+## Gaming and notifications
+
+Settings → **Gaming and notifications**.
+
+- **Low power, Automatic:** turns on when other programs use more than 35% of the graphics card for 8 seconds, or a full-screen game starts. It turns off after 45 seconds below 15%. The top bar shows "Low power". Measured: graphics memory in use fell from 10.4 GB to 0.9 GB. `qwen3:8b` takes about 6 GB while it answers and for a minute after.
+- **Slow first answers:** the models are on a USB hard drive (`E:`). The first load after starting the PC takes over a minute; later ones take seconds because Windows keeps the file in memory. Moving `OLLAMA_MODELS` to the SSD would fix it.
+- **Notifications:** V.O.I.D. says "Sir, you have a message on WhatsApp. Shall I tell you who it is from?" and listens for up to 8 seconds. Yes gives the name, a second yes the text. You can also press Show on the card, or ask "any notifications?". Messages that arrived before V.O.I.D. started are listed but not announced.
+- **Nothing is announced:** check that voice is not muted and that Windows allows access (Windows Settings → Privacy & security → Notifications). An app that does not use Windows notifications cannot be seen.
+
+## Projects
+
+Projects → enter a topic → Create → Activate → Run now. The run waits at the approval step until you decide. The report is saved in the workspace under `projects\`. "Schedule weekly" runs it every Monday at 09:00; the checkbox under the project turns that off. Closing V.O.I.D. does not cancel a run: it goes on at the next start.
+
+## Backups
+
+`powershell -NoProfile -ExecutionPolicy RemoteSigned -File scripts\backup-db.ps1` writes a dump to `%LOCALAPPDATA%\VOID\backups` and removes those older than 14 days. It is not automatic. Restoring one has not been tested.
+
+## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
@@ -86,7 +112,7 @@ Ollama must already be running (tray app) with `gemma4:12b` pulled.
 | Core looks dim | Intensity set low or amber palette on a dim monitor | Settings → Visual intensity |
 | UI harness fails while you use the PC | Its windows are visible and real; clicks or covering them change the result | Rerun without touching the windows |
 
-## Logs and runtime data (Phase 1)
+## Logs and runtime data
 
 | Data | Location | In Git |
 |---|---|---|

@@ -1,14 +1,29 @@
-# Phase 6 acceptance: process factory and durable background projects
+# Phase 6 acceptance: background projects
 
-Verified on 24 Dec 2026: ruff lint/format clean; mypy strict clean (80 files); pytest 181 passed / 1 skipped; desktop build, TypeScript, and vitest 40/40 clean; Playwright `e2e/projects.spec.ts` passed (including axe accessibility checks). Live voice/chat NOT RUN this phase (voice/chat runtime unchanged).
+**Status: built and pushed; the gate has not fully passed.** T19 and T24 were not run, and T08, T10 and T21 are partial.
 
-Spec reference: `VOID_BUILD_SPEC.md` Phase 6 (validated DAG plans, task state machine, PostgreSQL worker leases, durable checkpoints, separate effect ledger, approval interrupts, single durable scheduler, restart recovery).
+**Correction, 24 December 2026:** the first version of this page gave several tests the wrong numbers: crash recovery was listed as T19, uncertain effects as T21 and the scheduler as T24. That made the phase look complete. The numbers below follow `VOID_BUILD_SPEC.md` §8.2.
 
-| Criterion | Evidence | Result |
+Test run: ruff, mypy, pytest 216 passed / 1 skipped, desktop build, TypeScript, vitest 40, UI harness 26 passed.
+
+| Test | Evidence | Result |
 |---|---|---|
-| Validated DAG + cycle/secret rejection | `tests/test_project_dag.py` (`validate_dag`, topological order, cycle/self-loop/unknown-node/secret rejection) | PASS |
-| T08–T10 — multi-agent cited report with owner approval interrupt & real artifact | `tests/integration/test_phase6_projects.py::test_demo_report_approval_interrupt_artifact_and_effect_ledger` + `apps/desktop/e2e/projects.spec.ts` | PASS |
-| T19 — kill/restart recovery from confirmed checkpoint | `test_crash_recovery_resumes_from_checkpoint_without_rerun_or_double_send`: expired worker lease reclaimed on startup; completed `research` checkpoint NOT re-executed (`attempts == 1`, saved output preserved) | PASS |
-| T21 — effect ledger prevents double sends & never auto-retries uncertain effects | `test_uncertain_effect_never_auto_retries`: `UNCERTAIN` effect fails closed on resume with no retry and no duplicate artifact | PASS |
-| T24 — single durable scheduler with DST/timezones & overlap prevention | `test_next_weekly_run_handles_dst_and_invalid_timezone` (spring-forward EDT verified) + `test_scheduler_prevents_overlapping_runs` | PASS |
-| Live-model end-to-end cited report quality | Tested with labelled fixture runtime in integration/e2e; live Ollama multi-step report quality NOT RUN | NOT RUN |
+| T08 graph | `tests/test_project_dag.py`: order, cycles, unknown steps, secrets. `test_demo_report_approval_interrupt_artifact_and_effect_ledger`: five steps with the owner's approval and a real file. Steps run one at a time, so no parallel research | PARTIAL |
+| T09 crash recovery | `test_crash_recovery_resumes_from_checkpoint_without_rerun_or_double_send`: the finished step is not repeated. `test_closing_void_keeps_a_run_which_goes_on_at_the_next_start`. `test_a_long_step_keeps_its_lease_and_a_dead_worker_is_replaced_while_running`. The worker's death is simulated in the database; the process itself was not killed | PASS, simulated |
+| T10 uncertain effect | `test_uncertain_effect_never_auto_retries`: the run stops and nothing is repeated. The owner cannot yet resolve it in the app | PARTIAL |
+| T19 cited report | Only with the labelled test model | NOT RUN |
+| T21 schedules | `test_next_weekly_run_handles_dst_and_invalid_timezone`, `test_scheduler_prevents_overlapping_runs`, `test_a_schedule_can_be_listed_and_turned_off`; UI harness `projects.spec.ts`. A restart at the moment a run starts is not tested | PARTIAL |
+| T24 backup restore | `scripts/backup-db.ps1` writes backups; no restore was tried | NOT RUN |
+
+## Faults fixed after the first version
+
+- Closing V.O.I.D. marked running projects as cancelled. They now keep their state and go on at the next start.
+- Abandoned runs were found only at startup. They are now looked for every 15 seconds.
+- The 30-second lease was not renewed during a step, which can take 5 minutes. It is now renewed every 10 seconds, and a worker that has lost its lease stops.
+- A step cut off by a restart counted as a failed attempt. It no longer does.
+- Weekly schedules could be created in the app but not seen or turned off. The Projects screen now does both.
+
+## Still open
+
+- `agent_id` on a step and `autostart` on a project are stored but have no effect.
+- LangGraph is not used, although the spec names it: [ADR-002](../adr/ADR-002-own-loop-and-executor.md).

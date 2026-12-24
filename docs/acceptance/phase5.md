@@ -4,6 +4,8 @@ Gate: `scripts\test.ps1 -Ui` — all green on 24 Dec 2026 (ruff; mypy strict, 74
 
 Spec reference: `VOID_BUILD_SPEC.md` Phase 5 (factory, versioned definitions, approvals, lifecycle, run registry, child limits; no arbitrary code creation).
 
+**Note, 24 December 2026:** the test numbers in this table do not match the spec's list. T07 is a specialist surviving a restart, T11 is stopping, and T18 is limits. For the correct results per test see [`ROADMAP.md`](../ROADMAP.md#acceptance-tests).
+
 | Criterion | Evidence | Result |
 |---|---|---|
 | T06 — create a solar policy researcher and reviewer | `POST /v1/agents/trio` and the Agents screen create **Solar policy Researcher**, **Solar policy Writer**, **Solar policy Reviewer** as drafts (`test_trio_draft_approve_run_pause`; UI harness `agents.spec.ts`) | PASS |

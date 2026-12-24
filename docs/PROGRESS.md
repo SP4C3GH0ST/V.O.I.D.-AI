@@ -1,5 +1,23 @@
 # Progress log
 
+**Current state:** Phases 0 to 6 pushed, Phase 7 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+
+## Only the owner is heard; low power; private notifications (24 Dec 2026)
+
+**Status:** implemented and gated. Also opens named Start-menu apps and HTTPS sites (`open_app` / `open_website`). **NOT RUN:** voice setup on the owner's own microphone and speaker, a real game, and a real incoming WhatsApp message.
+
+**Correction:** the echo removal below did not work in the owner's room. V.O.I.D. went on answering itself. The simulated room used to test it was too kind: it did not reproduce a distorting speaker right beside the microphone. All five "interruptions" in the event log were V.O.I.D.'s own garbled voice, which passed the comparison of words. The promised log line never appeared either, because it was written only when a reply finished.
+
+- **Listening:** the microphone is ignored while V.O.I.D. speaks, unless the voice setup has been done. With it, only the owner's voice counts. See "Whose voice is it" in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+- **Spoken replies use the default model.** The owner's slow conversation (105 s for the first answer) ran on `qwen3:14b`, chosen as Deep, and was read from a USB hard drive.
+- **Low power:** `qwen3:8b` answers while a game or editor needs the GPU. The Qwen models had not been removed.
+- **Notifications:** only the app is named until the owner says yes.
+- **Running programs:** V.O.I.D. can list them and say what uses the GPU.
+- **Phase 6 faults fixed:** see [`acceptance/phase6.md`](acceptance/phase6.md).
+- **Documentation:** README, roadmap with every acceptance test, security up to Phase 6 and beyond, API, operations, architecture, ADR-002. The Phase 5 and 6 evidence pages had wrong test numbers, now corrected or marked.
+- **Gate:** ruff, mypy, pytest 216 passed / 1 skipped, build, TypeScript, vitest 40, UI harness 26 passed. Live, with a much more distorted echo than before: tasks and web 3/3; talking over a reply with a voice profile; a spoken request; a story told aloud for about six minutes without V.O.I.D. answering itself. The live tests ran before the Phase 6 fixes, which do not touch voice or chat.
+- **Low-power switch on the real GPU:** 10.4 GB in use before, 0.9 GB after; the small model answered; the main model came back.
+
 ## Hearing, answers and a new default model (24 Dec 2026)
 
 **Status:** implemented and gated. **NOT RUN:** the owner's own microphone and Bluetooth speaker. All echo figures below come from a simulated room.

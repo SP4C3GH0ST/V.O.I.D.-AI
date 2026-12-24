@@ -15,7 +15,7 @@ from void.domain.models import AgentLifecycle
 from void.memory import looks_like_secret
 from void.runtime.toolbox import SPECS
 
-KNOWN_TOOLS: frozenset[str] = frozenset(SPECS) - {"check_notifications"}
+KNOWN_TOOLS: frozenset[str] = frozenset(SPECS) - {"check_notifications", "open_app", "open_website"}
 """Private notifications are for the owner's own chat, never for a specialist."""
 READ_ONLY_TOOLS: frozenset[str] = frozenset({"web_search", "news_search", "read_article", "read_page"})
 

@@ -1,9 +1,9 @@
 # ruff: noqa: F811  (the imported `api` fixture intentionally shares its name with test parameters)
-"""Phase 6 gates over real HTTP against PostgreSQL: T08-T10, T19, T21, T24.
+"""Phase 6 gates over real HTTP against PostgreSQL: T08, T09, T10 and T21.
 
 Verifies:
 - Multi-agent cited report DAG with owner approval interrupt -> real workspace artifact + effect ledger
-- Kill/restart recovery: expired worker lease is reclaimed and resumed from last confirmed checkpoint
+- Crash and restart recovery: an expired worker lease is reclaimed and resumed from last confirmed checkpoint
   without re-running completed nodes or double-sending effects
 - Uncertain external side effects are NEVER auto-retried
 - Single durable scheduler prevents overlapping runs
@@ -13,17 +13,22 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import AsyncIterator
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
 
 import pytest
 from sqlalchemy import update
 
+import services.api.project_service as project_service
+from services.api.project_service import ProjectService
 from tests.integration.test_api import Api, api  # noqa: F401
 from void.domain.models import EffectStatus, NodeStatus, utcnow
 from void.persistence import project_repo
 from void.persistence.tables import ProjectCheckpointRow, ProjectRunRow
+from void.runtime.base import Completed
 
 pytestmark = pytest.mark.integration
 
@@ -112,7 +117,7 @@ async def test_crash_recovery_resumes_from_checkpoint_without_rerun_or_double_se
         )
 
     # Startup reclaim picks up the expired-lease run and resumes from `review`
-    reclaimed = await st.projects.reclaim_on_startup()
+    reclaimed = await st.projects.reclaim()
     assert reclaimed >= 1
 
     paused = await _wait_status(api, str(run.id), ("waiting_approval",))
@@ -183,3 +188,95 @@ async def test_scheduler_prevents_overlapping_runs(api: Api) -> None:
         )
     started2 = await st.projects.tick_schedules(now=utcnow())
     assert started2 == []
+
+
+class _Steps:
+    """A model whose steps take as long as the test wants."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+        self.started = asyncio.Event()
+
+    async def stream(self, **_: Any) -> AsyncIterator[Completed]:
+        self.started.set()
+        await asyncio.sleep(self.seconds)
+        yield Completed("done")
+
+
+async def _active_plan(api: Api, topic: str) -> Any:
+    r = await api.http.post("/v1/projects/demo-report", json={"topic": topic})
+    plan_id = str(r.json()["id"])
+    assert (await api.http.post(f"/v1/projects/{plan_id}/activate")).status_code == 200
+    async with api.app.state.void.sm() as s:
+        return await project_repo.get_plan(s, principal_id="owner", project_id=UUID(plan_id))
+
+
+def _worker(api: Api, steps: _Steps, path: Path) -> ProjectService:
+    writer = api.app.state.void.projects._writer
+    return ProjectService(writer, cast(Any, steps), default_model="ollama/test", workspace_dir=path)
+
+
+async def test_closing_void_keeps_a_run_which_goes_on_at_the_next_start(api: Api, tmp_path: Path) -> None:
+    slow = _Steps(60)
+    before = _worker(api, slow, tmp_path)
+    run = await before.start_run(principal_id="owner", plan=await _active_plan(api, "tidal power"))
+    await asyncio.wait_for(slow.started.wait(), 10)
+    await before.shutdown()
+    kept = (await api.http.get(f"/v1/project-runs/{run.id}")).json()
+    assert kept["status"] == "running" and kept["error"] is None
+
+    after = _worker(api, _Steps(0), tmp_path)
+    try:
+        assert await after.reclaim() == 1
+        paused = await _wait_status(api, str(run.id), ("waiting_approval",))
+        by_node = {n["node_id"]: n for n in paused["node_states"]}
+        # The step that was cut off is done again, and that is not counted as a failed attempt.
+        assert by_node["research"]["status"] == "succeeded" and by_node["research"]["attempts"] == 1
+    finally:
+        await after.shutdown()
+
+
+async def test_a_long_step_keeps_its_lease_and_a_dead_worker_is_replaced_while_running(
+    api: Api, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(project_service, "LEASE_SECONDS", 1)
+    monkeypatch.setattr(project_service, "SCHEDULER_POLL_S", 0.1)
+    st = api.app.state.void
+    slow = _Steps(60)
+    first = _worker(api, slow, tmp_path)
+    second = _worker(api, _Steps(0), tmp_path)
+    try:
+        run = await first.start_run(principal_id="owner", plan=await _active_plan(api, "wave power"))
+        await asyncio.wait_for(slow.started.wait(), 10)
+        await asyncio.sleep(2.5)
+        assert await second.reclaim() == 0, "the run was still being worked on"
+
+        # Another worker takes the run over: the first lets go without calling it cancelled.
+        async with st.sm.begin() as s:
+            await s.execute(
+                update(ProjectRunRow)
+                .where(ProjectRunRow.id == run.id)
+                .values(lease_owner="dead-worker", lease_expires_at=utcnow() + timedelta(seconds=1.5))
+            )
+        for _ in range(100):
+            if first.active == 0:
+                break
+            await asyncio.sleep(0.02)
+        assert first.active == 0
+        # That one dies too. The running scheduler finds the run without a restart.
+        second.start_scheduler()
+        await _wait_status(api, str(run.id), ("waiting_approval",))
+    finally:
+        await first.shutdown()
+        await second.shutdown()
+
+
+async def test_a_schedule_can_be_listed_and_turned_off(api: Api) -> None:
+    plan = await _active_plan(api, "monthly grid")
+    path = f"/v1/projects/{plan.id}/schedules"
+    body = {"timezone": "UTC", "weekday": 0, "hour": 9, "minute": 0, "enabled": True}
+    made = (await api.http.post(path, json=body)).json()
+    off = await api.http.post(f"/v1/project-schedules/{made['id']}/toggle", json={"enabled": False})
+    assert off.status_code == 200, off.text
+    assert [(s["id"], s["enabled"]) for s in (await api.http.get(path)).json()] == [(made["id"], False)]
+    assert await api.app.state.void.projects.tick_schedules(now=utcnow() + timedelta(days=8)) == []

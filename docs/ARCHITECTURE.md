@@ -1,24 +1,28 @@
 # V.O.I.D. architecture
 
-V.O.I.D. (Virtual Orchestration Intelligence Daemon) is a local-first Windows personal intelligence environment. This document is the Phase 0 baseline; [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) is the full contract and [ADR-001](adr/ADR-001-runtime.md) records the runtime decision.
+V.O.I.D. (Virtual Orchestration Intelligence Daemon) is a local-first Windows personal intelligence environment. This page describes the system as built up to Phase 6. [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) is the full plan; [ADR-001](adr/ADR-001-runtime.md) and [ADR-002](adr/ADR-002-own-loop-and-executor.md) record the main decisions.
 
 ## Components
 
 ```mermaid
 flowchart TD
-  U[Owner: text, voice, phone] --> UI[Electron desktop + mobile PWA]
+  U[Owner: text, voice] --> UI[Electron desktop]
   UI -->|typed IPC / authenticated API| API[VOID FastAPI, loopback]
   API --> DB[(PostgreSQL + pgvector)]
-  API --> W[VOID worker + scheduler]
-  W --> G[LangGraph task graphs]
-  G --> R[AgentRuntime interface]
-  R -->|HTTP now, WS later| OC[OpenClaw gateway 2026.12.17, child process]
-  OC --> OL[Ollama 0.40.25, gemma4:12b default]
-  R -. fallback adapter .-> OL
-  G --> P[Policy broker: permissions, approvals, budgets, audit]
-  P --> T[Typed VOID tools]
-  P --> WB[Windows bridge, narrow allowlist]
-  P -. disabled .-> UFO[UFO executor, isolated desktop only]
+  API --> P[Policy broker: permissions, approvals, audit]
+  API --> W[Project worker + scheduler]
+  API --> AG[Specialist agents]
+  API --> V[Voice: echo removal, recognition, speech, owner's voiceprint]
+  API --> C[Companion: low power, notifications]
+  W --> R[AssistantRuntime: V.O.I.D.'s own tool loop]
+  AG --> R
+  API --> R
+  R --> OL[Ollama: gemma4:12b, qwen3:8b in low power, qwen3:14b for Deep]
+  R --> T[Toolbox: files, web, screenshot, places, running apps]
+  R -. optional, no tools .-> OC[OpenClaw gateway]
+  C --> WIN[Windows: GPU counters, notification centre]
+  PH[Phone, Phase 8] -. not built .-> API
+  SB[Sandboxed tools, Phase 7] -. not built .-> T
   API --> EV[Sequenced event stream] --> UI
 ```
 
@@ -27,11 +31,11 @@ flowchart TD
 | Concern | Owner | Notes |
 |---|---|---|
 | Projects, tasks, agent definitions, approvals, audit, memory | VOID (PostgreSQL) | Canonical store |
-| Model sessions | OpenClaw | Session key `void-conv-<conversation id>`; OpenClaw holds the model-side transcript |
+| Model sessions | VOID | The history is rebuilt from events for each message. Only with the optional OpenClaw runtime does OpenClaw hold a transcript |
 | Conversation display history | VOID (`events` table) | User and assistant text are stored as sequenced events so the desktop can replay after reconnect; audit records never contain message text |
 | Delegation and worker creation | VOID orchestrator | Model-driven `sessions_spawn` is denied (ADR-001) |
 | Host side effects (files, apps, network) | VOID policy broker + typed tools | OpenClaw host tools are denied |
-| Model inference | Ollama via OpenClaw; direct Ollama as fallback | One heavy local generation at a time |
+| Model inference | Ollama, called directly (ADR-002) | One heavy local generation at a time |
 | Rendering | Electron renderer (React Three Fiber) | Unprivileged; no gateway token |
 
 ## Trust boundaries
@@ -52,14 +56,15 @@ flowchart TD
 
 Default policy since 24 Dec 2026: gemma4:12b at 32K context (about 11.9 GiB in use together with speech recognition and the desktop); qwen3:14b only on request, with reduced context or the renderer in low-power mode.
 
-## Repository layout (Phase 1)
+## Repository layout
 
 | Path | Contents |
 |---|---|
 | `void/` | Python core: settings, domain models, secrets, security (path resolver, policy broker), persistence, runtimes, Windows job object |
-| `void/control/` | Phase 3 tool registry, approval binding, Windows/web adapters (no shell) |
-| `void/voice/` | Local speech: Kokoro or Windows TTS, whisper ASR, end-of-speech detection, mouth shapes from audio |
-| `services/api/` | FastAPI app, run manager, event bus, OpenAPI export |
+| `void/control/` | Tool registry, approval binding, Windows and web adapters (no shell), what the PC is busy with, notifications |
+| `void/voice/` | Local speech: Kokoro or Windows TTS, whisper ASR, echo removal, voiceprints, end-of-speech detection, mouth shapes from audio |
+| `void/agents/`, `void/projects/` | Validation of agent definitions and project graphs |
+| `services/api/` | FastAPI app, run manager, agents, projects, companion, voice, event bus, OpenAPI export |
 | `migrations/` | Alembic migrations (async) |
 | `packages/contracts/` | TypeScript types generated from the API's OpenAPI document |
 | `apps/desktop/` | Electron main + preload, React renderer |
@@ -94,3 +99,20 @@ Default policy since 24 Dec 2026: gemma4:12b at 32K context (about 11.9 GiB in u
 - **Voice is local.** Local Kokoro speech (`bm_george`, Windows voices as fallback) and faster-whisper `large-v3-turbo`, on the GPU when Ollama's CUDA libraries can be used, otherwise the CPU. `RunManager` feeds a spoken run's text to `VoiceService` as it streams; `tts.py` cuts it into sentences and prepares the next one while the current one plays. Recognition runs on a single dedicated thread, because a GPU model loaded on one thread and used on another crashes the process at exit. `voice.mouth` events carry mouth shapes measured from each sentence's audio and the time it becomes audible; the desktop face plays them back. Voice events never contain text; audit records character counts. The microphone passes through `EchoPath` (`echo.py`), which removes what the speaker is playing before anything listens to it.
 - **Brain states.** Approval, speaking and listening join the Phase 2 priority order (disconnected > stopped-hold > approval > error > speaking > executing > planning > listening > idle); `routes.ts` maps `approval.*`, `tool.*` and `voice.state_changed` events to pulses on the real routes (API↔Database for approvals, API↔Gateway/Model for voice), with no new hubs.
 - **Workspace and models.** Tool writes land in `workspace_dir` (the `workspace_root` setting, else `<data_dir>/workspace` — `%LOCALAPPDATA%\VOID\workspace` on this PC), created at API start. The ASR model root defaults to `E:\ollama-models\whisper` here, falling back to `<data_dir>/models/whisper`.
+
+## Phase 4 to 6 decisions
+
+- **Memory:** one PostgreSQL store with pgvector. Scopes are separate unless the owner grants sharing.
+- **Agents:** definitions are data, never code, and cannot change once stored. V.O.I.D. starts their runs; the model cannot.
+- **Projects:** each finished step is stored, so a run goes on from there. Leases stop two workers from doing the same run. The effect ledger is separate from the steps, because "the step ended" and "the effect happened" are different facts.
+
+## Whose voice is it
+
+Echo removal alone failed in the owner's room: his microphone stands beside a loud Bluetooth speaker, and what was left was garbled enough to pass as someone else's words. So the question is now who is speaking, not what was said.
+
+- **Without a profile** the microphone is ignored while V.O.I.D. speaks. This cannot fail, but the owner has to press Interrupt.
+- **With a profile** each piece of sound is compared with two voiceprints: the owner's, and V.O.I.D.'s own as this microphone hears it. An interruption needs two agreeing looks. A CAM++ model does it on the processor in about 21 ms.
+
+## Low power
+
+`GpuMeter` reads Windows' own counters per process, leaving out V.O.I.D. and Ollama. On a switch the models leave the GPU at once and `qwen3:8b` is read from the disk into ordinary memory without using the GPU. Measured: 4.7 s to the first word instead of 83 s. Speech recognition moves to `small.en` on the processor, about 1.3 s a sentence.

@@ -1,5 +1,7 @@
 # Security baseline
 
+Covers everything pushed so far: **Phases 1 to 6**, plus voice recognition of the owner, low power and notifications. Phase 7 (sandboxed tools) and Phase 8 (phone access) are not built, so nothing here covers them. Status of all phases: [`ROADMAP.md`](ROADMAP.md).
+
 Normative rules are in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §8. This file records what is enforced today and the known gaps.
 
 ## Enforced since Phase 1
@@ -62,13 +64,39 @@ Normative rules are in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §8. This f
 | Bounded execution | Every run has a timeout, a step cap and a tool allowlist enforced inside the toolbox (a disallowed tool is neither offered to the model nor executed if requested anyway). Memory injection is limited to the definition's scopes, capped, and labelled as quoted data, not instructions. In `local_only`, cloud models are refused for agent runs with no fallback. The OpenClaw runtime refuses restricted runs outright (fail closed). One attempt per run — no silent retries | `test_trio_draft_approve_run_pause`; runtime restriction tests in the Phase 5 suites |
 | Model self-provisioning denied | The model cannot create or start agents (ADR-001). Runs are created by VOID's API from owner-approved definitions only | Draft-run 409 in `test_trio_draft_approve_run_pause` |
 
+## Added in Phase 6
+
+| Control | Setting | Verified by |
+|---|---|---|
+| Validated plans | A project is a graph of four fixed kinds of step: agent, approval, file, note. Cycles, unknown steps, too many retries and prompts containing secrets are rejected before storage. No step can contain code | `tests/test_project_dag.py` |
+| Owner's approval | A project runs only after the owner activates it, and stops at each approval step until the owner decides | `test_demo_report_approval_interrupt_artifact_and_effect_ledger` |
+| Read-only research | Agent steps get four reading tools only: web search, news, Wikipedia, web pages | `services/api/project_service.py`, code review |
+| One worker per run | PostgreSQL leases, renewed while a step runs; a worker that lost its lease stops | `test_a_long_step_keeps_its_lease_and_a_dead_worker_is_replaced_while_running` |
+| No repeated effects | Each effect has a unique key. A confirmed one is not repeated; an uncertain one stops the run | `test_uncertain_effect_never_auto_retries` |
+| Agents cannot exceed their tools | Tools outside the definition's list are neither offered to the model nor run if it asks | `test_an_agent_cannot_use_a_tool_outside_its_allowlist` |
+
+## Added after Phase 6: the owner's voice, running programs, notifications
+
+| Control | Setting | Verified by |
+|---|---|---|
+| Not hearing itself | Without voice setup, microphone sound is thrown away while V.O.I.D. speaks and for 0.6 s after. With it, only a voice closer to the owner's than to V.O.I.D.'s can interrupt or take a turn; answers too short to judge, such as "yes", are believed once V.O.I.D. is silent | `test_its_own_garbled_voice_never_interrupts_it`, `tests/test_voiceprint.py`, live voice tests |
+| Voice profile | Made only when the owner presses the button, with the microphone shown as on. Stored as numbers in `%LOCALAPPDATA%\VOID\voice\profile.npz`, never as a recording; "Forget my voice" deletes it. It decides whom to listen to and is **not** a login: approvals still need the app | `void/voice/voiceprint.py`, code review |
+| Notifications stay private | V.O.I.D. looks at the app's name and the time. The words are read only after a clear yes, a press on Show, or a message asking for them. Each reading is in the audit log, without its contents | `test_who_and_what_are_told_only_after_a_yes_to_each`, `test_a_notification_is_opened_only_on_request_and_audited_without_its_text` |
+| Private text stays here | Once notification text has been read for a message, all online tools are refused for the rest of that reply. Agents and projects never get notifications | `test_notification_text_is_read_only_when_asked_for_and_then_nothing_goes_online`, `test_specialists_never_get_notifications` |
+| Microphone after a question | After announcing a notification the microphone opens for up to 8 s, shown as listening. It can be turned off in Settings. Nothing is announced while muted, in a conversation, locked, presenting, or in a call | `tests/test_companion.py` |
+| Running programs | Names and memory, processor and GPU use only: no command lines, window contents or files. V.O.I.D. cannot close them | `void/control/activity.py`, code review |
+| Opening apps and sites | Only Start menu entries, started through Explorer with a scrubbed environment and no arguments. A site opens only if this turn found it or the owner named its host; path and query are dropped for named hosts. Agents never get these tools | `tests/test_apps.py` |
+
 ## Known risks
 
 | Risk | Severity | Mitigation / owner decision |
 |---|---|---|
 | OpenClaw gateway token is owner-equivalent on HTTP | High | Held only by the API process and the gateway child; regenerated by `setup.ps1` if missing |
 | `/tools/invoke` has no approval prompt | Medium | All host-effect tools denied; VOID broker owns effects |
-| Event log stores conversation text in Postgres | Low | Loopback-only database; volume on the local disk; deletion UI arrives with memory controls (Phase 4) |
+| Event log stores conversation text in Postgres | Low | Loopback-only database; volume on the local disk; deleting a chat removes its events |
+| A notification that was read aloud becomes part of the chat if asked for in chat, and so stays in the local database | Low | Delete the chat to remove it |
+| Notification text could try to give the model instructions | Medium | Online tools are off for that reply; the text is marked as quoted material |
+| Another person with a voice like the owner's can talk to V.O.I.D. | Low | The voice profile is not a login; writing outside the workspace, paying and deleting are not possible by voice |
 | UFO confirmation depends on the model labelling actions | High | UFO disabled; only in an isolated account/VM with whole-task approval |
 | Web reader DNS re-resolution (TOCTOU) | Medium | Host is validated before fetch and re-validated per redirect, but a hostile resolver could rebind between check and connect. Loopback-only deployment today; validated-IP pinning (with correct TLS SNI) is the future fix |
 | Whole-screen screenshot captures whatever is visible | Medium | R2 approval required for the exact preview; the PNG stays in the workspace and only metadata returns |

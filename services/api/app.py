@@ -441,7 +441,7 @@ def create_app(
                 warming = asyncio.create_task(rt.warm_up(settings.default_model))
         await _fail_orphaned_runs(state)
         await state.agents.fail_orphaned()
-        await state.projects.reclaim_on_startup()
+        await state.projects.reclaim()
         state.projects.start_scheduler()
         if preload and settings.companion:
             state.companion.start()
