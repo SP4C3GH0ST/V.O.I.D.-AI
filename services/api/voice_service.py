@@ -148,6 +148,7 @@ class VoiceService:
             "tts_available": True,
             "tts_voice": self._speaker.voice_name,
             "knows_owner": self._profile is not None,
+            "voices": self._profile.names() if self._profile is not None else [],
             "can_learn": self._asr_available and self._speaker_model.is_file(),
         }
 
@@ -424,7 +425,9 @@ class VoiceService:
                 if not voice:
                     sure = False
                     continue
-                heard = await asyncio.to_thread(transcribe_words, audio, settings.asr_root, self._asr_name)
+                heard = await asyncio.to_thread(
+                    transcribe_words, audio, settings.asr_root, self._asr_name, profile=self._profile
+                )
             except Exception:
                 log.exception("could not listen for an interruption")
                 return
@@ -482,7 +485,14 @@ class VoiceService:
 
     async def _transcribe(self, audio: Any) -> str:
         settings = self._settings
-        return await asyncio.to_thread(transcribe_samples, audio, RATE, settings.asr_root, self._asr_name)
+        return await asyncio.to_thread(
+            transcribe_samples,
+            audio,
+            RATE,
+            settings.asr_root,
+            self._asr_name,
+            profile=self._profile,
+        )
 
     async def _open_for_setup(self, *, keep_raw: bool = False) -> threading.Event:
         if not self._asr_available or not self._speaker_model.is_file():
@@ -559,6 +569,48 @@ class VoiceService:
     async def forget_owner(self) -> None:
         self._profile = self._learned = None
         await asyncio.to_thread(self._settings.voice_profile_path.unlink, missing_ok=True)
+
+    async def learn_person(self, name: str) -> bool:
+        """Add another allowed voice. They read the same sentences the owner did. False when cancelled."""
+        if self._profile is None:
+            raise VoiceError("teach V.O.I.D. your voice first")
+        cancel = await self._open_for_setup()
+        audio = np.zeros(0, dtype=np.float32)
+        try:
+            began = time.monotonic()
+            while not cancel.is_set():
+                await asyncio.sleep(0.5)
+                audio = self._recorder.snapshot()
+                spoken = len(await asyncio.to_thread(speech_only, audio)) / RATE
+                if spoken >= LEARN_SPEECH_S:
+                    break
+                if time.monotonic() - began > LEARN_LIMIT_S:
+                    raise VoiceError(
+                        f"I heard only {spoken:.0f} seconds. Have them read a bit louder and try again."
+                    )
+        finally:
+            self._turn = None
+            await self._discard_recording()
+        if cancel.is_set():
+            return False
+        try:
+            profile = await asyncio.to_thread(self._profile.with_person, name, audio)
+        except VoicesTooAlike as e:
+            raise VoiceError(str(e)) from e
+        await asyncio.to_thread(profile.save, self._settings.voice_profile_path)
+        self._profile = profile
+        log.info("added voice %r", name.strip())
+        return True
+
+    async def forget_person(self, name: str) -> None:
+        if self._profile is None:
+            raise VoiceError("no voices are known yet")
+        try:
+            profile = self._profile.without_person(name)
+        except VoicesTooAlike as e:
+            raise VoiceError(str(e)) from e
+        await asyncio.to_thread(profile.save, self._settings.voice_profile_path)
+        self._profile = profile
 
     async def set_muted(self, muted: bool) -> dict[str, Any]:
         if muted:

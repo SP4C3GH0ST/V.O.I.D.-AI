@@ -2621,6 +2621,22 @@
         "title": "VoiceActionOut",
         "type": "object"
       },
+      "VoicePersonIn": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "VoicePersonIn",
+        "type": "object"
+      },
       "VoiceStatusOut": {
         "properties": {
           "asr_available": {
@@ -2669,6 +2685,14 @@
           "tts_voice": {
             "title": "Tts Voice",
             "type": "string"
+          },
+          "voices": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Voices",
+            "type": "array"
           }
         },
         "required": [
@@ -5496,6 +5520,84 @@
           }
         },
         "summary": "Voice Turn"
+      }
+    },
+    "/v1/voice/voices": {
+      "post": {
+        "description": "Add another allowed voice. The person reads aloud for about a minute; no recording is kept.",
+        "operationId": "voice_add_person_v1_voice_voices_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoicePersonIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Voice Add Person"
+      }
+    },
+    "/v1/voice/voices/{name}": {
+      "delete": {
+        "operationId": "voice_remove_person_v1_voice_voices__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceStatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Voice Remove Person"
       }
     }
   }

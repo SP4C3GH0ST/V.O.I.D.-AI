@@ -205,6 +205,13 @@ export function learnStep(value: unknown): "owner" | "own" {
   return value;
 }
 
+export function voiceName(value: unknown): string {
+  if (typeof value !== "string") throw new InvalidInput("invalid voice name");
+  const name = value.trim();
+  if (!/^[A-Za-z][A-Za-z0-9 .'-]{0,39}$/.test(name)) throw new InvalidInput("invalid voice name");
+  return name;
+}
+
 export function noticeId(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new InvalidInput("invalid notification");
   return value;

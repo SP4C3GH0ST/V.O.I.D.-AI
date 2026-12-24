@@ -268,8 +268,8 @@ async def test_talking_over_a_reply_stops_it_and_starts_the_next_turn(
     monkeypatch.setattr(voice._speaker, "aloud", lambda: "Saturn has many moons, and the largest is Titan.")
     monkeypatch.setattr(voice_service, "WATCH_EVERY_S", 0.01)
     monkeypatch.setattr(voice_service, "wait_for_turn", lambda _snapshot, _cancel: True)
-    monkeypatch.setattr(voice_service, "transcribe_samples", lambda *_a: "Tell me about Saturn.")
-    monkeypatch.setattr(voice_service, "transcribe_words", lambda *_a: mic[0])
+    monkeypatch.setattr(voice_service, "transcribe_samples", lambda *_a, **_k: "Tell me about Saturn.")
+    monkeypatch.setattr(voice_service, "transcribe_words", lambda *_a, **_k: mic[0])
     monkeypatch.setattr(voice_service, "voice_in", lambda _audio: True)
 
     assert await voice.listen_turn(conversation=True) == ("Tell me about Saturn.", "speech")
@@ -335,8 +335,8 @@ async def test_its_own_garbled_voice_never_interrupts_it(api: Api, monkeypatch: 
     monkeypatch.setattr(voice_service, "WATCH_EVERY_S", 0.01)
     monkeypatch.setattr(voice_service, "TAIL_S", 0.01)
     monkeypatch.setattr(voice_service, "wait_for_turn", lambda _snapshot, _cancel: True)
-    monkeypatch.setattr(voice_service, "transcribe_samples", lambda *_a: "Hi, how are you?")
-    monkeypatch.setattr(voice_service, "transcribe_words", lambda *_a: garbled)
+    monkeypatch.setattr(voice_service, "transcribe_samples", lambda *_a, **_k: "Hi, how are you?")
+    monkeypatch.setattr(voice_service, "transcribe_words", lambda *_a, **_k: garbled)
     monkeypatch.setattr(voice_service, "voice_in", lambda _audio: True)
     try:
         for profile in (None, Profile()):

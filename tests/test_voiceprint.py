@@ -70,3 +70,21 @@ def test_a_damaged_profile_counts_as_none(tmp_path: Path) -> None:
     (tmp_path / "p.npz").write_bytes(b"not a profile")
     assert VoiceProfile.load(tmp_path / "p.npz", MODEL) is None
     assert VoiceProfile.load(tmp_path / "missing.npz", MODEL) is None
+
+
+def test_another_person_can_be_added_and_forgotten(profile: VoiceProfile, tmp_path: Path) -> None:
+    friend = say(READ, "bf_emma")
+    with_friend = profile.with_person("Alex", friend)
+    assert with_friend.names() == ["owner", "Alex"]
+    assert (with_friend.margin(friend) or 0) > 0
+    assert (with_friend.margin(say("Stop that and open the file instead.", "am_michael")) or 0) > 0
+    # Speech from an allowed person is kept; V.O.I.D.'s own echo is not.
+    kept = with_friend.allowed_speech(friend)
+    assert len(kept) > TARGET_RATE
+    assert len(with_friend.allowed_speech(speaker(say(TALK, _settings.tts_voice)))) < len(kept) // 2
+    with_friend.save(tmp_path / "voice" / "profile.npz")
+    loaded = VoiceProfile.load(tmp_path / "voice" / "profile.npz", MODEL)
+    assert loaded is not None and loaded.names() == ["owner", "Alex"]
+    assert loaded.without_person("Alex").names() == ["owner"]
+    with pytest.raises(VoicesTooAlike, match="owner"):
+        loaded.without_person("owner")

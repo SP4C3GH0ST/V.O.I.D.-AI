@@ -77,9 +77,11 @@ Ollama is started if it is not running. `gemma4:12b`, `qwen3:8b` and `qwen3:14b`
 Settings → Voice → **Start voice setup (1 minute)**. Sit where you usually sit, at your usual volume. Read the text aloud, then stay quiet while V.O.I.D. speaks. Repeat it after moving the microphone or speaker, or after changing either.
 
 - **Before setup:** V.O.I.D. does not listen while it talks. Press Interrupt to cut in.
-- **After setup:** talk over it and it stops. Other voices, a television, and its own voice are ignored.
+- **After setup:** talk over it and it stops. Noise, television, strangers, and its own voice are dropped before words are read. Only allowed voices reach recognition.
+- **Other voices:** after your setup, use **Add another voice** under Other voices. That person reads the same line once. **Forget** removes them; **Forget all voices** clears everyone including you.
 - **"The voices cannot be told apart":** move the microphone away from the speaker or lower the volume, then try again. Nothing is saved.
 - **It ignores you:** run the setup again, or choose "Forget my voice".
+- **Misheard words:** recognition now filters rumble and hiss, keeps speech from allowed voices only, and uses a stricter Whisper decode. Restart V.O.I.D. after updating. If it still slips, re-run voice setup in the room you use.
 
 ## Gaming and notifications
 

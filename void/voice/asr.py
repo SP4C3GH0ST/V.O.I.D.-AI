@@ -113,10 +113,20 @@ def _transcribe(root: Path, name: str, audio: np.ndarray, beam_size: int) -> tup
     segments, _info = _load_model(root, name).transcribe(
         audio,
         beam_size=beam_size,
+        best_of=beam_size,
+        temperature=0.0,
         vad_filter=True,
+        vad_parameters={
+            "min_silence_duration_ms": 400,
+            "min_speech_duration_ms": 200,
+            "speech_pad_ms": 200,
+        },
         word_timestamps=True,
         language="en",
         condition_on_previous_text=False,
+        no_speech_threshold=0.6,
+        compression_ratio_threshold=2.4,
+        log_prob_threshold=-0.8,
     )
     kept = list(segments)
     words = [
@@ -130,10 +140,21 @@ def believable(words: list[Heard]) -> bool:
     return len(words) > _SHORT_WORDS or all(p >= _UNBELIEVED for *_, p in words)
 
 
-def transcribe_samples(samples: np.ndarray, sample_rate: int, root: Path, name: str) -> str:
+def transcribe_samples(
+    samples: np.ndarray,
+    sample_rate: int,
+    root: Path,
+    name: str,
+    *,
+    profile: Any = None,
+) -> str:
     if len(samples) == 0:
         return ""
-    audio = resample_to_16k(np.asarray(samples, dtype=np.float32).reshape(-1), sample_rate)
+    from void.voice.clean import prepare
+
+    audio = prepare(resample_to_16k(np.asarray(samples, dtype=np.float32).reshape(-1), sample_rate), profile)
+    if len(audio) < TARGET_RATE // 4:
+        return ""
 
     def run() -> str:
         words, text = _transcribe(root, name, audio, beam_size=5)
@@ -142,11 +163,18 @@ def transcribe_samples(samples: np.ndarray, sample_rate: int, root: Path, name: 
     return _worker.submit(run).result()
 
 
-def transcribe_words(audio: np.ndarray, root: Path, name: str) -> list[tuple[str, float, float]]:
+def transcribe_words(
+    audio: np.ndarray, root: Path, name: str, *, profile: Any = None
+) -> list[tuple[str, float, float]]:
     """English words with their start and end in seconds, from 16 kHz audio."""
+    from void.voice.clean import prepare
+
+    cleaned = prepare(audio, profile)
+    if len(cleaned) < TARGET_RATE // 4:
+        return []
 
     def run() -> list[tuple[str, float, float]]:
-        words, _text = _transcribe(root, name, audio, beam_size=1)
+        words, _text = _transcribe(root, name, cleaned, beam_size=5)
         return [(w, start, end) for w, start, end, _p in words] if believable(words) else []
 
     return _worker.submit(run).result()

@@ -8,7 +8,7 @@
 
 **Correction:** the echo removal below did not work in the owner's room. V.O.I.D. went on answering itself. The simulated room used to test it was too kind: it did not reproduce a distorting speaker right beside the microphone. All five "interruptions" in the event log were V.O.I.D.'s own garbled voice, which passed the comparison of words. The promised log line never appeared either, because it was written only when a reply finished.
 
-- **Listening:** the microphone is ignored while V.O.I.D. speaks, unless the voice setup has been done. With it, only the owner's voice counts. See "Whose voice is it" in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+- **Listening:** the microphone is ignored while V.O.I.D. speaks, unless the voice setup has been done. With it, only allowed voices (owner plus any added people) reach recognition; noise is filtered first. See "Whose voice is it" in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 - **Spoken replies use the default model.** The owner's slow conversation (105 s for the first answer) ran on `qwen3:14b`, chosen as Deep, and was read from a USB hard drive.
 - **Low power:** `qwen3:8b` answers while a game or editor needs the GPU. The Qwen models had not been removed.
 - **Notifications:** only the app is named until the owner says yes.

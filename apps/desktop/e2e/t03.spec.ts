@@ -129,6 +129,8 @@ test("Settings offer voice setup, low power and private notifications, and low p
   await page.getByRole("button", { name: "Settings" }).click();
   await expect(page.getByTestId("voice-setup")).toContainText("does not listen while it is talking");
   await expect(page.getByRole("button", { name: /Start voice setup/ })).toBeVisible();
+  // Other voices appear only after the owner has been taught.
+  await expect(page.getByTestId("voice-others")).toHaveCount(0);
   const chip = page.locator(".topbar, header").getByText("Low power", { exact: true });
   await expect(chip).toHaveCount(0);
   await page.getByLabel("Low power", { exact: true }).selectOption("low");

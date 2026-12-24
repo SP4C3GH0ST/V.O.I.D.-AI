@@ -27,6 +27,7 @@ import {
   frameReport,
   InvalidInput,
   learnStep,
+  voiceName,
   loopbackUrl,
   messageText,
   nodeId,
@@ -167,6 +168,12 @@ function registerIpc(client: ApiClient): void {
     client.request("POST", `/v1/voice/profile/${learnStep(step)}`, undefined, VOICE_TURN_TIMEOUT_MS),
   );
   handle(CHANNELS.voiceForget, () => client.request("DELETE", "/v1/voice/profile"));
+  handle(CHANNELS.voiceAddPerson, (name) =>
+    client.request("POST", "/v1/voice/voices", { name: voiceName(name) }, VOICE_TURN_TIMEOUT_MS),
+  );
+  handle(CHANNELS.voiceRemovePerson, (name) =>
+    client.request("DELETE", `/v1/voice/voices/${encodeURIComponent(voiceName(name))}`),
+  );
   handle(CHANNELS.companionGet, () => client.request("GET", "/v1/companion"));
   handle(CHANNELS.companionSet, (value) => client.request("PUT", "/v1/companion", preferences(value)));
   handle(CHANNELS.noticeReveal, (id) => client.request("POST", `/v1/notices/${noticeId(id)}/reveal`));

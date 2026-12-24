@@ -110,8 +110,8 @@ Default policy since 24 Dec 2026: gemma4:12b at 32K context (about 11.9 GiB in u
 
 Echo removal alone failed in the owner's room: his microphone stands beside a loud Bluetooth speaker, and what was left was garbled enough to pass as someone else's words. So the question is now who is speaking, not what was said.
 
-- **Without a profile** the microphone is ignored while V.O.I.D. speaks. This cannot fail, but the owner has to press Interrupt.
-- **With a profile** each piece of sound is compared with two voiceprints: the owner's, and V.O.I.D.'s own as this microphone hears it. An interruption needs two agreeing looks. A CAM++ model does it on the processor in about 21 ms.
+- **Without a profile** the microphone is ignored while V.O.I.D. speaks. This cannot fail, but the owner has to press Interrupt. Speech is still cleaned (high-pass, gate, level) before Whisper.
+- **With a profile** each piece of sound is compared with allowed voiceprints (owner plus any people you added) and V.O.I.D.'s own as this microphone hears it. Only matching stretches are kept for recognition; an interruption needs two agreeing looks. A CAM++ model does it on the processor in about 21 ms.
 
 ## Low power
 

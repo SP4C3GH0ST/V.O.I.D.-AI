@@ -282,7 +282,14 @@ class VoiceStatusOut(BaseModel):
     tts_available: bool
     knows_owner: bool
     """The owner's voice was learned, so talking over a reply works."""
+    voices: list[str] = []
+    """Allowed people. Always includes `owner` when knows_owner is true."""
     can_learn: bool
+
+
+class VoicePersonIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=40)
 
 
 class TurnIn(BaseModel):
@@ -1441,6 +1448,53 @@ def _routes(app: FastAPI) -> None:
             PolicyDecisionKind.ALLOW,
             "ok",
             "learned voice deleted",
+        )
+        return VoiceStatusOut(**st.voice.status())
+
+    @app.post("/v1/voice/voices", response_model=VoiceStatusOut)
+    async def voice_add_person(
+        request: Request,
+        body: VoicePersonIn,
+        p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))],
+    ) -> VoiceStatusOut:
+        """Add another allowed voice. The person reads aloud for about a minute; no recording is kept."""
+        st = _state(request)
+        try:
+            done = await st.voice.learn_person(body.name)
+        except (VoiceMuted, VoiceBusy) as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
+        except VoiceError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from None
+        if not done:
+            raise HTTPException(status.HTTP_409_CONFLICT, "voice setup was stopped")
+        await _audit(
+            st,
+            p.id,
+            Action.VOICE_USE,
+            "voice:voices",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            "extra voice learned; no recording kept",
+        )
+        return VoiceStatusOut(**st.voice.status())
+
+    @app.delete("/v1/voice/voices/{name}", response_model=VoiceStatusOut)
+    async def voice_remove_person(
+        request: Request, name: str, p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))]
+    ) -> VoiceStatusOut:
+        st = _state(request)
+        try:
+            await st.voice.forget_person(name)
+        except VoiceError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from None
+        await _audit(
+            st,
+            p.id,
+            Action.VOICE_USE,
+            "voice:voices",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            "extra voice forgotten",
         )
         return VoiceStatusOut(**st.voice.status())
 

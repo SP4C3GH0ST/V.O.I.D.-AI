@@ -121,6 +121,9 @@ export interface VoidBridge {
   /** Voice setup: "owner" while the owner reads aloud, then "own" while V.O.I.D. talks. */
   voiceLearn(step: "owner" | "own"): Promise<BridgeResult<VoiceStatusOut>>;
   voiceForget(): Promise<BridgeResult<VoiceStatusOut>>;
+  /** Add another allowed person: they read aloud for about a minute. */
+  voiceAddPerson(name: string): Promise<BridgeResult<VoiceStatusOut>>;
+  voiceRemovePerson(name: string): Promise<BridgeResult<VoiceStatusOut>>;
   companion(): Promise<BridgeResult<CompanionOut>>;
   setCompanion(preferences: Preferences): Promise<BridgeResult<CompanionOut>>;
   /** Read one notification. Until this is called only its app is known. */
@@ -198,6 +201,8 @@ export const CHANNELS = {
   voiceMute: "void:voice:mute",
   voiceLearn: "void:voice:learn",
   voiceForget: "void:voice:forget",
+  voiceAddPerson: "void:voice:add-person",
+  voiceRemovePerson: "void:voice:remove-person",
   companionGet: "void:companion:get",
   companionSet: "void:companion:set",
   noticeReveal: "void:notices:reveal",
