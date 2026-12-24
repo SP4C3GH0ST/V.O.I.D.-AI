@@ -1,4 +1,4 @@
-"""Voice state for the API: push-to-talk listening, spoken replies, mute and barge-in.
+"""Voice state for the API: listening, spoken replies, mute, and open-microphone conversations the owner can interrupt.
 
 Every transition is an event on the normal stream, so the brain and the UI show the same truth.
 Transcripts and spoken text are never put into events or audit records.
@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from collections.abc import Awaitable, Callable
 from concurrent.futures import Future, wait
 from typing import Any
 
@@ -24,7 +25,9 @@ from void.voice import (
     Speaker,
     asr_available,
     device_name,
+    interruption,
     transcribe_samples,
+    transcribe_words,
     wait_for_turn,
     warm_up,
 )
@@ -32,6 +35,12 @@ from void.voice import (
 log = logging.getLogger("void.voice")
 
 ACTOR_VOICE = "voice"
+RATE = 16_000
+# During a reply the microphone stays open and the last moments are checked this often for the owner's voice.
+WATCH_EVERY_S = 0.25
+WATCH_WINDOW_S = 2.5
+# If the window that runs a conversation is gone, its microphone does not stay open.
+ABANDONED_S = 10.0
 
 
 class VoiceError(RuntimeError):
@@ -61,6 +70,10 @@ class VoiceService:
         self._muted = False
         self._listening = False
         self._replying = False
+        self._watcher: asyncio.Task[None] | None = None
+        self._interrupting: asyncio.Task[None] | None = None
+        self._carried = False
+        self.on_interrupt: Callable[[], Awaitable[None]] | None = None
         self._asr_loader: Future[Any] | None = None
         self._turn: threading.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -174,9 +187,16 @@ class VoiceService:
             raise VoiceBusy("a voice conversation is using the microphone")
         return await self._finish_listening()
 
-    async def listen_turn(self) -> tuple[str, str]:
-        """One hands-free turn: listen until the owner pauses. Returns the text and why listening ended."""
-        await self.listen_start()
+    async def listen_turn(self, *, conversation: bool = False) -> tuple[str, str]:
+        """One hands-free turn: listen until the owner pauses. Returns the text and why listening ended.
+
+        In a conversation the microphone stays open afterwards, so that the owner can talk over the reply. What
+        was said then becomes the start of the next turn.
+        """
+        if self._recorder.recording and not self._listening:
+            await self._continue_listening()
+        else:
+            await self.listen_start()
         cancel = self._turn = threading.Event()
         try:
             heard = await asyncio.to_thread(wait_for_turn, self._recorder.snapshot, cancel)
@@ -186,14 +206,81 @@ class VoiceService:
                 await self._discard_recording()
         if cancel.is_set():
             return "", "cancelled"
-        if not heard:
-            await self._discard_recording()
-            return "", "silence"
-        return await self._finish_listening(), "speech"
+        if not conversation:
+            if not heard:
+                await self._discard_recording()
+                return "", "silence"
+            return await self._finish_listening(), "speech"
+        audio = self._recorder.snapshot()
+        self._recorder.drop_before(len(audio))
+        self._listening = False
+        self._watcher = asyncio.create_task(self._watch(), name="voice-watch")
+        await self._emit(self.state)
+        return (await self._transcribe(audio), "speech") if heard else ("", "silence")
+
+    async def _continue_listening(self) -> None:
+        """The next turn of a conversation, with the microphone already open."""
+        await self._end_watch()
+        self._replying = False
+        await asyncio.to_thread(self._speaker.stop)
+        if not self._carried:
+            self._recorder.drop_before(len(self._recorder.snapshot()))
+        self._carried = False
+        self._listening = True
+        await self._emit("listening")
+
+    async def _end_watch(self) -> None:
+        task, self._watcher = self._watcher, None
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def _watch(self) -> None:
+        """Between turns: notice when the owner talks over the reply."""
+        settings = self._settings
+        idle, sure = 0.0, False
+        while True:
+            await asyncio.sleep(WATCH_EVERY_S)
+            busy = self._replying or self._speaker.speaking
+            idle = 0.0 if busy else idle + WATCH_EVERY_S
+            if idle > ABANDONED_S:
+                await self.cancel()
+                return
+            self._recorder.drop_before(max(0, len(self._recorder.snapshot()) - int(WATCH_WINDOW_S * RATE)))
+            audio = self._recorder.snapshot()
+            if not busy or len(audio) < RATE // 2:
+                continue
+            try:
+                heard = await asyncio.to_thread(
+                    transcribe_words, audio, settings.asr_root, settings.asr_model
+                )
+            except Exception:
+                log.exception("could not listen for an interruption")
+                return
+            found = interruption(heard, self._speaker.aloud())
+            if found is None:
+                sure = False
+                continue
+            start, order = found
+            # Two looks in a row, so that one misheard echo does not cut the reply.
+            if not (sure or order):
+                sure = True
+                continue
+            self._recorder.drop_before(max(0, int((start - 0.25) * RATE)))
+            self._carried = True
+            # From here on this must finish, even if the next turn starts at once.
+            self._interrupting, self._watcher = self._watcher, None
+            self._replying = False
+            await self._write(EventType.VOICE_STATE_CHANGED, {"state": "idle", "interrupted": True})
+            await asyncio.to_thread(self._speaker.stop)
+            if self.on_interrupt is not None:
+                await self.on_interrupt()
+            return
 
     async def cancel(self) -> None:
-        """Stop speech and drop any recording, untranscribed."""
-        self._replying = False
+        """Stop speech, close the microphone and drop any recording, untranscribed."""
+        await self._end_watch()
+        self._replying = self._carried = False
         await asyncio.to_thread(self._speaker.stop)
         if self._turn is not None:
             self._turn.set()
@@ -208,10 +295,11 @@ class VoiceService:
         audio = await asyncio.to_thread(self._recorder.stop)
         self._listening = False
         await self._emit(self.state)
+        return await self._transcribe(audio)
+
+    async def _transcribe(self, audio: Any) -> str:
         settings = self._settings
-        return await asyncio.to_thread(
-            transcribe_samples, audio, 16_000, settings.asr_root, settings.asr_model
-        )
+        return await asyncio.to_thread(transcribe_samples, audio, RATE, settings.asr_root, settings.asr_model)
 
     async def set_muted(self, muted: bool) -> dict[str, Any]:
         if muted:
@@ -223,6 +311,7 @@ class VoiceService:
         return self.status()
 
     async def shutdown(self) -> None:
+        await self._end_watch()
         if self._turn is not None:
             self._turn.set()
         await asyncio.to_thread(self._speaker.stop)

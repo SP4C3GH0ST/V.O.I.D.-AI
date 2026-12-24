@@ -56,7 +56,8 @@ class Settings(BaseSettings):
     asr_model: str = "small.en"
     asr_model_root: Path = Path(r"E:\ollama-models\whisper")
     # Kokoro speech output; without its files the Windows voices are used. See scripts/setup_voice.py.
-    tts_voice: str = "bm_george"
+    # Kokoro voices joined with "+" are blended.
+    tts_voice: str = "bm_george+bm_lewis"
     tts_model_root: Path = Path(r"E:\ollama-models\kokoro")
 
     @field_validator("bind")

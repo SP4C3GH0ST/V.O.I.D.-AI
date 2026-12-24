@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import math
 import os
 import queue
 import re
@@ -103,8 +104,15 @@ def _load_kokoro(root: Path) -> Any:
 
 def synthesize(text: str, root: Path, voice: str) -> tuple[np.ndarray, int]:
     lang = "en-gb" if voice.startswith("b") else "en-us"
-    samples, rate = _load_kokoro(root).create(text, voice=voice, speed=1.05, lang=lang)
+    kokoro = _load_kokoro(root)
+    style = np.mean([kokoro.get_voice_style(name) for name in voice.split("+")], axis=0)
+    samples, rate = kokoro.create(text, voice=style, speed=1.0, lang=lang)
     return np.asarray(samples, dtype=np.float32), int(rate)
+
+
+def phonemes(text: str, root: Path, voice: str) -> str:
+    """The sounds Kokoro makes for `text`, in IPA."""
+    return str(_load_kokoro(root).tokenizer.phonemize(text, "en-gb" if voice.startswith("b") else "en-us"))
 
 
 def spoken_parts(text: str) -> list[str]:
@@ -164,6 +172,7 @@ class Speaker:
         self._audible = threading.Event()
         self._thread: threading.Thread | None = None
         self._text: queue.Queue[str | None] = queue.Queue()
+        self._aloud: list[tuple[str, float]] = []
 
     @property
     def voice_name(self) -> str:
@@ -173,6 +182,11 @@ class Speaker:
     def speaking(self) -> bool:
         """True only while sound is coming out."""
         return self._audible.is_set() and not self._stop.is_set()
+
+    def aloud(self, within_s: float = 4.0) -> str:
+        """What is being said, or was until `within_s` seconds ago."""
+        since = time.monotonic() - within_s
+        return " ".join(text for text, until in list(self._aloud) if until > since)
 
     def warm_up(self) -> None:
         if natural_voice_available(self._root):
@@ -191,6 +205,7 @@ class Speaker:
     def begin(self) -> None:
         self.stop()
         self._stop, self._audible, self._text = threading.Event(), threading.Event(), queue.Queue()
+        self._aloud = []
         args = (self._text, self._stop, self._audible)
         self._thread = threading.Thread(target=self._run, args=args, daemon=True, name="void-tts")
         self._thread.start()
@@ -228,6 +243,7 @@ class Speaker:
                 given.extend(_incoming(text, stop, []))
                 if given and not stop.is_set():
                     started()
+                    self._aloud.append((" ".join(given), math.inf))
                     self._sapi(" ".join(given), stop)
         except Exception:
             log.exception("speech output failed")
@@ -240,12 +256,12 @@ class Speaker:
         import sounddevice as sd
 
         # The next sentence is prepared while the current one plays, so there are no gaps.
-        ready: queue.Queue[tuple[np.ndarray, int] | Exception | None] = queue.Queue()
+        ready: queue.Queue[tuple[np.ndarray, int, str] | Exception | None] = queue.Queue()
 
         def produce() -> None:
             try:
                 for part in parts:
-                    ready.put(synthesize(part, self._root, self._voice))
+                    ready.put((*synthesize(part, self._root, self._voice), part))
                 ready.put(None)
             except Exception as e:
                 ready.put(e)
@@ -262,14 +278,17 @@ class Speaker:
                     break
                 if isinstance(item, Exception):
                     raise item
-                samples, rate = item
+                samples, rate, part = item
                 if stream is None:
                     stream = sd.OutputStream(samplerate=rate, channels=1, dtype="float32", latency="low")
                     stream.start()
                     started()
+                self._aloud.append((part, time.monotonic() + len(samples) / rate + float(stream.latency)))
                 if self._on_mouth is not None:
                     # Everything before this sentence is already in the device's buffer.
-                    self._on_mouth(mouth_track(samples, rate), time.time() + float(stream.latency))
+                    at_time = time.time() + float(stream.latency)
+                    sounds = phonemes(part, self._root, self._voice)
+                    self._on_mouth(mouth_track(samples, rate, sounds), at_time)
                 step = rate // 20
                 for at in range(0, len(samples), step):
                     if stop.is_set():

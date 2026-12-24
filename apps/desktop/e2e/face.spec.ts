@@ -16,7 +16,7 @@ async function push(type: string, payload: Record<string, unknown>): Promise<voi
   }, event);
 }
 
-const hold = (open: number, wide: number) => ({ fps: 40, at_ms: Date.now(), track: Array.from({ length: 400 }, () => [open, wide]) });
+const hold = (open: number, wide: number, closed = 0, teeth = 0) => ({ fps: 40, at_ms: Date.now(), track: Array.from({ length: 400 }, () => [open, wide, closed, teeth]) });
 
 test.beforeAll(async () => {
   await api.start();
@@ -29,20 +29,20 @@ test.afterAll(async () => {
   await api.stop();
 });
 
-test("the face replaces the brain only when chosen, and its mouth follows the speech", async () => {
+test("the person replaces the brain only when chosen, and its mouth follows the speech", async () => {
   const { page } = main;
   const stage = page.getByTestId("core-stage");
   const tile = page.locator(".brain-tile");
   await expect(stage).toHaveAttribute("data-display", "brain");
-  await page.getByRole("button", { name: "Show the face" }).click();
+  await page.getByRole("button", { name: "Show the person" }).click();
   await expect(stage).toHaveAttribute("data-display", "face");
   await expect(page.locator(".core-fallback")).toHaveCount(0);
   await page.waitForTimeout(2000);
   await tile.screenshot({ path: "test-results/screens/face-idle.png" });
   await push("voice.state_changed", { state: "speaking" });
-  for (const [name, open, wide] of [["ah", 95, 50], ["oo", 40, 0], ["ee", 30, 100]] as const) {
+  for (const [name, ...shape] of [["ah", 95, 50], ["oo", 40, 0], ["ee", 30, 100], ["mm", 20, 50, 100], ["ff", 10, 50, 0, 100]] as [string, number, number, number?, number?][]) {
     await push("voice.state_changed", { state: "speaking" });
-    await push("voice.mouth", hold(open, wide));
+    await push("voice.mouth", hold(...shape));
     await page.waitForTimeout(700);
     await tile.screenshot({ path: `test-results/screens/face-${name}.png` });
     await push("voice.state_changed", { state: "idle" });

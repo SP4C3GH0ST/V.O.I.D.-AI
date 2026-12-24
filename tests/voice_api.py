@@ -1,7 +1,8 @@
 """The real API with recorded speech in place of the microphone, for the desktop voice test only.
 
-Each time listening starts, the next phrase in VOID_TEST_SPEECH (separated by "|") is heard in real time,
-followed by silence. Speech recognition, the model, tools and spoken replies are all real.
+The phrases in VOID_TEST_SPEECH (separated by "|") are heard in real time, one per turn, with silence between.
+A phrase that starts with "!" is said over the reply instead.
+Speech recognition, the model, tools and spoken replies are all real.
 """
 
 from __future__ import annotations
@@ -19,39 +20,67 @@ from void.voice.tts import synthesize
 
 _settings = get_settings()
 _phrases = [
-    resample_to_16k(*synthesize(phrase, _settings.tts_root, "bf_emma"))
+    (phrase.startswith("!"), resample_to_16k(*synthesize(phrase.lstrip("!"), _settings.tts_root, "bf_emma")))
     for phrase in os.environ["VOID_TEST_SPEECH"].split("|")
 ]
+_TALK_OVER_AFTER_S = 1.0
 
 
 class RecordedSpeech:
-    def __init__(self) -> None:
-        self._started = 0.0
-        self._audio: Any = None
+    """An open microphone. A phrase is said when V.O.I.D. starts listening, or, with "!", over its reply."""
 
-    @property
-    def recording(self) -> bool:
-        return self._audio is not None
+    service: Any = None
+
+    def __init__(self) -> None:
+        self.recording = False
+        self._audio = np.zeros(0, dtype=np.float32)
+        self._clip = np.zeros(0, dtype=np.float32)
+        self._last = 0.0
+        self._state = ""
+        self._since = 0.0
 
     def start(self) -> None:
-        speech = _phrases.pop(0) if _phrases else np.zeros(0, dtype=np.float32)
-        self._audio = np.concatenate([speech, np.zeros(60 * TARGET_RATE, dtype=np.float32)])
-        self._started = time.monotonic()
+        self.__init__()  # type: ignore[misc]
+        self.recording, self._last = True, time.monotonic()
+
+    def _cue(self, now: float) -> None:
+        state = self.service.state
+        if state != self._state:
+            self._state, self._since = state, now
+            if state == "listening" and not len(self._clip) and _phrases and not _phrases[0][0]:
+                self._clip = _phrases.pop(0)[1]
+        if state == "speaking" and now - self._since > _TALK_OVER_AFTER_S and _phrases and _phrases[0][0]:
+            self._clip = _phrases.pop(0)[1]
 
     def snapshot(self) -> np.ndarray:
-        if self._audio is None:
-            return np.zeros(0, dtype=np.float32)
-        heard: np.ndarray = self._audio[: int((time.monotonic() - self._started) * TARGET_RATE)]
-        return heard
+        if self.recording:
+            now = time.monotonic()
+            self._cue(now)
+            count = int((now - self._last) * TARGET_RATE)
+            self._last += count / TARGET_RATE
+            new = np.zeros(count, dtype=np.float32)
+            said, self._clip = self._clip[:count], self._clip[count:]
+            new[: len(said)] = said
+            self._audio = np.concatenate([self._audio, new])
+        return self._audio
+
+    def drop_before(self, sample: int) -> None:
+        self._audio = self._audio[sample:]
 
     def stop(self) -> np.ndarray:
         audio = self.snapshot()
-        self._audio = None
+        self.recording, self._audio = False, np.zeros(0, dtype=np.float32)
         return audio
 
 
 if __name__ == "__main__":
     import services.api.voice_service as voice_service
 
+    class Service(voice_service.VoiceService):
+        def __init__(self, *args: Any) -> None:
+            super().__init__(*args)
+            RecordedSpeech.service = self
+
     voice_service.Recorder = RecordedSpeech  # type: ignore[attr-defined,assignment]
+    voice_service.VoiceService = Service  # type: ignore[misc,assignment]
     runpy.run_module("services.api", run_name="__main__")

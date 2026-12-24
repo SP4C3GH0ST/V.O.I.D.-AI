@@ -225,6 +225,22 @@ test("Ctrl+Shift+S stops from the keyboard", async () => {
   await expect(core(page)).toHaveAttribute("data-status", "idle", { timeout: 15_000 });
 });
 
+/** The largest difference in any colour of any pixel, 0 to 255. Compositing alone can round by one. */
+async function difference(page: Page, a: Buffer, b: Buffer): Promise<number> {
+  return page.evaluate(async (images) => {
+    const [x, y] = await Promise.all(
+      images.map(async (text) => {
+        const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(text), (c) => c.charCodeAt(0))]));
+        const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+        ctx?.drawImage(bitmap, 0, 0);
+        return ctx?.getImageData(0, 0, bitmap.width, bitmap.height).data ?? new Uint8ClampedArray();
+      }),
+    );
+    if (!x || !y || x.length !== y.length) return 255;
+    return x.reduce((max, v, i) => Math.max(max, Math.abs(v - (y[i] ?? 0))), 0);
+  }, [a.toString("base64"), b.toString("base64")]);
+}
+
 test("reduced motion holds the core still; full motion animates", async () => {
   const { page } = main;
   await page.getByRole("button", { name: "Settings" }).click();
@@ -234,12 +250,12 @@ test("reduced motion holds the core still; full motion animates", async () => {
   // Wait for the first frame after mounting, then the image must stay identical.
   const canvas = core(page).locator("canvas");
   await expect
-    .poll(async () => (await canvas.screenshot()).equals(await canvas.screenshot()), { intervals: [300] })
-    .toBe(true);
+    .poll(async () => difference(page, await canvas.screenshot(), await canvas.screenshot()), { intervals: [300] })
+    .toBeLessThan(3);
   const a = await canvas.screenshot();
   await page.waitForTimeout(2500);
   const b = await canvas.screenshot();
-  expect(a.equals(b), "reduced motion frame changed while idle").toBe(true);
+  expect(await difference(page, a, b), "reduced motion frame changed while idle").toBeLessThan(3);
 
   await page.getByRole("button", { name: "Settings" }).click();
   await page.locator("#motion").selectOption("full");
@@ -249,19 +265,19 @@ test("reduced motion holds the core still; full motion animates", async () => {
   const c = await core(page).locator("canvas").screenshot();
   await page.waitForTimeout(1500);
   const d = await core(page).locator("canvas").screenshot();
-  expect(c.equals(d), "full motion frame did not change").toBe(false);
+  expect(await difference(page, c, d), "full motion frame did not change").toBeGreaterThan(10);
 });
 
-test("the brain is a top-right tile that turns, zooms, resets and explains its regions", async () => {
+test("the brain fills the right half, turns, zooms, resets and explains its regions", async () => {
   const { page } = main;
   await page.getByRole("button", { name: "Home" }).click();
   const tile = page.locator(".brain-tile");
   const box = await tile.boundingBox();
   if (!box) throw new Error("no brain tile");
   const view = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
-  expect(box.x).toBeGreaterThan(view.w * 0.6);
+  expect(box.x).toBeGreaterThan(view.w * 0.48);
   expect(box.y).toBeLessThan(view.h * 0.2);
-  expect((box.width * box.height) / (view.w * view.h)).toBeLessThan(0.25);
+  expect((box.width * box.height) / (view.w * view.h)).toBeGreaterThan(0.3);
   await expect(page.locator(".home-main canvas")).toHaveCount(0);
 
   // Reduced motion, so that only the owner's input can change the picture.

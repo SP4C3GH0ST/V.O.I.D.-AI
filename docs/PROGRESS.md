@@ -1,5 +1,20 @@
 # Progress log
 
+## Conversation mode and the person (24 Dec 2026)
+
+**Status:** implemented and gated; owner review pending.
+
+- **Layout:** the right half of Home is the 3D view, switchable between the brain (unchanged) and a person; the left half is the chat list and chat.
+- **Conversation mode (`useTalk.ts`, `TalkPanel.tsx`, `voice_service.py`, `void/voice/barge.py`):** one button starts it. V.O.I.D. listens, answers aloud when the owner pauses, and listens again. The microphone stays open, so talking over a reply stops it and becomes the next message. Everything is stored in the open chat. It ends on "goodbye", End, mute, Stop, or three minutes of silence; if the window disappears between turns the microphone closes after 10 s.
+- **Telling the owner from the echo:** what the microphone hears is compared with what is being said. With simulated echo at three volumes: 0 false stops in 9 replies, 44 of 45 interruptions noticed, typically 0.6 to 2 s after the owner starts. Not measured with a real microphone and loudspeakers.
+- **Microphone button in the chat:** one click; the message is sent at the pause and answered aloud.
+- **Person (`person.ts`, `PersonCore.tsx`, `head.bin`):** built from the scanned anatomy of ICT-FaceKit (MIT) as an invented man, with generated hair, brows, lashes and clothes. Lips also close for m, b and p and touch the teeth for f and v, from an alignment of the spoken sounds with the audio. Eyes and head follow the pointer on every monitor.
+- **Voice:** a blend of two British male Kokoro voices with a butler's manner. It is not a copy of the film character's voice, which belongs to an actor.
+- **Fixed:** the time was added to every message, so the model kept announcing it. It is now given only when a message is about time.
+- **Gate `scripts\test.ps1 -Ui`:** all green: pytest 137 passed / 1 skipped, UI harness 23 passed / 9 skipped, vitest 40. Live chat 3/3 and live voice 2/2, including an interrupted conversation with recorded speech; the live tests ran before the last test-only and style changes.
+
+Not done: lip movement with the Windows fallback voice, a voice picker, and a neck that turns separately from the shoulders.
+
 ## Real-time voice and the face (24 Dec 2026)
 
 **Status:** implemented and gated; owner review pending. The face is part of Phase 9, moved up at the owner's request.

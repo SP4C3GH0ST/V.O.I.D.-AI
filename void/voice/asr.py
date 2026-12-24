@@ -102,6 +102,18 @@ def transcribe_samples(samples: np.ndarray, sample_rate: int, root: Path, name: 
     return _worker.submit(run).result()
 
 
+def transcribe_words(audio: np.ndarray, root: Path, name: str) -> list[tuple[str, float, float]]:
+    """English words with their start and end in seconds, from 16 kHz audio."""
+
+    def run() -> list[tuple[str, float, float]]:
+        segments, _info = _load_model(root, name).transcribe(
+            audio, beam_size=1, vad_filter=True, word_timestamps=True, language="en"
+        )
+        return [(w.word, float(w.start), float(w.end)) for s in segments for w in s.words or []]
+
+    return _worker.submit(run).result()
+
+
 def warm_up(root: Path, name: str) -> Future[Any]:
     """Load the model while the owner is still talking."""
     return _worker.submit(_load_model, root, name)
@@ -160,7 +172,7 @@ def device_name() -> str | None:
 
 
 class Recorder:
-    """Push-to-talk capture from the default input device, 16 kHz mono, capped at MAX_RECORD_S."""
+    """Capture from the default input device, 16 kHz mono. `stop` returns at most MAX_RECORD_S."""
 
     def __init__(self) -> None:
         self._frames: list[np.ndarray] = []
@@ -191,6 +203,12 @@ class Recorder:
         """What has been captured so far, without stopping."""
         with self._lock:
             return np.concatenate(self._frames) if self._frames else np.zeros(0, dtype=np.float32)
+
+    def drop_before(self, sample: int) -> None:
+        """Forget everything before `sample`, counted as in `snapshot`, and keep recording."""
+        with self._lock:
+            if self._frames:
+                self._frames = [np.concatenate(self._frames)[sample:]]
 
     def stop(self) -> np.ndarray:
         stream, self._stream = self._stream, None

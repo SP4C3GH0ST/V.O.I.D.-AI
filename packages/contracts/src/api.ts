@@ -911,6 +911,14 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** TurnIn */
+        TurnIn: {
+            /**
+             * Conversation
+             * @default false
+             */
+            conversation: boolean;
+        };
         /** TurnOut */
         TurnOut: {
             /**
@@ -1860,7 +1868,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TurnIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1869,6 +1881,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TurnOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -64,7 +64,8 @@ markers = [
   "integration: needs the local PostgreSQL container",
   "live: needs real Ollama and the OpenClaw gateway on this machine",
 ]
-addopts = "-m 'not live'"
+# Long tracebacks print fixture values, which include the database password.
+addopts = "-m 'not live' --tb=short"
 
 [dependency-groups]
 dev = [

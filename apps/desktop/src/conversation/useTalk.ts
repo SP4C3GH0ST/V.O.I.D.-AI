@@ -3,7 +3,11 @@ import type { VoidEvent } from "@void/contracts";
 
 export type TalkPhase = "off" | "listening" | "working" | "speaking";
 
-const GOODBYE = /^(stop listening|goodbye|bye|that's all|end (the )?conversation)[.!]?$/i;
+const GOODBYE = /^((ok|okay|alright|thanks|thank you|right)[,.!]? )*(stop listening|good ?bye|bye|that's all|end (the )?conversation)(,? (void|sir))?[.!]?$/i;
+/** Said to cut a reply short; there is nothing to answer. */
+const HUSH = /^((stop|wait|enough|quiet|pause|shush|void)[,.!]*\s*)+$/i;
+/** Each silent turn lasts 20 seconds. */
+const MAX_SILENT_TURNS = 9;
 
 /** What one event means for a voice conversation waiting on `conversationId`. */
 export function replyOutcome(e: VoidEvent, conversationId: string): "completed" | "ended" | null {
@@ -16,8 +20,8 @@ export function replyOutcome(e: VoidEvent, conversationId: string): "completed" 
 
 /**
  * Hands-free conversation: listen until the owner pauses, send it, hear the reply, listen again. The API speaks
- * the reply while it is being written; this follows along and says when to listen.
- * It starts only when the owner presses the button, and stops by itself after a silence.
+ * the reply while it is being written, and stops when the owner talks over it; this follows along and says when
+ * the next turn starts. It starts only when the owner presses the button, and stops by itself after a long silence.
  */
 export function useTalk(
   subscribe: (fn: (e: VoidEvent) => void) => () => void,
@@ -29,6 +33,7 @@ export function useTalk(
   const waitingFor = useRef<string | null>(null);
   const early = useRef<VoidEvent[]>([]);
   const completed = useRef(false);
+  const silent = useRef(0);
   // Each start or end begins a new session, so answers to an older one are ignored.
   const session = useRef(0);
   const latest = useRef({ send, notify });
@@ -55,13 +60,17 @@ export function useTalk(
     const mine = session.current;
     waitingFor.current = null;
     setPhase("listening");
-    const r = await window.void.voiceTurn();
+    const r = await window.void.voiceTurn(true);
     if (session.current !== mine) return;
     if (!r.ok) return end(r.error);
     if (r.value.ended === "cancelled") return end();
-    if (r.value.ended === "silence") return end("Voice conversation ended: nothing was said for 20 seconds.");
+    if (r.value.ended === "silence") {
+      if (++silent.current >= MAX_SILENT_TURNS) return end("Voice conversation ended: nothing was said for three minutes.");
+      return listen();
+    }
+    silent.current = 0;
     const text = r.value.text.trim();
-    if (!text) return listen();
+    if (!text || HUSH.test(text)) return listen();
     if (GOODBYE.test(text)) return end();
     early.current = [];
     completed.current = false;
@@ -81,7 +90,8 @@ export function useTalk(
     if (outcome === "ended") return end();
     if (outcome === "completed") completed.current = true;
     if (e.type !== "voice.state_changed") return;
-    const voice = (e.payload as Record<string, unknown>).state;
+    const { state: voice, interrupted } = e.payload as Record<string, unknown>;
+    if (interrupted === true) return void listen();
     if (voice === "speaking") setPhase("speaking");
     // Speech ends after the reply is complete, even when there was nothing to say.
     else if (voice === "idle" && completed.current) void listen();
@@ -101,6 +111,7 @@ export function useTalk(
   const start = useCallback(() => {
     if (phaseRef.current !== "off") return;
     session.current++;
+    silent.current = 0;
     void listen();
   }, [listen]);
 

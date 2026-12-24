@@ -7,7 +7,7 @@ import { sortConversations, titleOf } from "../conversation/groups";
 import { MessageView } from "../conversation/Message";
 import { useMode } from "../conversation/modes";
 import { Sidebar } from "../conversation/Sidebar";
-import { TalkBar } from "../conversation/TalkBar";
+import { TalkPanel } from "../conversation/TalkPanel";
 import { Thread } from "../conversation/Thread";
 import { useTalk } from "../conversation/useTalk";
 import { BrainPanel } from "../core/BrainPanel";
@@ -201,25 +201,29 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
     [state],
   );
 
+  /** One spoken message: it ends by itself at a pause, is sent, and is answered aloud. */
   const micToggle = useCallback(() => {
-    const v = state.voice;
-    if (!v) return;
-    if (v.listening) {
-      void window.void.listenStop().then((r) => {
-        if (!r.ok) setNotice(r.error);
-        else if (r.value.text) {
-          setDraft(r.value.text);
-          requestAnimationFrame(() => input.current?.focus());
-        }
-        void state.refresh();
-      });
-    } else {
-      void window.void.listenStart().then((r) => {
-        if (!r.ok) setNotice(r.error);
-        void state.refresh();
-      });
-    }
-  }, [setDraft, state]);
+    if (state.voice?.listening) return void window.void.voiceCancel();
+    void window.void.voiceTurn(false).then((r) => {
+      if (!r.ok) setNotice(r.error);
+      else if (r.value.text) void sendSpoken(r.value.text);
+      else if (r.value.ended !== "cancelled") setNotice("I did not hear anything.");
+    });
+  }, [sendSpoken, state.voice?.listening]);
+
+  const startTalk = () => {
+    if (appearance.enable3d) setAppearance({ display: "face" });
+    talk.start();
+  };
+  const talkBlocked = !state.voice?.asr_available
+    ? "Speech recognition is not available."
+    : state.voice.muted
+      ? "Voice is muted."
+      : !chatAvailable
+        ? "The local model is not ready yet."
+        : runId || state.voice.listening
+          ? "One moment: something is still running."
+          : null;
 
   const muteToggle = useCallback(() => {
     const v = state.voice;
@@ -298,7 +302,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
           <div className="hero">
             <h1>What's on your mind?</h1>
             <p className="muted">
-              {chatAvailable ? "Ask, or press the voice button and talk. Chats stay on this PC; web searches go online." : "Waiting for the local model to be ready."}
+              {chatAvailable ? "Ask, or start a conversation and talk. Chats stay on this PC; web searches go online." : "Waiting for the local model to be ready."}
             </p>
           </div>
         ) : (
@@ -331,7 +335,6 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
               </button>
             </div>
           )}
-          <TalkBar phase={talk.phase} onInterrupt={talk.interrupt} onEnd={() => talk.end()} />
           <Composer
             inputRef={input}
             draft={draft}
@@ -357,7 +360,6 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
                 : { muted: true, listening: false, speaking: false, asrAvailable: false }
             }
             talking={talk.phase !== "off"}
-            onTalk={() => (talk.phase === "off" ? talk.start() : talk.end())}
             onMicToggle={micToggle}
             onMuteToggle={muteToggle}
             onStopSpeaking={() =>
@@ -390,7 +392,17 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
           }}
           onOpen={select}
           onStop={(id) => void stop(id)}
-        />
+        >
+          <TalkPanel
+            phase={talk.phase}
+            blocked={talkBlocked}
+            said={lastUser ?? ""}
+            reply={messages.at(-1)?.role === "assistant" ? (messages.at(-1)?.text ?? "") : ""}
+            onStart={startTalk}
+            onInterrupt={talk.interrupt}
+            onEnd={() => talk.end()}
+          />
+        </BrainPanel>
       )}
     </div>
   );

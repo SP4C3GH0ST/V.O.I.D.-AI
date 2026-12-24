@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from void.voice.asr import TARGET_RATE, asr_available, resample_to_16k, wait_for_turn
+from void.voice.barge import interruption
 from void.voice.mouth import MOUTH_FPS, mouth_track
 from void.voice.tts import speak_to_wav, split_ready, spoken_parts
 
@@ -44,6 +45,36 @@ def test_the_mouth_follows_the_sound() -> None:
     assert quiet[0] == 0 and a[0] > o[0] + 30 and a[0] > e[0] + 30
     assert e[1] > a[1] > o[1]
     assert mouth_track(np.zeros(0, dtype=np.float32), rate) == []
+
+
+def test_lips_meet_for_m_and_touch_the_teeth_for_f() -> None:
+    rate = 24_000
+    t = np.arange(rate // 5) / rate
+    vowel = np.asarray(
+        0.2 * np.sin(2 * np.pi * 750 * t) + 0.1 * np.sin(2 * np.pi * 1200 * t), dtype=np.float32
+    )
+    quiet = np.zeros(rate // 10, dtype=np.float32)
+    hiss = np.random.default_rng(0).normal(0, 0.1, rate // 10).astype(np.float32)
+    hiss = np.diff(np.diff(hiss, prepend=0), prepend=0).astype(np.float32)  # high frequencies only
+    track = np.array(mouth_track(np.concatenate([vowel, quiet, vowel, hiss, vowel]), rate, "abafa"))
+    assert track[8:12, 2].max() == 100 and track[9:12, 0].max() < 60
+    assert track[20:24, 3].max() == 100
+    assert track[2:6, 2:].max() == 0 and track[14:18, 2:].max() == 0
+
+
+def heard(text: str) -> list[tuple[str, float, float]]:
+    return [(word, round(i * 0.3, 1), round(i * 0.3 + 0.3, 1)) for i, word in enumerate(text.split())]
+
+
+def test_the_owner_is_told_apart_from_an_echo() -> None:
+    said = "Saturn has one hundred and forty six known moons, sir. Titan is the largest."
+    assert interruption(heard("has 146 known moves"), said) is None
+    assert interruption(heard("Titan is the largest"), said) is None
+    assert interruption([], said) is None
+    assert interruption(heard("the largest. Stop!"), said) == (0.6, True)
+    assert interruption(heard("Titan is no what about Jupiter"), said) == (0.6, False)
+    # Before any sound is played there is nothing to echo.
+    assert interruption(heard("and also butter"), "") == (0.0, False)
 
 
 needs_asr = pytest.mark.skipif(not asr_available(), reason="faster-whisper/sounddevice not installed")

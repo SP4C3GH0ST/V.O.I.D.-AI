@@ -149,7 +149,9 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.voiceStop, () => client.request("POST", "/v1/voice/stop"));
   handle(CHANNELS.voiceListenStart, () => client.request("POST", "/v1/voice/listen/start"));
   handle(CHANNELS.voiceListenStop, () => client.request("POST", "/v1/voice/listen/stop"));
-  handle(CHANNELS.voiceTurn, () => client.request("POST", "/v1/voice/turn", undefined, VOICE_TURN_TIMEOUT_MS));
+  handle(CHANNELS.voiceTurn, (conversation) =>
+    client.request("POST", "/v1/voice/turn", { conversation: bool(conversation, "conversation") }, VOICE_TURN_TIMEOUT_MS),
+  );
   handle(CHANNELS.voiceCancel, () => client.request("POST", "/v1/voice/cancel"));
   handle(CHANNELS.voiceMute, (muted) => client.request("POST", "/v1/voice/mute", { muted: bool(muted, "muted") }));
   handle(CHANNELS.reportFrames, async (report) => {
@@ -165,11 +167,36 @@ function registerIpc(client: ApiClient): void {
     value: { logDir, version: app.getVersion(), electron: process.versions.electron },
   }));
   handle(CHANNELS.setOrb, async (enabled) => ({ ok: true, value: setOrb(bool(enabled, "enabled")) }));
+  handle(CHANNELS.watchPointer, async (on) => {
+    watchPointer(bool(on, "on"));
+    return { ok: true, value: null };
+  });
   handle(CHANNELS.showMain, async () => {
     showMain();
     return { ok: true, value: null };
   });
   handle(CHANNELS.connectionState, async () => ({ ok: true, value: connection }));
+}
+
+const POINTER_EVERY_MS = 33;
+let pointerTimer: NodeJS.Timeout | null = null;
+
+/** Tell the main window where the pointer is while the face is showing. The position goes nowhere else. */
+function watchPointer(on: boolean): void {
+  if (pointerTimer) clearInterval(pointerTimer);
+  pointerTimer = null;
+  if (!on) return;
+  let last = "";
+  pointerTimer = setInterval(() => {
+    if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
+    const p = screen.getCursorScreenPoint();
+    const origin = win.getContentBounds();
+    const point = { x: p.x - origin.x, y: p.y - origin.y };
+    const key = `${point.x},${point.y}`;
+    if (key === last) return;
+    last = key;
+    win.webContents.send(CHANNELS.pointer, point);
+  }, POINTER_EVERY_MS);
 }
 
 async function stopAll(client: ApiClient): Promise<BridgeResult<unknown>> {
@@ -233,8 +260,10 @@ function createWindow(): BrowserWindow {
   window.once("ready-to-show", () => window.show());
   watchRenderer(window, "main");
   // The main window is the app: closing it quits, which tells dev.ps1 to stop the API.
+  window.webContents.on("did-navigate", () => watchPointer(false));
   window.on("closed", () => {
     win = null;
+    watchPointer(false);
     app.quit();
   });
   void window.loadFile(rendererIndex);

@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,7 @@ import httpx
 import pytest
 
 from void.control import documents
-from void.runtime.assistant import MAX_STEPS, AssistantRuntime, trim_history
+from void.runtime.assistant import MAX_STEPS, AssistantRuntime, trim_history, with_time
 from void.runtime.base import Chunk, Completed, ModelNotAllowed, RuntimeError_, ToolFinished, ToolStarted
 
 MODEL = "ollama/qwen3:8b"
@@ -89,3 +90,11 @@ def test_history_keeps_the_newest_turns_and_starts_with_the_owner() -> None:
     turns = [{"role": r, "content": c * 10} for r, c in [("user", "a"), ("assistant", "b"), ("user", "c")]]
     assert [m["content"][0] for m in trim_history(turns, 20)] == ["c"]
     assert len(trim_history(turns, 1_000)) == 3
+
+
+def test_the_time_is_given_only_when_it_matters() -> None:
+    now = datetime(2026, 7, 4, 9, 6)
+    for text in ("How are you?", "Write a poem about spring", "What are the news today?"):
+        assert with_time(text, now) == text
+    for text in ("What time is it?", "Remind me what I can do tonight"):
+        assert "09:06" in with_time(text, now)

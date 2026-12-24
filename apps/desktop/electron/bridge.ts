@@ -61,6 +61,12 @@ export interface ShellInfo {
 }
 
 /** The only surface the sandboxed renderer can reach, exposed as `window.void`. */
+/** Relative to this window's content, on whichever monitor the pointer is. */
+export interface PointerPosition {
+  x: number;
+  y: number;
+}
+
 export interface VoidBridge {
   health(): Promise<BridgeResult<Health>>;
   capabilities(): Promise<BridgeResult<Capabilities>>;
@@ -93,7 +99,8 @@ export interface VoidBridge {
   listenStart(): Promise<BridgeResult<VoiceActionOut>>;
   listenStop(): Promise<BridgeResult<ListenOut>>;
   /** Hands-free: resolves when the owner pauses, after a silence, or when cancelled. */
-  voiceTurn(): Promise<BridgeResult<TurnOut>>;
+  /** Listen until the owner pauses. In a conversation the microphone then stays open, so talking interrupts the reply. */
+  voiceTurn(conversation: boolean): Promise<BridgeResult<TurnOut>>;
   voiceCancel(): Promise<BridgeResult<VoiceActionOut>>;
   setMuted(muted: boolean): Promise<BridgeResult<VoiceStatusOut>>;
   reportFrames(report: FrameReport): Promise<BridgeResult<null>>;
@@ -105,6 +112,9 @@ export interface VoidBridge {
   onEvent(listener: (frame: EventFrame) => void): () => void;
   onConnection(listener: (state: ConnectionState) => void): () => void;
   onOrb(listener: (enabled: boolean) => void): () => void;
+  /** Ask for the pointer's position, which the face looks at. Off unless the face is showing. */
+  watchPointer(on: boolean): Promise<BridgeResult<null>>;
+  onPointer(listener: (point: PointerPosition) => void): () => void;
 }
 
 export const CHANNELS = {
@@ -146,6 +156,8 @@ export const CHANNELS = {
   event: "void:event",
   connection: "void:connection",
   orb: "void:orb:state",
+  watchPointer: "void:pointer:watch",
+  pointer: "void:pointer",
 } as const;
 
 export const MAX_MESSAGE_CHARS = 16_000;

@@ -985,6 +985,17 @@
         "title": "ToolPreviewOut",
         "type": "object"
       },
+      "TurnIn": {
+        "properties": {
+          "conversation": {
+            "default": false,
+            "title": "Conversation",
+            "type": "boolean"
+          }
+        },
+        "title": "TurnIn",
+        "type": "object"
+      },
       "TurnOut": {
         "properties": {
           "ended": {
@@ -2227,6 +2238,23 @@
       "post": {
         "description": "Hands-free: listen until the owner pauses, then transcribe. Holds the request for up to a minute.",
         "operationId": "voice_turn_v1_voice_turn_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TurnIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -2237,6 +2265,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Voice Turn"

@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type { EventFrame } from "@void/contracts";
-import { CHANNELS, type ConnectionState, type VoidBridge } from "./bridge";
+import { CHANNELS, type ConnectionState, type PointerPosition, type VoidBridge } from "./bridge";
 
 function subscribe<T>(channel: string, listener: (value: T) => void): () => void {
   const handler = (_e: IpcRendererEvent, value: T) => listener(value);
@@ -37,7 +37,7 @@ const bridge: VoidBridge = {
   stopSpeaking: () => ipcRenderer.invoke(CHANNELS.voiceStop),
   listenStart: () => ipcRenderer.invoke(CHANNELS.voiceListenStart),
   listenStop: () => ipcRenderer.invoke(CHANNELS.voiceListenStop),
-  voiceTurn: () => ipcRenderer.invoke(CHANNELS.voiceTurn),
+  voiceTurn: (conversation) => ipcRenderer.invoke(CHANNELS.voiceTurn, conversation),
   voiceCancel: () => ipcRenderer.invoke(CHANNELS.voiceCancel),
   setMuted: (muted) => ipcRenderer.invoke(CHANNELS.voiceMute, muted),
   reportFrames: (report) => ipcRenderer.invoke(CHANNELS.reportFrames, report),
@@ -48,6 +48,8 @@ const bridge: VoidBridge = {
   onEvent: (listener) => subscribe<EventFrame>(CHANNELS.event, listener),
   onConnection: (listener) => subscribe<ConnectionState>(CHANNELS.connection, listener),
   onOrb: (listener) => subscribe<boolean>(CHANNELS.orb, listener),
+  watchPointer: (on) => ipcRenderer.invoke(CHANNELS.watchPointer, on),
+  onPointer: (listener) => subscribe<PointerPosition>(CHANNELS.pointer, listener),
 };
 
 contextBridge.exposeInMainWorld("void", bridge);

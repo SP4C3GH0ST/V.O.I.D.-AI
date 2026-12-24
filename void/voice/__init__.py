@@ -6,9 +6,11 @@ from void.voice.asr import (
     device_name,
     transcribe_samples,
     transcribe_wav,
+    transcribe_words,
     wait_for_turn,
     warm_up,
 )
+from void.voice.barge import interruption
 from void.voice.mouth import MOUTH_FPS
 from void.voice.tts import Speaker, speak_to_wav
 
@@ -18,9 +20,11 @@ __all__ = [
     "Speaker",
     "asr_available",
     "device_name",
+    "interruption",
     "speak_to_wav",
     "transcribe_samples",
     "transcribe_wav",
+    "transcribe_words",
     "wait_for_turn",
     "warm_up",
 ]

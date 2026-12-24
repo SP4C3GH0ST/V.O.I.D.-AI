@@ -14,6 +14,7 @@ import pytest
 from PIL import Image
 from sqlalchemy import update
 
+from services.api import voice_service
 from tests.integration.test_api import Api, _read_until, _ws, api  # noqa: F401  (fixture re-exported for this module)
 from void.persistence.tables import ApprovalRow
 from void.runtime.base import Chunk, Completed, ToolFinished, ToolStarted
@@ -222,9 +223,71 @@ class _SilentRecorder:
     def snapshot(self) -> Any:
         return np.zeros(0, dtype=np.float32)
 
+    @property
+    def recording(self) -> bool:
+        return self.open
+
+    def drop_before(self, sample: int) -> None:
+        pass
+
     def stop(self) -> Any:
         self.open = False
         return self.snapshot()
+
+
+class _TalkingRecorder(_SilentRecorder):
+    """Always holds two seconds of sound; what it says is decided by the test."""
+
+    def snapshot(self) -> Any:
+        return np.zeros(32_000, dtype=np.float32)
+
+
+async def test_talking_over_a_reply_stops_it_and_starts_the_next_turn(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorder = _TalkingRecorder(asyncio.get_running_loop())
+    voice = api.app.state.void.voice
+    interrupted = asyncio.Event()
+    echo = [("the", 0.0, 0.2), ("moons", 0.2, 0.5)]
+    mic: list[Any] = [echo]
+    states: list[dict[str, Any]] = []
+    write = voice._write
+
+    async def record(kind: Any, payload: dict[str, Any]) -> None:
+        states.append(payload)
+        await write(kind, payload)
+
+    async def on_interrupt() -> None:
+        interrupted.set()
+
+    monkeypatch.setattr(voice, "_recorder", recorder)
+    monkeypatch.setattr(voice, "_asr_available", True)
+    monkeypatch.setattr(voice, "_write", record)
+    monkeypatch.setattr(voice, "on_interrupt", on_interrupt)
+    monkeypatch.setattr(voice, "preload", lambda: None)
+    monkeypatch.setattr(voice._speaker, "aloud", lambda: "Saturn has many moons, and the largest is Titan.")
+    monkeypatch.setattr(voice_service, "WATCH_EVERY_S", 0.01)
+    monkeypatch.setattr(voice_service, "wait_for_turn", lambda _snapshot, _cancel: True)
+    monkeypatch.setattr(voice_service, "transcribe_samples", lambda *_a: "Tell me about Saturn.")
+    monkeypatch.setattr(voice_service, "transcribe_words", lambda *_a: mic[0])
+
+    assert await voice.listen_turn(conversation=True) == ("Tell me about Saturn.", "speech")
+    assert recorder.open and not voice.status()["listening"]
+    voice._replying = True
+    await asyncio.sleep(0.15)
+    assert not interrupted.is_set(), "its own echo must not stop it"
+    mic[0] = [*echo, ("no", 0.6, 0.8), ("what", 0.8, 1.0), ("about", 1.0, 1.2), ("Mars", 1.2, 1.5)]
+    await asyncio.wait_for(interrupted.wait(), timeout=5)
+    assert {"state": "idle", "interrupted": True} in states
+    assert (await voice.listen_turn(conversation=True))[1] == "speech"
+
+    # A conversation nobody continues closes its own microphone.
+    monkeypatch.setattr(voice_service, "ABANDONED_S", 0.05)
+    for _ in range(200):
+        if not recorder.open:
+            break
+        await asyncio.sleep(0.01)
+    assert not recorder.open
 
 
 @pytest.mark.skipif(not asr_available(), reason="faster-whisper/sounddevice not installed")
@@ -237,6 +300,7 @@ async def test_a_hands_free_turn_ends_and_releases_the_microphone(
     recorder = _SilentRecorder(asyncio.get_running_loop())
     voice = api.app.state.void.voice
     monkeypatch.setattr(voice, "_recorder", recorder)
+    monkeypatch.setattr(voice, "preload", lambda: None)  # shutting down would wait for the model
     turn = asyncio.create_task(api.http.post("/v1/voice/turn"))
     try:
         await asyncio.wait_for(recorder.started.wait(), timeout=5)

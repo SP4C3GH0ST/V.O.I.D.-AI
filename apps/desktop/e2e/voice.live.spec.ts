@@ -6,6 +6,33 @@ import { launchDesktop, shot, TestApi } from "./harness";
 test.skip(process.env.VOID_LIVE !== "1", "live voice test; set VOID_LIVE=1");
 test.setTimeout(5 * 60_000);
 
+test("the owner talks over a reply, which stops, and the conversation goes on in the same chat", async () => {
+  const api = new TestApi(8778, "assistant", {
+    module: "tests.voice_api",
+    env: { VOID_TEST_SPEECH: "Tell me a long story about a lighthouse keeper.|!No, actually, tell me about volcanoes instead.|Goodbye." },
+  });
+  await api.start();
+  const { app, page } = await launchDesktop(api);
+  try {
+    await page.getByRole("button", { name: "Start voice conversation" }).click();
+    const panel = page.getByTestId("talk-panel");
+    await expect(page.getByTestId("core-stage")).toHaveAttribute("data-display", "face");
+    await expect(panel).toHaveAttribute("data-phase", "speaking", { timeout: 60_000 });
+    await expect(panel).toHaveAttribute("data-phase", "listening", { timeout: 20_000 });
+    await expect(page.locator(".message.user").nth(1)).toContainText(/volcano/i, { timeout: 30_000 });
+    await expect(panel).toHaveAttribute("data-phase", "speaking", { timeout: 60_000 });
+    await page.waitForTimeout(1500);
+    await shot(page, "voice-conversation");
+    await expect(panel).toHaveCount(0, { timeout: 120_000 });
+    await expect(page.locator(".message.user")).toHaveCount(2);
+    await expect(page.locator(".message.assistant").last()).toContainText(/volcano|lava|magma|erupt/i);
+    await expect(page.locator(".conversation-row")).toHaveCount(1);
+  } finally {
+    await app.close();
+    await api.stop();
+  }
+});
+
 test("a spoken request is heard, done, verified and answered aloud, then V.O.I.D. listens again", async () => {
   const api = new TestApi(8778, "assistant", {
     module: "tests.voice_api",
@@ -15,7 +42,7 @@ test("a spoken request is heard, done, verified and answered aloud, then V.O.I.D
   const { app, page } = await launchDesktop(api);
   try {
     await page.getByRole("button", { name: "Start voice conversation" }).click();
-    const bar = page.getByTestId("talk-bar");
+    const bar = page.getByTestId("talk-panel");
     await expect(bar).toHaveAttribute("data-phase", "listening");
     await shot(page, "voice-listening");
     await expect(bar).toHaveAttribute("data-phase", "working", { timeout: 40_000 });

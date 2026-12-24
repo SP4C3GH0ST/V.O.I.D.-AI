@@ -166,6 +166,11 @@ class VoiceStatusOut(BaseModel):
     tts_available: bool
 
 
+class TurnIn(BaseModel):
+    conversation: bool = False
+    """Keep the microphone open afterwards, so the reply can be interrupted by talking."""
+
+
 class ListenOut(BaseModel):
     text: str
 
@@ -283,6 +288,7 @@ def create_app(
             voice=voice,
         )
         state.voice.attach_loop()
+        voice.on_interrupt = state.runs.cancel_spoken
         settings.workspace_dir.mkdir(parents=True, exist_ok=True)
         app.state.void = state
         warming: asyncio.Task[None] | None = None
@@ -1158,12 +1164,14 @@ def _routes(app: FastAPI) -> None:
 
     @app.post("/v1/voice/turn", response_model=TurnOut)
     async def voice_turn(
-        request: Request, p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))]
+        request: Request,
+        p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))],
+        body: TurnIn | None = None,
     ) -> TurnOut:
         """Hands-free: listen until the owner pauses, then transcribe. Holds the request for up to a minute."""
         st = _state(request)
         try:
-            text, ended = await st.voice.listen_turn()
+            text, ended = await st.voice.listen_turn(conversation=body is not None and body.conversation)
         except (VoiceMuted, VoiceBusy) as e:
             raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
         except VoiceError as e:

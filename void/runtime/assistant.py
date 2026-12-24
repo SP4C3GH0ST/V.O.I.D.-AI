@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from datetime import datetime
@@ -37,6 +38,13 @@ log = logging.getLogger("void.runtime")
 MAX_STEPS = 6
 CONTEXT_TOKENS = 16_384
 HISTORY_CHARS = 16_000
+
+# The time is mentioned only when it matters: given with every message, the model kept repeating it.
+_ABOUT_TIME = re.compile(
+    r"\b(what time|the time|time is it|clock|o'clock|tonight|this (morning|afternoon|evening)|right now|"
+    r"hours?|minutes?|until|how late)\b",
+    re.IGNORECASE,
+)
 
 Message = dict[str, Any]
 HistoryLoader = Callable[[str], Awaitable[list[Message]]]
@@ -67,6 +75,10 @@ versions, prices, news, office holders and recent events as out of date: use web
 
 def system_prompt(now: datetime) -> str:
     return f"{SOUL}\n{RULES.format(now=now.strftime('%A %d %B %Y'))}"
+
+
+def with_time(text: str, now: datetime) -> str:
+    return f"{text}\n\n(It is now {now:%H:%M}.)" if _ABOUT_TIME.search(text) else text
 
 
 def trim_history(messages: list[Message], limit: int = HISTORY_CHARS) -> list[Message]:
@@ -149,7 +161,7 @@ class AssistantRuntime:
         messages: list[Message] = [
             {"role": "system", "content": system_prompt(datetime.now())},
             *trim_history(await self._load_history(session_ref)),
-            {"role": "user", "content": f"{text}\n\n(The time is {datetime.now():%H:%M}.)"},
+            {"role": "user", "content": with_time(text, datetime.now())},
         ]
         said: list[str] = []
         done: list[str] = []

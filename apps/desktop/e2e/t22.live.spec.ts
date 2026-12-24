@@ -79,7 +79,7 @@ interface Appearance {
 
 async function configure(page: Page, a: Appearance): Promise<void> {
   await page.getByRole("button", { name: /^Settings/ }).click();
-  await page.getByLabel("3D brain").setChecked(a.enable3d);
+  await page.getByLabel("3D display").setChecked(a.enable3d);
   await page.locator("#motion").selectOption("full");
   await page.locator("#fps").selectOption(a.fps);
   await page.getByLabel("Low-power brain while the model is working").setChecked(a.lowPower);
