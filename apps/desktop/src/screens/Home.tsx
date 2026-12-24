@@ -310,7 +310,9 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
           <div className="hero">
             <h1>What's on your mind?</h1>
             <p className="muted">
-              {chatAvailable ? "Ask, or start a conversation and talk. Chats stay on this PC; web searches go online." : "Waiting for the local model to be ready."}
+              {chatAvailable
+                ? "Ask in chat or by voice — files, memory, projects, agents, and workflows are all reachable here. Tabs are for browsing; chat is the control plane."
+                : "Waiting for the local model to be ready."}
             </p>
           </div>
         ) : (

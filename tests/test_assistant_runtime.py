@@ -44,7 +44,7 @@ async def _run(
     transport = httpx.MockTransport(handle)
     rt = AssistantRuntime("http://127.0.0.1:1", (MODEL,), tmp_path, history, transport=transport)
     try:
-        args = {"session_ref": "s", "model": MODEL, "text": "make a note", **kw}
+        args = {"session_ref": "s", "model": MODEL, "text": "say hello", **kw}
         return [c async for c in rt.stream(**args)], bodies
     finally:
         await rt.aclose()
@@ -57,7 +57,9 @@ def _no_windows(monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def test_tool_call_runs_and_its_result_reaches_the_model(tmp_path: Path) -> None:
     chunks, bodies = await _run(
-        tmp_path, lambda n, _b: _reply(calls=[NOTE]) if n == 1 else _reply("Made it.")
+        tmp_path,
+        lambda n, _b: _reply(calls=[NOTE]) if n == 1 else _reply("Made it."),
+        text="make a note",
     )
     started = next(c for c in chunks if isinstance(c, ToolStarted))
     finished = next(c for c in chunks if isinstance(c, ToolFinished))
@@ -93,12 +95,28 @@ async def test_an_unusable_plan_does_not_stop_the_answer(tmp_path: Path) -> None
     assert isinstance(chunks[-1], Completed) and chunks[-1].text == "Hello"
 
 
+async def test_spreadsheet_is_created_when_the_model_only_talks(tmp_path: Path) -> None:
+    """If the model narrates a fake file, VOID still writes a real spreadsheet artifact."""
+    chunks, _ = await _run(
+        tmp_path,
+        lambda _n, _b: _reply("I have prepared the spreadsheet for you."),
+        text="create a spreadsheet of 5 rows and 5 columns and preview it in the chat",
+    )
+    finished = [c for c in chunks if isinstance(c, ToolFinished)]
+    assert len(finished) == 1 and finished[0].verified and finished[0].tool == "create_spreadsheet"
+    assert (tmp_path / "spreadsheets").exists()
+    assert any((tmp_path / "spreadsheets").glob("*.xlsx"))
+    assert isinstance(chunks[-1], Completed)
+    assert "preview" in chunks[-1].text.casefold() or ".xlsx" in chunks[-1].text.casefold()
+
+
 async def test_an_agent_cannot_use_a_tool_outside_its_allowlist(tmp_path: Path) -> None:
     chunks, bodies = await _run(
         tmp_path,
         lambda n, _b: _reply(calls=[NOTE]) if n == 1 else _reply("No."),
         {"articles": ["One"]},
         allowed_tools={"web_search"},
+        text="make a note",
     )
     assert [t["function"]["name"] for t in bodies[0]["tools"]] == ["web_search"]
     refused = [c for c in chunks if isinstance(c, ToolFinished)]
@@ -116,7 +134,9 @@ async def test_empty_reply_is_retried_once_with_thinking(tmp_path: Path) -> None
 
 async def test_a_model_that_keeps_calling_tools_is_stopped(tmp_path: Path) -> None:
     chunks, bodies = await _run(
-        tmp_path, lambda _n, b: _reply(calls=[NOTE]) if b["tools"] else _reply("Done.")
+        tmp_path,
+        lambda _n, b: _reply(calls=[NOTE]) if b["tools"] else _reply("Done."),
+        text="make a note",
     )
     assert len(bodies) == MAX_STEPS + 1 and bodies[-1]["tools"] == []
     assert isinstance(chunks[-1], Completed)

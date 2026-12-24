@@ -85,7 +85,8 @@ export const MessageView = memo(
     a.onSpeak === b.onSpeak,
 );
 
-const stepsKey = (m: ChatMessage) => m.steps?.map((s) => s.id + s.state).join() ?? "";
+const stepsKey = (m: ChatMessage) =>
+  m.steps?.map((s) => `${s.id}:${s.state}:${s.file?.path ?? ""}:${s.summary}`).join() ?? "";
 
 const SLOW_S = 15;
 

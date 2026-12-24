@@ -97,9 +97,10 @@ SPECS: dict[str, dict[str, Any]] = {
     ),
     "create_spreadsheet": _spec(
         "create_spreadsheet",
-        "Create a new Excel file and open it. Put real content in rows. Row 1 is the header, so the first data row "
-        "is row 2. Every cell must be a JSON string or number — never bare Python. Formulas must be quoted "
-        'strings such as "=SUM(B2:B4)". Never add income and expenses together: total each separately, then subtract.',
+        "Create a new Excel file, open it, and show an inline preview plus the full drive path in chat. "
+        "Put real content in rows. Row 1 is the header, so the first data row is row 2. Match the row and column "
+        "counts the owner asked for. Every cell must be a JSON string or number — never bare Python. Formulas "
+        'must be quoted strings such as "=SUM(B2:B4)". Never claim a spreadsheet exists without calling this tool.',
         {
             "filename": _TEXT,
             "headers": {"type": "array", "items": _TEXT},
@@ -115,14 +116,16 @@ SPECS: dict[str, dict[str, Any]] = {
     ),
     "create_document": _spec(
         "create_document",
-        "Create a new Word document and open it. `body` is the full finished text in simple Markdown "
-        "(## headings, - bullets, 1. lists, **bold**).",
+        "Create a new Word document, open it, and show an inline preview plus the full drive path in chat. "
+        "`body` is the full finished text in simple Markdown (## headings, - bullets, 1. lists, **bold**). "
+        "Never claim a document exists without calling this tool.",
         {"filename": _TEXT, "title": _TEXT, "body": _TEXT},
         ["filename", "title", "body"],
     ),
     "create_note": _spec(
         "create_note",
-        "Create a new plain text note and open it in Notepad.",
+        "Create a new plain text note, open it in Notepad, and show an inline preview plus the full drive path "
+        "in chat. Never claim a note exists without calling this tool.",
         {"filename": _TEXT, "text": _TEXT},
         ["filename", "text"],
     ),
@@ -155,6 +158,75 @@ SPECS: dict[str, dict[str, Any]] = {
     "take_screenshot": _spec(
         "take_screenshot", "Capture the owner's screen and show the picture to them in the chat.", {}, []
     ),
+    "remember": _spec(
+        "remember",
+        "Store a lasting fact in VOID memory (cross-conversation). Use when the owner says remember, note that, "
+        "or save for later. `content` is the fact in one or two clear sentences. `scope` defaults to global.",
+        {"content": _TEXT, "scope": _TEXT},
+        ["content"],
+    ),
+    "recall_memory": _spec(
+        "recall_memory",
+        "Search VOID memory for facts related to `query`. Use before answering when prior preferences or "
+        "decisions might matter, or when the owner asks what you remember.",
+        {"query": _TEXT},
+        ["query"],
+    ),
+    "list_memories": _spec(
+        "list_memories",
+        "List recent memories. Use when the owner asks what is in memory or to review saved facts.",
+        {},
+        [],
+    ),
+    "create_project": _spec(
+        "create_project",
+        "Create a durable multi-step project (research, review, approval, artifact). Pass `topic` and optional "
+        "`guidelines` (owner specs, outline, tone, sources, length). Starts as a draft.",
+        {"topic": _TEXT, "guidelines": _TEXT},
+        ["topic"],
+    ),
+    "list_projects": _spec(
+        "list_projects",
+        "List project plans with status and step titles. Use when the owner asks about projects or workflows.",
+        {},
+        [],
+    ),
+    "activate_project": _spec(
+        "activate_project",
+        "Activate a draft project so it can run. `project_id` is the UUID from list_projects or create_project.",
+        {"project_id": _TEXT},
+        ["project_id"],
+    ),
+    "run_project": _spec(
+        "run_project",
+        "Start a run of an active project. `project_id` is the UUID.",
+        {"project_id": _TEXT},
+        ["project_id"],
+    ),
+    "list_workflows": _spec(
+        "list_workflows",
+        "Show active project workflows, weekly schedules, and recent runs.",
+        {},
+        [],
+    ),
+    "propose_agents": _spec(
+        "propose_agents",
+        "Propose the Researcher / Writer / Reviewer agent trio for a `topic` as drafts the owner can activate.",
+        {"topic": _TEXT},
+        ["topic"],
+    ),
+    "list_agents": _spec(
+        "list_agents",
+        "List agent definitions with status and ids.",
+        {},
+        [],
+    ),
+    "activate_agent": _spec(
+        "activate_agent",
+        "Activate a draft agent. `agent_id` is the UUID from list_agents or propose_agents.",
+        {"agent_id": _TEXT},
+        ["agent_id"],
+    ),
 }
 
 LABELS = {
@@ -170,6 +242,17 @@ LABELS = {
     "running_apps": "Checking what is running",
     "check_notifications": "Checking notifications",
     "take_screenshot": "Taking a screenshot",
+    "remember": "Saving to memory",
+    "recall_memory": "Checking memory",
+    "list_memories": "Listing memory",
+    "create_project": "Creating a project",
+    "list_projects": "Listing projects",
+    "activate_project": "Activating a project",
+    "run_project": "Starting a project run",
+    "list_workflows": "Checking workflows",
+    "propose_agents": "Proposing agents",
+    "list_agents": "Listing agents",
+    "activate_agent": "Activating an agent",
 }
 
 
@@ -197,8 +280,16 @@ class Toolbox:
     offered to the model nor executed if the model asks for it anyway.
     """
 
-    def __init__(self, workspace: Path, owner_text: str, allowed_tools: Any = None) -> None:
+    def __init__(
+        self,
+        workspace: Path,
+        owner_text: str,
+        allowed_tools: Any = None,
+        *,
+        ops: Any = None,
+    ) -> None:
         self._workspace = workspace
+        self._ops = ops
         self._allowed: set[str] | None = set(allowed_tools) if allowed_tools is not None else None
         self._screenshot_asked = bool(_WANTS_SCREENSHOT.search(owner_text))
         self._notices_asked = bool(_ABOUT_NOTICES.search(owner_text))
@@ -207,6 +298,22 @@ class Toolbox:
         self._owner_text = owner_text
         self._open_asked = bool(_WANTS_OPEN.search(owner_text))
         self._readable = {u.rstrip(".,;:!?") for u in _URL.findall(owner_text)}
+
+    _NEEDS_OPS = frozenset(
+        {
+            "remember",
+            "recall_memory",
+            "list_memories",
+            "create_project",
+            "list_projects",
+            "activate_project",
+            "run_project",
+            "list_workflows",
+            "propose_agents",
+            "list_agents",
+            "activate_agent",
+        }
+    )
 
     def specs(self) -> list[dict[str, Any]]:
         return [
@@ -217,6 +324,7 @@ class Toolbox:
             and (name not in _OPENS or self._open_asked)
             and not (self._private and name in _GOES_ONLINE)
             and (self._allowed is None or name in self._allowed)
+            and (name not in self._NEEDS_OPS or self._ops is not None)
         ]
 
     def run(self, name: str, args: dict[str, Any]) -> ToolResult:
@@ -227,6 +335,8 @@ class Toolbox:
             if self._private and name in _GOES_ONLINE:
                 # Otherwise a message could make the model send its own contents out in a search.
                 raise ToolRefused("nothing goes online in a turn that has read private notifications")
+            if name in self._NEEDS_OPS:
+                return self._ops_call(name, args)
             match name:
                 case "open_app" if self._open_asked:
                     return self._open_app(args)
@@ -262,6 +372,41 @@ class Toolbox:
         except Exception as e:
             reason = f"{LABELS.get(name, name)} failed ({type(e).__name__})"
             return ToolResult(reason, False, f"FAILED: {reason}")
+
+    def _ops_call(self, name: str, args: dict[str, Any]) -> ToolResult:
+        if self._ops is None:
+            raise ToolRefused(f"{name} is not available in this session")
+        match name:
+            case "remember":
+                scope = str(args.get("scope") or "global").strip() or "global"
+                text = self._ops.remember(_str(args, "content", 2_000), scope=scope[:64])
+            case "recall_memory":
+                text = self._ops.recall(_str(args, "query", 500))
+            case "list_memories":
+                text = self._ops.list_memories()
+            case "create_project":
+                text = self._ops.create_guided_project(
+                    _str(args, "topic", 120),
+                    str(args.get("guidelines") or "")[:4_000],
+                )
+            case "list_projects":
+                text = self._ops.list_projects()
+            case "activate_project":
+                text = self._ops.activate_project(_str(args, "project_id", 64))
+            case "run_project":
+                text = self._ops.run_project(_str(args, "project_id", 64))
+            case "list_workflows":
+                text = self._ops.list_workflows()
+            case "propose_agents":
+                text = self._ops.propose_agent_trio(_str(args, "topic", 120))
+            case "list_agents":
+                text = self._ops.list_agents()
+            case "activate_agent":
+                text = self._ops.activate_agent(_str(args, "agent_id", 64))
+            case _:
+                raise ToolRefused(f"unknown ops tool {name}")
+        ok = not str(text).startswith("FAILED:")
+        return ToolResult(str(text).split("\n")[0][:200], ok, str(text))
 
     def _open_app(self, args: dict[str, Any]) -> ToolResult:
         name, seen = apps.open_app(_str(args, "name", 100), self._owner_text)

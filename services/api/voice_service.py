@@ -530,7 +530,10 @@ class VoiceService:
     async def _transcribe(self, audio: Any) -> str:
         # Whose voice it is is already decided; chopping by voiceprint before Whisper drops real words.
         settings = self._settings
-        return await asyncio.to_thread(transcribe_samples, audio, RATE, settings.asr_root, self._asr_name)
+        text = await asyncio.to_thread(transcribe_samples, audio, RATE, settings.asr_root, self._asr_name)
+        from void.runtime.file_intent import correct_asr
+
+        return correct_asr(text)
 
     async def _open_for_setup(self, *, keep_raw: bool = False) -> threading.Event:
         if not self._asr_available or not self._speaker_model.is_file():

@@ -523,6 +523,17 @@ def create_app(
         )
         state.voice.attach_loop()
         voice.on_interrupt = state.runs.cancel_spoken
+        if isinstance(rt, AssistantRuntime):
+            from void.runtime.ops import ChatOps
+
+            rt.bind_ops(
+                ChatOps(
+                    sm,
+                    default_model=settings.default_model,
+                    projects=state.projects,
+                    agents=state.agents,
+                )
+            )
         settings.workspace_dir.mkdir(parents=True, exist_ok=True)
         app.state.void = state
         warming: asyncio.Task[None] | None = None
@@ -773,7 +784,9 @@ def _routes(app: FastAPI) -> None:
                     reason=None if rt_health.status == "ok" else rt_health.detail,
                 ),
                 Capability(
-                    name="memory", available=True, reason="pgvector memory with scopes, edits and forget"
+                    name="memory",
+                    available=True,
+                    reason="remember/recall from chat; also browse on the Memory screen",
                 ),
                 Capability(
                     name="tools",
@@ -783,12 +796,12 @@ def _routes(app: FastAPI) -> None:
                 Capability(
                     name="agents",
                     available=True,
-                    reason="owner-approved specialists: bounded tools, memory scopes, timeouts and budgets",
+                    reason="propose/activate agents from chat; drafts also on the Agents screen",
                 ),
                 Capability(
                     name="projects",
                     available=True,
-                    reason="durable DAG projects with checkpoints, worker leases, effect ledger and scheduler",
+                    reason="create/run projects and workflows from chat with optional guidelines",
                 ),
                 Capability(
                     name="tool_factory",
