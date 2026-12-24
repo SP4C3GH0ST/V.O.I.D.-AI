@@ -21,6 +21,8 @@ from typing import Any
 
 import numpy as np
 
+from void.voice.echo import RATE as ECHO_RATE
+from void.voice.echo import EchoPath, to_reference
 from void.voice.mouth import mouth_track
 
 log = logging.getLogger("void.voice")
@@ -130,6 +132,8 @@ def spoken_parts(text: str) -> list[str]:
 _SENTENCE_END = re.compile(r"[.!?:](?=\s)|\n")
 _CLAUSE_END = re.compile(r"[,;](?=\s)")
 FIRST_CLAUSE_CHARS = 8
+# How loud a reply stays while V.O.I.D. checks whether the owner is talking.
+DUCKED = 0.15
 
 
 def split_ready(buffer: str, first: bool) -> tuple[str, str]:
@@ -161,7 +165,10 @@ class Speaker:
         on_start: Callable[[], None] | None = None,
         on_finish: Callable[[], None] | None = None,
         on_mouth: Callable[[list[list[int]], float], None] | None = None,
+        echo: EchoPath | None = None,
     ) -> None:
+        self._echo = echo
+        self._volume = 1.0
         self._root = root
         self._voice = voice
         self._on_start = on_start
@@ -188,6 +195,10 @@ class Speaker:
         since = time.monotonic() - within_s
         return " ".join(text for text, until in list(self._aloud) if until > since)
 
+    def duck(self, quiet: bool) -> None:
+        """Speak softly, so that the owner can be heard over the reply."""
+        self._volume = DUCKED if quiet else 1.0
+
     def warm_up(self) -> None:
         if natural_voice_available(self._root):
             if self._loader is None:
@@ -206,6 +217,7 @@ class Speaker:
         self.stop()
         self._stop, self._audible, self._text = threading.Event(), threading.Event(), queue.Queue()
         self._aloud = []
+        self._volume = 1.0
         args = (self._text, self._stop, self._audible)
         self._thread = threading.Thread(target=self._run, args=args, daemon=True, name="void-tts")
         self._thread.start()
@@ -268,6 +280,8 @@ class Speaker:
 
         threading.Thread(target=produce, daemon=True, name="void-tts-synth").start()
         stream: Any = None
+        due = 0.0  # when the next sample becomes audible
+        volume = 1.0
         try:
             while not stop.is_set():
                 try:
@@ -290,14 +304,32 @@ class Speaker:
                     sounds = phonemes(part, self._root, self._voice)
                     self._on_mouth(mouth_track(samples, rate, sounds), at_time)
                 step = rate // 20
+                reference = to_reference(samples, rate) if self._echo is not None else None
                 for at in range(0, len(samples), step):
                     if stop.is_set():
                         break
-                    stream.write(samples[at : at + step].reshape(-1, 1))
+                    piece = samples[at : at + step]
+                    target = self._volume
+                    # A sudden change of volume would click.
+                    ramp = np.linspace(volume, target, len(piece), dtype=np.float32)
+                    if self._echo is not None and reference is not None:
+                        now = self._echo.clock()
+                        due = due if due > now else now + float(stream.latency)
+                        first, last = (n * ECHO_RATE // rate for n in (at, at + len(piece)))
+                        heard = (
+                            reference[first:last]
+                            * np.linspace(volume, target, last - first)[: len(reference) - first]
+                        )
+                        self._echo.played(heard, ECHO_RATE, due)
+                        due += len(piece) / rate
+                    volume = target
+                    stream.write((piece * ramp).reshape(-1, 1))
         finally:
             if stream is not None:
                 if stop.is_set():
                     stream.abort()
+                    if self._echo is not None:
+                        self._echo.cut(self._echo.clock())
                 else:
                     stream.stop()
                 stream.close()

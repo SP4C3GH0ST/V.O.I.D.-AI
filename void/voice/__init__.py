@@ -7,15 +7,18 @@ from void.voice.asr import (
     transcribe_samples,
     transcribe_wav,
     transcribe_words,
+    voice_in,
     wait_for_turn,
     warm_up,
 )
-from void.voice.barge import interruption
+from void.voice.barge import interruption, unfinished, without_echo
+from void.voice.echo import EchoPath
 from void.voice.mouth import MOUTH_FPS
 from void.voice.tts import Speaker, speak_to_wav
 
 __all__ = [
     "MOUTH_FPS",
+    "EchoPath",
     "Recorder",
     "Speaker",
     "asr_available",
@@ -25,6 +28,9 @@ __all__ = [
     "transcribe_samples",
     "transcribe_wav",
     "transcribe_words",
+    "unfinished",
+    "voice_in",
     "wait_for_turn",
     "warm_up",
+    "without_echo",
 ]

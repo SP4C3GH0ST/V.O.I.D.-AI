@@ -270,6 +270,7 @@ async def test_talking_over_a_reply_stops_it_and_starts_the_next_turn(
     monkeypatch.setattr(voice_service, "wait_for_turn", lambda _snapshot, _cancel: True)
     monkeypatch.setattr(voice_service, "transcribe_samples", lambda *_a: "Tell me about Saturn.")
     monkeypatch.setattr(voice_service, "transcribe_words", lambda *_a: mic[0])
+    monkeypatch.setattr(voice_service, "voice_in", lambda _audio: True)
 
     assert await voice.listen_turn(conversation=True) == ("Tell me about Saturn.", "speech")
     assert recorder.open and not voice.status()["listening"]

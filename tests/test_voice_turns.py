@@ -7,8 +7,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from void.voice.asr import TARGET_RATE, asr_available, resample_to_16k, wait_for_turn
-from void.voice.barge import interruption
+from void.voice.asr import TARGET_RATE, asr_available, believable, resample_to_16k, wait_for_turn
+from void.voice.barge import interruption, unfinished, without_echo
+from void.voice.echo import BLOCK, RATE, EchoPath
 from void.voice.mouth import MOUTH_FPS, mouth_track
 from void.voice.tts import speak_to_wav, split_ready, spoken_parts
 
@@ -75,6 +76,67 @@ def test_the_owner_is_told_apart_from_an_echo() -> None:
     assert interruption(heard("Titan is no what about Jupiter"), said) == (0.6, False)
     # Before any sound is played there is nothing to echo.
     assert interruption(heard("and also butter"), "") == (0.0, False)
+
+
+def test_its_own_words_are_not_a_turn() -> None:
+    # Real cases from 2026-12-24: each of these was sent as if the owner had said it.
+    said = (
+        "Movements are patterns of motion and in the detail that the eye misses. "
+        "Leave a comment. Let me know if you'd like."
+    )
+    for echo in (
+        "are patterns of motion.",
+        "and in the detail that the...",
+        "Leave a block check. Let me know if you'd like.",
+    ):
+        assert without_echo(echo, said) == ""
+    assert (
+        without_echo("Let me know if you'd like. Yes, tell me about Loki.", said)
+        == "Yes, tell me about Loki."
+    )
+    for own in ("Thank you.", "What are patterns in Python?", "No, tell me the whole story"):
+        assert without_echo(own, said) == own
+    assert without_echo("continue", "Shall I continue?") == "continue"
+
+
+def test_a_phrase_made_up_from_noise_is_dropped_but_a_real_one_is_kept() -> None:
+    # Word probabilities measured with large-v3-turbo.
+    assert not believable([("Thank", 0, 0.1, 0.03), ("you.", 0.1, 0.2, 1.0)])
+    assert believable([("Thank", 0, 0.3, 0.85), ("you.", 0.3, 0.5, 0.91)])
+    assert believable([("Okay,", 0, 0.3, 0.19), ("bye.", 0.3, 0.5, 0.86)])
+
+
+def test_someone_thinking_in_the_middle_of_a_sentence_is_waited_for() -> None:
+    assert unfinished("Give me a summary of the") and unfinished("I want, um")
+    assert not unfinished("Tell me about Loki.") and not unfinished("What are you thinking of?")
+
+
+def _speechlike(seconds: float, seed: int) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    noise = np.convolve(rng.normal(0, 1, int(seconds * RATE)), np.ones(4) / 4, "same")
+    syllables = np.repeat(rng.uniform(0, 1, int(seconds * 5) + 1), RATE // 5)[: len(noise)]
+    return np.asarray(0.15 * noise * syllables, dtype=np.float32)
+
+
+@pytest.mark.parametrize("late", [0.0, 0.25, 0.7])
+def test_its_own_voice_is_removed_and_the_owner_is_kept(late: float) -> None:
+    """0.7 s is more than a Bluetooth speaker adds, and more than the canceller can follow alone."""
+    reply, owner = _speechlike(12, 1), _speechlike(2, 2)
+    mic = np.zeros(15 * RATE, dtype=np.float32)
+    start = int(late * RATE)
+    mic[start : start + len(reply)] += 0.5 * reply
+    mic[13 * RATE : 15 * RATE] += owner
+    path = EchoPath()
+    path.played(reply, RATE, 100.0)
+    clean = np.concatenate(
+        [path.clean(mic[i : i + BLOCK], 100 + (i + BLOCK) / RATE) for i in range(0, len(mic) - BLOCK, BLOCK)]
+    )
+
+    def level(x: np.ndarray, a: float, b: float) -> float:
+        return float(np.sqrt(np.mean(x[int(a * RATE) : int(b * RATE)] ** 2)))
+
+    assert level(clean, 6, 12) < 0.05 * level(mic, 6, 12)
+    assert level(clean, 13.2, 14.9) > 0.3 * level(mic, 13.2, 14.9)
 
 
 needs_asr = pytest.mark.skipif(not asr_available(), reason="faster-whisper/sounddevice not installed")

@@ -1,5 +1,26 @@
 # Progress log
 
+## Hearing, answers and a new default model (24 Dec 2026)
+
+**Status:** implemented and gated. **NOT RUN:** the owner's own microphone and Bluetooth speaker. All echo figures below come from a simulated room.
+
+Faults found in the owner's real chats: V.O.I.D.'s own sentences and invented "Thank you." turns were sent as the owner's words, titles were misheard, summaries came back vague because every spoken reply was limited to three sentences, and facts were answered from memory.
+
+- **Echo removal (`void/voice/echo.py`):** WebRTC's echo canceller, fed with exactly what is being played. The delay of the speaker is measured from the sound itself, up to 1.2 s; the canceller alone failed at 0.5 s. What is left of an echo is silenced. Each reply logs how much was removed (levels only).
+- **Second line (`void/voice/barge.py`, `asr.believable`):** a turn that repeats the end of a reply is dropped, and so is a short phrase the recognizer itself does not believe ("Thank" at 3%, against 85% when really said).
+- **Talking over a reply:** the voice is lowered as soon as another voice is heard, then the reply stops. A sentence that breaks off in the middle gets 1.6 s to go on.
+- **Recognition:** `large-v3-turbo` replaces `small.en`. 28 noisy synthesized sentences with film and product names: 1.6 to 2.9% wrong words against 2.9 to 3.2%, most of what is left being spelling ("season 2"); about 115 ms each; about 130 MB more memory.
+- **Research before answering (`void/runtime/research.py`):** a short first step states what is asked and how long the answer should be, then V.O.I.D. reads the articles, searches and news itself. Costs about 1 s without lookups and 2 to 9 s with them; V.O.I.D. says that it is looking.
+- **Search:** Bing and Google no longer exist in the search library and were silently replaced by others. Yahoo was the only engine that answered when measured; Wikipedia is read directly (`read_article`).
+- **Model:** `gemma4:12b` is the default for Quick and Balanced; Deep stays `qwen3:14b`.
+- **Gate:** ruff, mypy, pytest 191 passed / 1 skipped, build, TypeScript, vitest 40, UI harness 24 passed with one outdated label, corrected and rerun (6/6). Live: tasks and web 3/3; talking over a reply 3/3; a story told aloud for about five minutes with a loud echo produced no turn of its own, and a real "Thank you" after it was heard.
+
+Not done: replies are still those of a 12-billion-parameter local model, which makes mistakes a large cloud model would not. Web search depends on one engine.
+
+### Correction to Phase 6
+
+The full gate had not completed when Phase 6 was committed: only its own UI test had run after the Projects screen went live. The whole harness has now passed with it. Gaps found since: a graceful shutdown marks running projects cancelled instead of resumable, runs are reclaimed only at startup, and a lease is not renewed while a step runs.
+
 ## Phase 6: process factory and durable background projects (24 Dec 2026)
 
 **Status:** implemented and verified; owner review pending. Evidence: [`acceptance/phase6.md`](acceptance/phase6.md).

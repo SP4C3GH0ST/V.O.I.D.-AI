@@ -7,20 +7,32 @@ Results are untrusted data. Providers are tried in the order that answered relia
 from __future__ import annotations
 
 import logging
+import re
+import time
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
+import httpx
 from ddgs import DDGS
 from ddgs.exceptions import DDGSException
 
 log = logging.getLogger("void.search")
 
-PROVIDERS = ("bing", "yahoo", "google")
+# Yahoo is tried twice: it was the only one that answered from this PC, and it sometimes refuses once.
+PROVIDERS = ("yahoo", "yahoo", "duckduckgo", "brave", "mojeek")
 MAX_QUERY_CHARS = 300
 MAX_RESULTS = 6
 MAX_NEWS = 8
 MAX_SNIPPET_CHARS = 500
 TIMEOUT_S = 10
+
+
+MAX_ARTICLE_CHARS = 9_000
+_WIKIPEDIA = "https://en.wikipedia.org"
+_AGENT = "VOID/0.1 (personal assistant; https://github.com/SP4C3GH0ST/V.O.I.D.-AI)"
+_STORY = re.compile(
+    r"^== ?(Plot|Plot summary|Synopsis|Story|Premise)[^=\n]*==\n(.*?)(?=^== ?[^=]|\Z)", re.M | re.S
+)
 
 
 class SearchError(RuntimeError):
@@ -97,3 +109,46 @@ def web_search(query: str) -> dict[str, Any]:
         failures.append(f"{provider}: no usable results")
     log.warning("web search failed (%s)", "; ".join(failures))
     raise SearchError("web search is not answering right now")
+
+
+def _closest(name: str, titles: list[str]) -> str:
+    """The title that is `name` itself, rather than a sequel, a soundtrack or a re-release."""
+
+    def plain(text: str) -> str:
+        words = re.findall(r"\w+", re.sub(r"\(.*?\)", " ", text).casefold().removeprefix("the "))
+        return " ".join(w for w in words if w != "film" and not re.fullmatch(r"(19|20)\d\d", w))
+
+    same = [t for t in titles if plain(t) == plain(name)]
+    year = re.search(r"\b(19|20)\d\d\b", name)
+    films = [t for t in same if name.casefold().endswith("film") and t.endswith("film)")]
+    return next((t for t in same if year and year[0] in t), (films or same or titles)[0])
+
+
+def article(name: str) -> dict[str, str]:
+    """The Wikipedia article that best matches `name`, as plain text. For a film or book: its opening and plot."""
+    name = _query(name)
+    base: dict[str, str | int] = {"action": "query", "format": "json", "formatversion": 2}
+    try:
+        with httpx.Client(timeout=TIMEOUT_S, headers={"User-Agent": _AGENT}) as client:
+
+            def ask(**params: str | int) -> Any:
+                response = client.get(f"{_WIKIPEDIA}/w/api.php", params=base | params)
+                response.raise_for_status()
+                return response.json()["query"]
+
+            hits = ask(list="search", srsearch=name, srlimit=5)["search"]
+            best = _closest(name, [str(h["title"]) for h in hits])
+            for wait in (0.0, 0.5, 1.5):  # under load it sometimes sends the page without its text
+                time.sleep(wait)
+                page = ask(prop="extracts", explaintext=1, redirects=1, titles=best)["pages"][0]
+                if page.get("extract"):
+                    break
+            title, text = str(page["title"]), str(page["extract"])
+    except (KeyError, IndexError):
+        raise SearchError(f"no article was found for {name}") from None
+    except (httpx.HTTPError, ValueError) as e:
+        raise SearchError("Wikipedia is not answering right now") from e
+    if story := _STORY.search(text):
+        text = f"{text.split(chr(10) + '==', 1)[0][:1_200]}\n\n{story[1]}:\n{story[2]}"
+    url = f"{_WIKIPEDIA}/wiki/{quote(title.replace(' ', '_'))}"
+    return {"title": title, "url": url, "text": text.strip()[:MAX_ARTICLE_CHARS]}

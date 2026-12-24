@@ -127,7 +127,7 @@ test("an approved action can be revoked before it runs", async () => {
 test("voice mute from the UI blocks speech and listening at the API", async () => {
   const { page } = main;
   await page.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByText(/small\.en \(local/)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/large-v3-turbo \(local/)).toBeVisible({ timeout: 10_000 });
   const muteBox = page.getByRole("checkbox", { name: /Mute voice/ });
   await muteBox.click();
   await expect.poll(async () => (await raw("/v1/voice/status", "GET")).json.muted).toBe(true);

@@ -16,7 +16,7 @@ from void.memory import looks_like_secret
 from void.runtime.toolbox import SPECS
 
 KNOWN_TOOLS: frozenset[str] = frozenset(SPECS)
-READ_ONLY_TOOLS: frozenset[str] = frozenset({"web_search", "news_search", "read_page"})
+READ_ONLY_TOOLS: frozenset[str] = frozenset({"web_search", "news_search", "read_article", "read_page"})
 
 MAX_TIMEOUT_S = 600
 MAX_STEPS_CAP = 12

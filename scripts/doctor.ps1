@@ -33,7 +33,8 @@ Check 'postgres bound to loopback only' {
     $ports -and -not ($ports | Where-Object { $_ -notmatch '^127\.0\.0\.1:' })
 } 'compose must publish 127.0.0.1:55432 only'
 Check 'ollama reachable' { (Invoke-RestMethod http://127.0.0.1:11434/api/version -TimeoutSec 3).version } 'start the Ollama app'
-Check 'model qwen3:8b' { (ollama list 2>$null) -match 'qwen3:8b' } 'ollama pull qwen3:8b'
+Check 'model gemma4:12b' { (ollama list 2>$null) -match 'gemma4:12b' } 'ollama pull gemma4:12b'
+Check 'model qwen3:8b (on demand)' { (ollama list 2>$null) -match 'qwen3:8b' } 'ollama pull qwen3:8b' -Optional
 Check 'model qwen3:14b (on demand)' { (ollama list 2>$null) -match 'qwen3:14b' } 'ollama pull qwen3:14b' -Optional
 
 Write-Step 'Secrets (presence only)'

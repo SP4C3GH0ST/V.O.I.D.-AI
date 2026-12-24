@@ -17,4 +17,4 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\setup.ps1   
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1     # start V.O.I.D.
 ```
 
-Requires Windows 11, Node 26.15+, uv, Docker Desktop, Ollama with `qwen3:8b`, and an NVIDIA GPU. See [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
+Requires Windows 11, Node 26.15+, uv, Docker Desktop, Ollama with `gemma4:12b`, and an NVIDIA GPU. See [`docs/OPERATIONS.md`](docs/OPERATIONS.md).

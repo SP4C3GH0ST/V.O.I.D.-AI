@@ -78,7 +78,7 @@ async def test_trio_draft_approve_run_pause(api: Api) -> None:
     assert started.status_code == 201, started.text
     run = started.json()
     assert run["status"] == "queued"
-    assert run["model"] == "ollama/qwen3:8b"
+    assert run["model"] == "ollama/gemma4:12b"
 
     finished = await _wait_terminal(api, run["id"])
     assert finished["status"] == "succeeded", finished

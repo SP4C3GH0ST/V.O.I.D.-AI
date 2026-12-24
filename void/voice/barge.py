@@ -27,6 +27,57 @@ def _echo(word: str, said: list[str]) -> bool:
     )
 
 
+def _matches(a: str, b: str) -> bool:
+    return a == b or (min(len(a), len(b)) > 2 and SequenceMatcher(None, a, b).ratio() >= _SIMILAR)
+
+
+def without_echo(text: str, said: str) -> str:
+    """What the owner said in `text`, when it may begin with the end of what V.O.I.D. was saying.
+
+    Only three or more words in the same order as `said` count, so the owner can still answer "continue" to "shall
+    I continue?".
+    """
+    spoken = _plain(said)
+    pieces = [(m.group(), m.end()) for m in re.finditer(r"[A-Za-z0-9']+", text)]
+    words = [w.lower() for w, _ in pieces]
+    if not words or not spoken:
+        return text
+    best = 0
+    for start in range(len(spoken)):
+        at, matched, misses, end = start, 0, 0, 0
+        for i, word in enumerate(words):
+            # The echo is often misheard: allow one wrong word between right ones.
+            if at < len(spoken) and _matches(word, spoken[at]):
+                matched, misses, end = matched + 1, 0, i + 1
+            elif misses or not matched:
+                break
+            else:
+                misses = 1
+            at += 1
+        if matched >= 3 and matched * 4 >= end * 3:
+            best = max(best, end)
+    if best < len(words):
+        # Misheard all through: still an echo when most words are there, in order.
+        same = sum(m.size for m in SequenceMatcher(None, words, spoken, autojunk=False).get_matching_blocks())
+        if same >= 4 and same * 10 >= len(words) * 7:
+            return ""
+    if not best:
+        return text
+    return text[pieces[best - 1][1] :].lstrip(" .,;:!?-\u2026") if best < len(words) else ""
+
+
+_OPEN_END = re.compile(
+    r"(\.\.\.|\u2026|,|-|\b(and|or|but|so|because|to|the|a|an|of|for|with|about|in|on|my|your|if|when|that|which|"
+    r"like|is|are|um|uh))\W*$",
+    re.IGNORECASE,
+)
+
+
+def unfinished(text: str) -> bool:
+    """Whether the owner probably only stopped to think."""
+    return bool(_OPEN_END.search(text)) and not text.rstrip().endswith(("?", "!"))
+
+
 def interruption(heard: list[Word], said: str) -> tuple[float, bool] | None:
     """When the owner started talking over `said`, and whether it was an order to stop. None for an echo."""
     spoken = _plain(said)

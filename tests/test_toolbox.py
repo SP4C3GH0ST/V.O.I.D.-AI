@@ -94,3 +94,12 @@ def test_only_workspace_documents_can_be_opened(tmp_path: Path, monkeypatch: pyt
     for path in (outside, inside / ".." / "other.txt", inside / "run.bat"):
         with pytest.raises(ValueError):
             documents.open_file(inside, path)
+
+
+def test_an_article_is_matched_to_the_work_itself() -> None:
+    from void.control.search import _closest
+
+    titles = ["Avengers Endgame: Encore", "Avengers: Endgame", "Avengers: Endgame (soundtrack)"]
+    assert _closest("Avengers: Endgame 2019 film", titles) == "Avengers: Endgame"
+    films = ["Avengers (Marvel Cinematic Universe)", "The Avengers (1998 film)", "The Avengers (2012 film)"]
+    assert _closest("Avengers 2012 film", films) == "The Avengers (2012 film)"

@@ -35,7 +35,7 @@ describe("conversation list", () => {
   });
 
   it("labels replies with the mode that produced them", () => {
-    expect(modeLabel("ollama/qwen3:8b", false)).toBe("Quick · qwen3:8b");
+    expect(modeLabel("ollama/gemma4:12b", false)).toBe("Quick · gemma4:12b");
     expect(modeLabel("ollama/qwen3:14b", true)).toBe("Deep · qwen3:14b");
     expect(modeLabel("ollama/qwen3:8b", undefined)).toBe("qwen3:8b");
     expect(modeLabel(undefined, true)).toBeNull();

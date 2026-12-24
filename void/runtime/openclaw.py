@@ -76,6 +76,8 @@ class OpenClawRuntime:
         allowed_tools: Any = None,
         extra_instruction: str | None = None,
         max_steps: int | None = None,
+        owner_text: str | None = None,
+        spoken: bool = False,
     ) -> AsyncIterator[Chunk]:
         if allowed_tools is not None or extra_instruction is not None or max_steps is not None:
             raise RuntimeError_(

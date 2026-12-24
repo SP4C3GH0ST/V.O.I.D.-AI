@@ -20,6 +20,7 @@ from uuid import uuid4
 import httpx
 
 from void.domain.models import ComponentHealth
+from void.runtime import research
 from void.runtime.base import (
     Chunk,
     Completed,
@@ -31,13 +32,13 @@ from void.runtime.base import (
     ToolStarted,
 )
 from void.runtime.persona import SOUL
-from void.runtime.toolbox import LABELS, Toolbox
+from void.runtime.toolbox import LABELS, Toolbox, ToolResult
 
 log = logging.getLogger("void.runtime")
 
 MAX_STEPS = 6
 HARD_MAX_STEPS = 12
-CONTEXT_TOKENS = 16_384
+CONTEXT_TOKENS = 32_768
 HISTORY_CHARS = 16_000
 
 # The time is mentioned only when it matters: given with every message, the model kept repeating it.
@@ -163,10 +164,14 @@ class AssistantRuntime:
         allowed_tools: Any = None,
         extra_instruction: str | None = None,
         max_steps: int | None = None,
+        owner_text: str | None = None,
+        spoken: bool = False,
     ) -> AsyncIterator[Chunk]:
         if model not in self._allowed:
             raise ModelNotAllowed(f"model {model!r} is not allowed in local_only mode")
-        toolbox = Toolbox(self._workspace, text, allowed_tools)
+        # `text` can carry VOID's own notes; what a turn may do depends only on the owner's words.
+        asked = text if owner_text is None else owner_text
+        toolbox = Toolbox(self._workspace, asked, allowed_tools)
         step_cap = MAX_STEPS if max_steps is None else max(1, min(int(max_steps), HARD_MAX_STEPS))
         system = system_prompt(datetime.now())
         if extra_instruction:
@@ -180,6 +185,12 @@ class AssistantRuntime:
         done: list[str] = []
         retried = False
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
+        if allowed_tools is None and (plan := await self._plan(model, messages, toolbox, asked, spoken)):
+            looked_up: list[Message] = []
+            async for event in self._look_up(plan, toolbox, looked_up):
+                yield event
+            messages[-1]["content"] += "\n\n" + research.brief(plan, bool(looked_up))
+            messages.extend(looked_up)
         for step in range(step_cap + 1):
             # The last step gets no tools, so a turn always ends in an answer.
             tools = toolbox.specs() if step < step_cap else []
@@ -222,8 +233,61 @@ class AssistantRuntime:
             raise RuntimeError_("the model finished without an answer")
         yield Completed(answer, usage)
 
+    async def _plan(
+        self, model: str, messages: list[Message], toolbox: Toolbox, text: str, spoken: bool
+    ) -> research.Plan | None:
+        """What is being asked, and what to look up. None when the model gives no usable answer."""
+        # The same beginning as the answer that follows, so Ollama reads it only once.
+        ask = [*messages[:-1], {"role": "user", "content": research.question(text, spoken, datetime.now())}]
+        content: list[str] = []
+        async for part in self._chat(model, ask, toolbox.specs(), False, research.SCHEMA):
+            content.append((part.get("message") or {}).get("content") or "")
+        plan = research.read_plan("".join(content))
+        log.debug("plan: %s", plan)
+        return plan
+
+    async def _look_up(
+        self, plan: research.Plan, toolbox: Toolbox, found: list[Message]
+    ) -> AsyncIterator[ToolStarted | ToolFinished]:
+        """Makes the plan's lookups side by side, then reads the best page of each web search in full."""
+        # Both refuse a burst.
+        few, some = asyncio.Semaphore(2), asyncio.Semaphore(4)
+
+        async def one(tool: str, args: dict[str, Any]) -> ToolResult:
+            async with few if tool == "web_search" else some:
+                return await asyncio.to_thread(toolbox.run, tool, args)
+
+        texts: list[tuple[str, dict[str, Any], str]] = []
+        taken: set[str] = set()
+        calls: list[tuple[str, dict[str, Any]]] = list(plan.lookups)
+        while calls:
+            ids = [uuid4().hex for _ in calls]
+            for call_id, (tool, _args) in zip(ids, calls, strict=True):
+                yield ToolStarted(call_id, tool, LABELS[tool])
+            results = await asyncio.gather(*(one(tool, args) for tool, args in calls))
+            pages: list[tuple[str, dict[str, Any]]] = []
+            for call_id, (tool, args), result in zip(ids, calls, results, strict=True):
+                yield ToolFinished(call_id, tool, result.summary, result.verified, result.detail)
+                texts.append((tool, args, result.for_model))
+                if tool == "web_search" and (
+                    url := research.best_page(result.detail.get("sources", []), taken)
+                ):
+                    taken.add(url)
+                    pages.append(("read_page", {"url": url}))
+            calls = pages
+        limit = research.READ_CHARS // max(1, len(texts))
+        for tool, args, text in texts:
+            call = {"function": {"name": tool, "arguments": args}}
+            found.append({"role": "assistant", "content": "", "tool_calls": [call]})
+            found.append({"role": "tool", "tool_name": tool, "content": text[:limit]})
+
     async def _chat(
-        self, model: str, messages: list[Message], tools: list[dict[str, Any]], reasoning: bool
+        self,
+        model: str,
+        messages: list[Message],
+        tools: list[dict[str, Any]],
+        reasoning: bool,
+        schema: dict[str, Any] | None = None,
     ) -> AsyncGenerator[dict[str, Any]]:
         body = {
             "model": model.removeprefix("ollama/"),
@@ -234,6 +298,8 @@ class AssistantRuntime:
             "keep_alive": "30m",
             "options": {"num_ctx": CONTEXT_TOKENS, "temperature": 0.7},
         }
+        if schema is not None:
+            body |= {"format": schema, "options": {"num_ctx": CONTEXT_TOKENS, "temperature": 0}}
         finished = False
         try:
             async with self._client.stream("POST", "/api/chat", json=body) as response:

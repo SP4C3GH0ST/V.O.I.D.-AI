@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 import pytest
 
-from void.control import documents
+from void.control import documents, search
 from void.runtime.assistant import MAX_STEPS, AssistantRuntime, trim_history, with_time
 from void.runtime.base import Chunk, Completed, ModelNotAllowed, RuntimeError_, ToolFinished, ToolStarted
 
@@ -24,12 +24,18 @@ def _reply(content: str = "", calls: list[Any] | None = None) -> httpx.Response:
 
 
 async def _run(
-    tmp_path: Path, answer: Callable[[int, dict[str, Any]], httpx.Response], **kw: Any
+    tmp_path: Path,
+    answer: Callable[[int, dict[str, Any]], httpx.Response],
+    plan: dict[str, Any] | None = None,
+    **kw: Any,
 ) -> tuple[list[Chunk], list[dict[str, Any]]]:
     bodies: list[dict[str, Any]] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
-        bodies.append(json.loads(request.content))
+        body = json.loads(request.content)
+        if "format" in body:  # the planning step before every answer
+            return _reply(json.dumps(plan or {"length": "medium"}))
+        bodies.append(body)
         return answer(len(bodies), bodies[-1])
 
     async def history(_ref: str) -> list[dict[str, Any]]:
@@ -61,6 +67,43 @@ async def test_tool_call_runs_and_its_result_reaches_the_model(tmp_path: Path) -
     sent = [m["content"] for m in bodies[0]["messages"][1:]]
     assert sent[:2] == ["earlier", "yes"] and sent[2].startswith("make a note")
     assert isinstance(chunks[-1], Completed) and chunks[-1].text == "Made it."
+
+
+async def test_facts_are_looked_up_before_the_model_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def article(name: str) -> dict[str, str]:
+        return {"title": name, "url": "https://en.wikipedia.org/wiki/X", "text": f"Plot of {name}"}
+
+    monkeypatch.setattr(search, "article", article)
+    plan = {"request": "the story", "articles": ["One", "Two", "One"], "length": "long"}
+    chunks, bodies = await _run(tmp_path, lambda _n, _b: _reply("Once..."), plan, text="tell it", spoken=True)
+    assert [c.tool for c in chunks if isinstance(c, ToolFinished)] == ["read_article"] * 2
+    sent = bodies[0]["messages"]
+    assert [m["content"].split("\n")[-1] for m in sent if m["role"] == "tool"] == [
+        "Plot of One",
+        "Plot of Two",
+    ]
+    asked = next(m["content"] for m in sent if m["content"].startswith("tell it"))
+    assert "the story" in asked and "900" in asked
+
+
+async def test_an_unusable_plan_does_not_stop_the_answer(tmp_path: Path) -> None:
+    chunks, _ = await _run(tmp_path, lambda _n, _b: _reply("Hello"), {"length": "endless"})
+    assert isinstance(chunks[-1], Completed) and chunks[-1].text == "Hello"
+
+
+async def test_an_agent_cannot_use_a_tool_outside_its_allowlist(tmp_path: Path) -> None:
+    chunks, bodies = await _run(
+        tmp_path,
+        lambda n, _b: _reply(calls=[NOTE]) if n == 1 else _reply("No."),
+        {"articles": ["One"]},
+        allowed_tools={"web_search"},
+    )
+    assert [t["function"]["name"] for t in bodies[0]["tools"]] == ["web_search"]
+    refused = [c for c in chunks if isinstance(c, ToolFinished)]
+    assert len(refused) == 1 and not refused[0].verified
+    assert not (tmp_path / "notes").exists()
 
 
 async def test_empty_reply_is_retried_once_with_thinking(tmp_path: Path) -> None:

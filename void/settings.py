@@ -39,8 +39,12 @@ class Settings(BaseSettings):
 
     runtime: RuntimeKind = RuntimeKind.ASSISTANT
     privacy_mode: Literal["local_only"] = "local_only"
-    default_model: str = "ollama/qwen3:8b"
-    allowed_local_models: tuple[str, ...] = ("ollama/qwen3:8b", "ollama/qwen3:14b")
+    default_model: str = "ollama/gemma4:12b"
+    allowed_local_models: tuple[str, ...] = (
+        "ollama/gemma4:12b",
+        "ollama/qwen3:8b",
+        "ollama/qwen3:14b",
+    )
 
     ollama_base_url: str = "http://127.0.0.1:11434"
     openclaw_port: int = 18789
@@ -53,7 +57,7 @@ class Settings(BaseSettings):
 
     # Local speech recognition (Phase 3). The model files live outside the repo, on the owner's
     # models drive by default; see `asr_root`.
-    asr_model: str = "small.en"
+    asr_model: str = "large-v3-turbo"
     asr_model_root: Path = Path(r"E:\ollama-models\whisper")
     # Kokoro speech output; without its files the Windows voices are used. See scripts/setup_voice.py.
     # Kokoro voices joined with "+" are blended.

@@ -13,7 +13,7 @@ flowchart TD
   W --> G[LangGraph task graphs]
   G --> R[AgentRuntime interface]
   R -->|HTTP now, WS later| OC[OpenClaw gateway 2026.12.17, child process]
-  OC --> OL[Ollama 0.40.25, qwen3:8b default]
+  OC --> OL[Ollama 0.40.25, gemma4:12b default]
   R -. fallback adapter .-> OL
   G --> P[Policy broker: permissions, approvals, budgets, audit]
   P --> T[Typed VOID tools]
@@ -50,7 +50,7 @@ flowchart TD
 | 3D core, 60K particles | 232 fps uncapped during inference (browser); 30 fps cap stable |
 | OpenClaw prompt overhead | ~3,750 tokens per turn |
 
-Default policy: qwen3:8b; 14B only on request, with reduced context or the renderer in low-power mode.
+Default policy since 24 Dec 2026: gemma4:12b at 32K context (about 11.9 GiB in use together with speech recognition and the desktop); qwen3:14b only on request, with reduced context or the renderer in low-power mode.
 
 ## Repository layout (Phase 1)
 
@@ -91,6 +91,6 @@ Default policy: qwen3:8b; 14B only on request, with reduced context or the rende
 - **Approvals before effects.** `void/control/approvals.py` binds each approval to a SHA-256 over canonical JSON of `tool@version + args`. Preview creates a pending approval (5-minute TTL); the owner approves or denies in the UI; execution re-validates the schema and compares the hash — any mismatch invalidates the approval to `denied` (T17). Approvals are single-use (`consumed`), revocable, and expire lazily on read. The model has no tool-calling path; only the owner principal can decide.
 - **Fixed registry, verified postconditions.** `void/control/tools.py` defines five tools (`windows.list_windows` R0, `web.read_public_page` R0, `windows.open_notepad` R1, `files.write_spreadsheet` R1, `windows.screenshot` R2). Validation runs at preview and again at execution; writes are confined to the workspace via `resolve_in_workspace`; every run checks a postcondition (file read-back, reopened spreadsheet, observed Notepad window, reopened PNG) before reporting success. There is no shell anywhere — processes start from argv lists only.
 - **Web reading without a browser.** `void/control/web.py` fetches HTTPS URLs directly (port 443 only, no URL credentials, every redirect re-validated, hosts must resolve only to globally-routed addresses, 512 KB / 8,000-character caps, HTML→text). Playwright in a separate profile is deferred until browser binaries are intentionally installed. Page text is returned strictly as data (T14).
-- **Voice is local.** Local Kokoro speech (`bm_george`, Windows voices as fallback) and faster-whisper `small.en`, on the GPU when Ollama's CUDA libraries can be used, otherwise the CPU. `RunManager` feeds a spoken run's text to `VoiceService` as it streams; `tts.py` cuts it into sentences and prepares the next one while the current one plays. Recognition runs on a single dedicated thread, because a GPU model loaded on one thread and used on another crashes the process at exit. `voice.mouth` events carry mouth shapes measured from each sentence's audio and the time it becomes audible; the desktop face plays them back. Voice events never contain text; audit records character counts.
+- **Voice is local.** Local Kokoro speech (`bm_george`, Windows voices as fallback) and faster-whisper `large-v3-turbo`, on the GPU when Ollama's CUDA libraries can be used, otherwise the CPU. `RunManager` feeds a spoken run's text to `VoiceService` as it streams; `tts.py` cuts it into sentences and prepares the next one while the current one plays. Recognition runs on a single dedicated thread, because a GPU model loaded on one thread and used on another crashes the process at exit. `voice.mouth` events carry mouth shapes measured from each sentence's audio and the time it becomes audible; the desktop face plays them back. Voice events never contain text; audit records character counts. The microphone passes through `EchoPath` (`echo.py`), which removes what the speaker is playing before anything listens to it.
 - **Brain states.** Approval, speaking and listening join the Phase 2 priority order (disconnected > stopped-hold > approval > error > speaking > executing > planning > listening > idle); `routes.ts` maps `approval.*`, `tool.*` and `voice.state_changed` events to pulses on the real routes (API↔Database for approvals, API↔Gateway/Model for voice), with no new hubs.
 - **Workspace and models.** Tool writes land in `workspace_dir` (the `workspace_root` setting, else `<data_dir>/workspace` — `%LOCALAPPDATA%\VOID\workspace` on this PC), created at API start. The ASR model root defaults to `E:\ollama-models\whisper` here, falling back to `<data_dir>/models/whisper`.

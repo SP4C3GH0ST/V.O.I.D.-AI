@@ -28,7 +28,7 @@ from void.settings import RuntimeKind, Settings
 pytestmark = pytest.mark.integration
 
 TOKEN = secrets.token_hex(32)
-MODELS = ("ollama/qwen3:8b", "ollama/qwen3:14b")
+MODELS = ("ollama/gemma4:12b", "ollama/qwen3:14b")
 
 
 @dataclass

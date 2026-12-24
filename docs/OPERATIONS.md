@@ -60,7 +60,7 @@ What `dev.ps1` does, in order:
 6. Opens the desktop window with the token in its environment.
 7. When the window closes (or Ctrl+C), asks the API to shut down gracefully (20 s), then force-stops it. The gateway exits with the API.
 
-Ollama must already be running (tray app) with `qwen3:8b` pulled.
+Ollama must already be running (tray app) with `gemma4:12b` pulled.
 
 ## Using voice and tools (Phase 3)
 
@@ -68,6 +68,7 @@ Ollama must already be running (tray app) with `qwen3:8b` pulled.
 - **Approvals screen:** every preview created, with risk, status (pending/approved/denied/consumed/revoked/expired) and expiry time. Approve or deny pending ones; revoke approved ones before they run. Approvals expire after five minutes and work once. Changing the arguments after approval invalidates it — that is the tamper defence (T17) working as designed.
 - **Voice:** the voice button starts a conversation: talk, pause, and V.O.I.D. acts and answers aloud, then listens again. Say goodbye, press End, or stay silent for 20 seconds to finish; Interrupt cuts a reply short and listens at once. The microphone button only dictates into the message box. Mute turns microphone and speech off. Install the natural voice with `scripts\setup_voice.py`. The face button on the brain tile, or Settings → Appearance → Show, switches between the brain and the face.
 - **Settings → Voice:** transcription engine and microphone status, current voice state, and the mute checkbox. The whisper model files live on `E:\ollama-models\whisper` on this PC (`asr_model_root` setting).
+- **If V.O.I.D. answers itself:** look in `%LOCALAPPDATA%\VOID\logs` for lines with `after echo removal`. They give the level before and after and the measured delay of the speaker. Less than 15 dB of difference means the echo is not being found.
 - **Test account for broader desktop control:** UFO-style automation stays disabled until it can run in the separate standard account. The owner creates it once, elevated: `powershell -ExecutionPolicy RemoteSigned -File scripts\setup-test-account.ps1` (prompts for a password; the script stores nothing). Remove it later with `Remove-LocalUser -Name voidtest` in an elevated shell.
 
 ## Troubleshooting (Phase 1)

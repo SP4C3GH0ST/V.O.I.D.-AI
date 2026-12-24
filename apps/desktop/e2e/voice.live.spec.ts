@@ -4,7 +4,7 @@ import { launchDesktop, shot, TestApi } from "./harness";
 // Phase 3 gate: voice -> open an approved app -> write a file -> verify. Recorded speech stands in for the
 // microphone; recognition, model, tools, Notepad and the spoken reply are real. Run with VOID_LIVE=1.
 test.skip(process.env.VOID_LIVE !== "1", "live voice test; set VOID_LIVE=1");
-test.setTimeout(5 * 60_000);
+test.setTimeout(10 * 60_000);
 
 test("the owner talks over a reply, which stops, and the conversation goes on in the same chat", async () => {
   const api = new TestApi(8778, "assistant", {
@@ -55,8 +55,37 @@ test("a spoken request is heard, done, verified and answered aloud, then V.O.I.D
     await expect(bar).toHaveAttribute("data-phase", "listening", { timeout: 60_000 });
     // "Goodbye" ends the conversation and releases the microphone.
     await expect(bar).toHaveCount(0, { timeout: 30_000 });
+    // Its own voice came back through the microphone all along, and none of it was taken for the owner.
+    await expect(page.locator(".message.user")).toHaveCount(1);
     const r = await fetch(`${api.url}/v1/voice/status`, { headers: { Authorization: `Bearer ${api.token}` } });
     expect(((await r.json()) as { listening: boolean }).listening).toBe(false);
+  } finally {
+    await app.close();
+    await api.stop();
+  }
+});
+
+test("a story asked for aloud is told as a story, from looked-up facts, and V.O.I.D. never answers itself", async () => {
+  const api = new TestApi(8778, "assistant", {
+    module: "tests.voice_api",
+    env: { VOID_TEST_SPEECH: "Tell me the story of Avengers Infinity War and Endgame, not a list of films.|Thank you.|Goodbye." },
+  });
+  await api.start();
+  const { app, page } = await launchDesktop(api);
+  try {
+    await page.getByRole("button", { name: "Start voice conversation" }).click();
+    const panel = page.getByTestId("talk-panel");
+    await expect(panel).toHaveAttribute("data-phase", "speaking", { timeout: 60_000 });
+    const story = page.locator(".message.assistant").first();
+    await expect(story.locator(".step.ok").first()).toContainText("Wikipedia", { timeout: 60_000 });
+    await expect(story).toContainText("Tony", { timeout: 60_000 });
+    await shot(page, "voice-story");
+    // A long story takes minutes to say. The next words come only when it is over.
+    await expect(panel).toHaveCount(0, { timeout: 8 * 60_000 });
+    const said = await page.locator(".message.user").allInnerTexts();
+    expect(said).toHaveLength(2);
+    expect(said[1]).toMatch(/thank/i);
+    expect((await story.innerText()).split(/\s+/).length).toBeGreaterThan(300);
   } finally {
     await app.close();
     await api.stop();

@@ -63,7 +63,7 @@ Write-Ok 'void and void_test at head'
 
 Write-Step 'Local models'
 $models = ollama list 2>$null
-foreach ($m in 'qwen3:8b') {
+foreach ($m in 'gemma4:12b') {
     if ($models -match [regex]::Escape($m)) { Write-Ok "$m pulled" } else { Write-Warn2 "$m missing: run 'ollama pull $m'" }
 }
 

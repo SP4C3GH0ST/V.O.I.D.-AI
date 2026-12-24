@@ -2,13 +2,15 @@
 
 The phrases in VOID_TEST_SPEECH (separated by "|") are heard in real time, one per turn, with silence between.
 A phrase that starts with "!" is said over the reply instead.
-Speech recognition, the model, tools and spoken replies are all real.
+The microphone also hears V.O.I.D.'s own voice as a room with a Bluetooth speaker returns it: late, reverberant,
+distorted, and louder than the owner. Speech recognition, the model, tools and spoken replies are all real.
 """
 
 from __future__ import annotations
 
 import os
 import runpy
+import threading
 import time
 from typing import Any
 
@@ -16,6 +18,7 @@ import numpy as np
 
 from void.settings import get_settings
 from void.voice.asr import TARGET_RATE, resample_to_16k
+from void.voice.echo import BLOCK, LEAD_S, EchoPath
 from void.voice.tts import synthesize
 
 _settings = get_settings()
@@ -23,7 +26,9 @@ _phrases = [
     (phrase.startswith("!"), resample_to_16k(*synthesize(phrase.lstrip("!"), _settings.tts_root, "bf_emma")))
     for phrase in os.environ["VOID_TEST_SPEECH"].split("|")
 ]
-_TALK_OVER_AFTER_S = 1.0
+_TALK_OVER_AFTER_S = 4.0
+_ECHO_LATE_S = 0.35
+_ECHO_TAPS = ((0.0, 1.0), (0.013, 0.4), (0.029, -0.3), (0.047, 0.2), (0.083, 0.1))
 
 
 class RecordedSpeech:
@@ -31,17 +36,41 @@ class RecordedSpeech:
 
     service: Any = None
 
-    def __init__(self) -> None:
+    def __init__(self, echo: EchoPath | None = None) -> None:
+        self._echo = echo
         self.recording = False
+        self._lock = threading.Lock()
         self._audio = np.zeros(0, dtype=np.float32)
         self._clip = np.zeros(0, dtype=np.float32)
-        self._last = 0.0
+        self._noise = np.random.default_rng(0)
         self._state = ""
         self._since = 0.0
 
     def start(self) -> None:
-        self.__init__()  # type: ignore[misc]
-        self.recording, self._last = True, time.monotonic()
+        self._audio = self._clip = np.zeros(0, dtype=np.float32)
+        self._state = ""
+        if self._echo is not None:
+            self._echo.start()
+        self.recording = True
+        threading.Thread(target=self._capture, daemon=True).start()
+
+    def _capture(self) -> None:
+        at = time.perf_counter()
+        while self.recording:
+            at += BLOCK / TARGET_RATE
+            time.sleep(max(0.0, at - time.perf_counter()))
+            self._cue(time.monotonic())
+            block = self._noise.normal(0, 0.001, BLOCK).astype(np.float32)
+            said, self._clip = self._clip[:BLOCK], self._clip[BLOCK:]
+            block[: len(said)] += 0.6 * said
+            if self._echo is not None:
+                first = int((at - LEAD_S - _ECHO_LATE_S) * TARGET_RATE) - BLOCK
+                with self._echo._lock:
+                    parts = [g * self._echo._far(first - int(d * TARGET_RATE), BLOCK) for d, g in _ECHO_TAPS]
+                block += np.tanh(2 * np.sum(parts, axis=0)).astype(np.float32) / 2
+                block = self._echo.clean(block, at)
+            with self._lock:
+                self._audio = np.concatenate([self._audio, block])
 
     def _cue(self, now: float) -> None:
         state = self.service.state
@@ -53,23 +82,17 @@ class RecordedSpeech:
             self._clip = _phrases.pop(0)[1]
 
     def snapshot(self) -> np.ndarray:
-        if self.recording:
-            now = time.monotonic()
-            self._cue(now)
-            count = int((now - self._last) * TARGET_RATE)
-            self._last += count / TARGET_RATE
-            new = np.zeros(count, dtype=np.float32)
-            said, self._clip = self._clip[:count], self._clip[count:]
-            new[: len(said)] = said
-            self._audio = np.concatenate([self._audio, new])
-        return self._audio
+        with self._lock:
+            return self._audio
 
     def drop_before(self, sample: int) -> None:
-        self._audio = self._audio[sample:]
+        with self._lock:
+            self._audio = self._audio[sample:]
 
     def stop(self) -> np.ndarray:
-        audio = self.snapshot()
-        self.recording, self._audio = False, np.zeros(0, dtype=np.float32)
+        self.recording = False
+        with self._lock:
+            audio, self._audio = self._audio, np.zeros(0, dtype=np.float32)
         return audio
 
 

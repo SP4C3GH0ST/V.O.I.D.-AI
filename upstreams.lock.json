@@ -58,7 +58,9 @@
     }
   ],
   "models": [
-    { "name": "qwen3:8b", "source": "ollama library", "digest": "500a1f067a9f", "quantization": "Q4_K_M", "role": "default local model" },
+    { "name": "gemma4:12b", "source": "ollama library", "digest": "6114515d63c1", "quantization": "Q4_K_M", "license": "Apache-2.0", "role": "default local model" },
+    { "name": "faster-whisper-large-v3-turbo", "source": "huggingface mobiuslabsgmbh", "digest": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf", "role": "speech recognition" },
+    { "name": "qwen3:8b", "source": "ollama library", "digest": "500a1f067a9f", "quantization": "Q4_K_M", "role": "smaller local model" },
     { "name": "qwen3:14b", "source": "ollama library", "digest": "bdbd181c33f2", "role": "on-demand larger local model" }
   ],
   "spike_dependencies": {

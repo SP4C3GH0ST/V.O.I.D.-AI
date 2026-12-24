@@ -39,10 +39,15 @@ FLUSH_CHARS = 400
 ACTOR_RUNTIME = "runtime"
 ACTOR_VOID = "void"
 SPOKEN_NOTE = (
-    "\n\n(This was said aloud and your reply will be read out. Do the task fully, then reply in one to three "
-    "short, natural sentences: no lists, links, headings or symbols. Make the first sentence only two to six "
-    "words long, and let it already say something.)"
+    "\n\n(This was said aloud, and your reply will be read out. Speech recognition may have misheard a word: read "
+    "it as what makes sense in this conversation, without remarking on it. Do exactly what was asked, at the length "
+    "it needs: a remark or a simple question gets a sentence or two; a story, summary or explanation is told in "
+    "full, and if a long one was asked for, it is long. Speak in flowing sentences, with no lists, links, headings "
+    "or symbols. Begin with a short sentence that already says something.)"
 )
+# Said when a search starts before anything else was, so that the owner is not left in silence.
+LOOKING = "One moment, I'm looking that up. "
+_LOOKUPS = {"web_search", "news_search", "read_article"}
 
 
 class ReplyVoice(Protocol):
@@ -131,7 +136,7 @@ class RunManager:
 
         run, conv, prompt, reasons = await self._writer.write(tx)
         task = asyncio.create_task(
-            self._execute(run, conv.runtime_session_ref, prompt, reasons, spoken), name=f"run-{run.id}"
+            self._execute(run, conv.runtime_session_ref, prompt, reasons, spoken, text), name=f"run-{run.id}"
         )
         self._tasks[run.id] = task
         task.add_done_callback(lambda t: self._on_done(run, t))
@@ -188,27 +193,30 @@ class RunManager:
         await asyncio.gather(*tasks, return_exceptions=True)
         await asyncio.gather(*list(self._finalizers), return_exceptions=True)
 
-    async def _execute(self, run: Run, session_ref: str, prompt: str, reasoning: bool, spoken: bool) -> None:
+    async def _execute(
+        self, run: Run, session_ref: str, prompt: str, reasoning: bool, spoken: bool, said: str
+    ) -> None:
         voice = self._voice if spoken else None
         if voice is None:
-            await self._generate(run, session_ref, prompt, reasoning, None)
+            await self._generate(run, session_ref, prompt, reasoning, None, said)
             return
         self._spoken_run = run.id
         completed = False
         await voice.begin_reply()
         try:
-            completed = await self._generate(run, session_ref, prompt, reasoning, voice)
+            completed = await self._generate(run, session_ref, prompt, reasoning, voice, said)
         finally:
             if self._spoken_run == run.id:
                 self._spoken_run = None
             await voice.end_reply(completed=completed)
 
     async def _generate(
-        self, run: Run, session_ref: str, prompt: str, reasoning: bool, voice: ReplyVoice | None
+        self, run: Run, session_ref: str, prompt: str, reasoning: bool, voice: ReplyVoice | None, said: str
     ) -> bool:
         """Runs the model to the end. True when the reply completed."""
         buffer: list[str] = []
         last_flush = time.monotonic()
+        spoke = False
 
         async def flush() -> None:
             nonlocal last_flush
@@ -236,11 +244,17 @@ class RunManager:
             await self._transition(run, RunStatus.RUNNING)
             async with asyncio.timeout(self._timeout):
                 stream = self._runtime.stream(
-                    session_ref=session_ref, model=run.model, text=prompt, reasoning=reasoning
+                    session_ref=session_ref,
+                    model=run.model,
+                    text=prompt,
+                    reasoning=reasoning,
+                    owner_text=said,
+                    spoken=voice is not None,
                 )
                 async for chunk in stream:
                     if isinstance(chunk, Delta):
                         buffer.append(chunk.text)
+                        spoke = True
                         if voice is not None:
                             voice.feed_reply(chunk.text)
                         if (
@@ -250,6 +264,9 @@ class RunManager:
                             await flush()
                     elif isinstance(chunk, ToolStarted | ToolFinished):
                         await flush()
+                        if voice is not None and not spoke and chunk.tool in _LOOKUPS:
+                            spoke = True
+                            voice.feed_reply(LOOKING)
                         await self._tool_event(run, chunk)
                     elif isinstance(chunk, Completed):
                         await flush()

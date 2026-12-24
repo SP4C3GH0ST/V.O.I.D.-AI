@@ -6,6 +6,7 @@ import type { VoidState } from "../useVoid";
 const TOOL_OPTIONS: { name: string; label: string }[] = [
   { name: "web_search", label: "Web search" },
   { name: "news_search", label: "News search" },
+  { name: "read_article", label: "Read an encyclopedia article" },
   { name: "read_page", label: "Read a page" },
   { name: "create_spreadsheet", label: "Create spreadsheet" },
   { name: "create_document", label: "Create document" },

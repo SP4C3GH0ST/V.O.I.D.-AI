@@ -24,13 +24,13 @@ def test_only_ollama_provider_on_loopback(tmp_path: Path) -> None:
     assert all(m["reasoning"] is True for m in providers["ollama"]["models"])
     assert all(m["reasoning"] is False for m in providers["ollama-quick"]["models"])
     assert providers["ollama"]["baseUrl"] == "http://127.0.0.1:11434"
-    assert [m["id"] for m in providers["ollama"]["models"]] == ["qwen3:8b", "qwen3:14b"]
+    assert [m["id"] for m in providers["ollama"]["models"]] == ["gemma4:12b", "qwen3:8b", "qwen3:14b"]
     assert all(m["compat"]["supportsTools"] is False for m in providers["ollama"]["models"])
     assert cfg["plugins"]["allow"] == ["ollama"]
     assert cfg["plugins"]["slots"]["memory"] == "none"
     assert "skill-workshop" in cfg["plugins"]["deny"]
     assert "ollama" not in cfg["plugins"]["deny"]
-    assert cfg["agents"]["defaults"]["model"]["primary"] == "ollama/qwen3:8b"
+    assert cfg["agents"]["defaults"]["model"]["primary"] == "ollama/gemma4:12b"
 
 
 def test_no_outbound_update_or_catalog_requests(tmp_path: Path) -> None:

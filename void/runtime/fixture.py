@@ -34,6 +34,8 @@ class FixtureRuntime:
         allowed_tools: Any = None,
         extra_instruction: str | None = None,
         max_steps: int | None = None,
+        owner_text: str | None = None,
+        spoken: bool = False,
     ) -> AsyncIterator[Chunk]:
         if model not in self._allowed:
             raise ModelNotAllowed(f"model {model!r} is not allowed in local_only mode")

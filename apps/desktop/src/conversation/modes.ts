@@ -11,9 +11,9 @@ export interface Mode extends Omit<SendOptions, "spoken"> {
 
 /** Real model settings, not personas: each maps to a local model and whether it reasons before answering. */
 export const MODES: readonly Mode[] = [
-  { id: "quick", label: "Quick", model: "ollama/qwen3:8b", reasoning: false, hint: "Answers at once, without thinking first (qwen3 8b)" },
-  { id: "balanced", label: "Balanced", model: "ollama/qwen3:8b", reasoning: true, hint: "Thinks for a few seconds, then answers (qwen3 8b)" },
-  { id: "deep", label: "Deep", model: "ollama/qwen3:14b", reasoning: true, hint: "Larger model, best answers, slower (qwen3 14b)" },
+  { id: "quick", label: "Quick", model: "ollama/gemma4:12b", reasoning: false, hint: "Looks things up and answers straight away (Gemma 4)" },
+  { id: "balanced", label: "Balanced", model: "ollama/gemma4:12b", reasoning: true, hint: "Looks things up, thinks, then answers (Gemma 4)" },
+  { id: "deep", label: "Deep", model: "ollama/qwen3:14b", reasoning: true, hint: "A second opinion from another model, slower (qwen3 14b)" },
 ];
 
 export function modeLabel(model: string | undefined, reasoning: boolean | undefined): string | null {

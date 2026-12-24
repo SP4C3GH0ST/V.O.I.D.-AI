@@ -50,6 +50,15 @@ class RouteDecision:
 
 DEFAULT_CATALOG: tuple[ModelSpec, ...] = (
     ModelSpec(
+        id="ollama/gemma4:12b",
+        provider="ollama",
+        local=True,
+        vram_gb=9.0,
+        context_tokens=32_768,
+        supports_tools=True,
+        supports_reasoning=True,
+    ),
+    ModelSpec(
         id="ollama/qwen3:8b",
         provider="ollama",
         local=True,

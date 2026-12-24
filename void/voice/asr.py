@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from void.voice.echo import BLOCK, EchoPath
+
 log = logging.getLogger("void.voice")
 
 if TYPE_CHECKING:
@@ -29,6 +31,13 @@ END_SILENCE_S = 0.7
 NO_SPEECH_S = 20.0
 _POLL_S = 0.1
 _WINDOW_S = 6
+# Given noise, Whisper writes a stock phrase such as "Thank you." It hardly believes the first word itself (3%,
+# against 85% for a real one, measured 2026-12-24), so a short text with such a word was never said.
+_SHORT_WORDS = 4
+_UNBELIEVED = 0.12
+
+Heard = tuple[str, float, float, float]
+"""Word, start and end in seconds, and how sure the recognizer is of it."""
 
 _model: WhisperModel | None = None
 _model_key: tuple[str, str] | None = None
@@ -90,14 +99,35 @@ def resample_to_16k(samples: np.ndarray, sample_rate: int) -> np.ndarray:
     return np.asarray(np.interp(positions, np.arange(len(samples)), samples), dtype=np.float32)
 
 
+def _transcribe(root: Path, name: str, audio: np.ndarray, beam_size: int) -> tuple[list[Heard], str]:
+    segments, _info = _load_model(root, name).transcribe(
+        audio,
+        beam_size=beam_size,
+        vad_filter=True,
+        word_timestamps=True,
+        language="en",
+        condition_on_previous_text=False,
+    )
+    kept = list(segments)
+    words = [
+        (w.word, float(w.start), float(w.end), float(w.probability)) for s in kept for w in s.words or []
+    ]
+    return words, "".join(s.text for s in kept).strip()
+
+
+def believable(words: list[Heard]) -> bool:
+    """False for a phrase the recognizer made up from noise."""
+    return len(words) > _SHORT_WORDS or all(p >= _UNBELIEVED for *_, p in words)
+
+
 def transcribe_samples(samples: np.ndarray, sample_rate: int, root: Path, name: str) -> str:
     if len(samples) == 0:
         return ""
     audio = resample_to_16k(np.asarray(samples, dtype=np.float32).reshape(-1), sample_rate)
 
     def run() -> str:
-        segments, _info = _load_model(root, name).transcribe(audio, beam_size=1, vad_filter=True)
-        return "".join(segment.text for segment in segments).strip()
+        words, text = _transcribe(root, name, audio, beam_size=5)
+        return text if believable(words) else ""
 
     return _worker.submit(run).result()
 
@@ -106,10 +136,8 @@ def transcribe_words(audio: np.ndarray, root: Path, name: str) -> list[tuple[str
     """English words with their start and end in seconds, from 16 kHz audio."""
 
     def run() -> list[tuple[str, float, float]]:
-        segments, _info = _load_model(root, name).transcribe(
-            audio, beam_size=1, vad_filter=True, word_timestamps=True, language="en"
-        )
-        return [(w.word, float(w.start), float(w.end)) for s in segments for w in s.words or []]
+        words, _text = _transcribe(root, name, audio, beam_size=1)
+        return [(w, start, end) for w, start, end, _p in words] if believable(words) else []
 
     return _worker.submit(run).result()
 
@@ -117,6 +145,13 @@ def transcribe_words(audio: np.ndarray, root: Path, name: str) -> list[tuple[str
 def warm_up(root: Path, name: str) -> Future[Any]:
     """Load the model while the owner is still talking."""
     return _worker.submit(_load_model, root, name)
+
+
+def voice_in(audio: np.ndarray) -> bool:
+    """Whether someone is speaking. Takes milliseconds: enough to lower the voice before any word is known."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    return bool(get_speech_timestamps(audio, VadOptions(min_speech_duration_ms=130, speech_pad_ms=0)))
 
 
 def wait_for_turn(
@@ -172,9 +207,13 @@ def device_name() -> str | None:
 
 
 class Recorder:
-    """Capture from the default input device, 16 kHz mono. `stop` returns at most MAX_RECORD_S."""
+    """Capture from the default input device, 16 kHz mono. `stop` returns at most MAX_RECORD_S.
 
-    def __init__(self) -> None:
+    With an `echo` path, V.O.I.D.'s own voice is removed as the sound comes in.
+    """
+
+    def __init__(self, echo: EchoPath | None = None) -> None:
+        self._echo = echo
         self._frames: list[np.ndarray] = []
         self._stream: Any = None
         self._lock = threading.Lock()
@@ -190,12 +229,19 @@ class Recorder:
             raise RuntimeError("already recording")
         with self._lock:
             self._frames = []
+        if self._echo is not None:
+            self._echo.start()
 
         def callback(indata: np.ndarray, _frames: int, _time: Any, _status: Any) -> None:
+            block = np.array(indata[:, 0], dtype=np.float32)
+            if self._echo is not None:
+                block = self._echo.clean(block, self._echo.clock())
             with self._lock:
-                self._frames.append(np.array(indata[:, 0], dtype=np.float32))
+                self._frames.append(block)
 
-        stream = sd.InputStream(samplerate=TARGET_RATE, channels=1, dtype="float32", callback=callback)
+        stream = sd.InputStream(
+            samplerate=TARGET_RATE, channels=1, dtype="float32", blocksize=BLOCK, callback=callback
+        )
         stream.start()
         self._stream = stream
 

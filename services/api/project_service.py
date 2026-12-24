@@ -395,7 +395,7 @@ class ProjectService:
                         model=self._default_model,
                         text=prompt,
                         reasoning=True,
-                        allowed_tools={"web_search", "news_search", "read_page"},
+                        allowed_tools={"web_search", "news_search", "read_article", "read_page"},
                         extra_instruction=f"You are executing project step '{node.title}'.",
                         max_steps=6,
                     )
