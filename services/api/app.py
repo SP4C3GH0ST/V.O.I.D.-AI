@@ -47,17 +47,22 @@ from void.domain.models import (
     Event,
     EventType,
     Health,
+    MemoryGrant,
+    MemoryItem,
+    MemoryKind,
+    MemoryPrivacy,
     PolicyDecisionKind,
     Run,
     RunStatus,
     utcnow,
 )
-from void.persistence import repo
+from void.persistence import memory_repo, repo
 from void.persistence.db import make_engine, make_sessionmaker
 from void.runtime.assistant import AssistantRuntime
 from void.runtime.base import AgentRuntime, RuntimeUnavailable
 from void.runtime.fixture import FixtureRuntime
 from void.runtime.openclaw import OpenClawRuntime
+from void.runtime.router import ModelRouter
 from void.runtime.supervisor import GatewaySupervisor
 from void.security.paths import PathPolicyError, resolve_in_workspace
 from void.security.policy import Action, PolicyBroker, Principal
@@ -153,6 +158,35 @@ class SpeakIn(BaseModel):
 class MuteIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     muted: bool
+
+
+class MemoryCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str = Field(min_length=1, max_length=2_000)
+    scope: str = Field(default="global", min_length=1, max_length=128)
+    kind: MemoryKind = MemoryKind.FACT
+    source: str = Field(default="owner", min_length=1, max_length=256)
+    privacy: MemoryPrivacy = MemoryPrivacy.PRIVATE
+
+
+class MemoryPatchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str | None = Field(default=None, min_length=1, max_length=2_000)
+    scope: str | None = Field(default=None, min_length=1, max_length=128)
+    kind: MemoryKind | None = None
+    privacy: MemoryPrivacy | None = None
+
+
+class MemoryGrantIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    from_scope: str = Field(min_length=1, max_length=128)
+    to_scope: str = Field(min_length=1, max_length=128)
+
+
+class ModelCatalogOut(BaseModel):
+    privacy_mode: str
+    default_model: str
+    models: list[dict[str, Any]]
 
 
 class VoiceStatusOut(BaseModel):
@@ -507,7 +541,9 @@ def _routes(app: FastAPI) -> None:
                     available=rt_health.status == "ok",
                     reason=None if rt_health.status == "ok" else rt_health.detail,
                 ),
-                Capability(name="memory", available=False, reason="arrives in Phase 4"),
+                Capability(
+                    name="memory", available=True, reason="pgvector memory with scopes, edits and forget"
+                ),
                 Capability(
                     name="tools",
                     available=True,
@@ -1214,6 +1250,183 @@ def _routes(app: FastAPI) -> None:
             st, p.id, Action.VOICE_USE, "voice:mute", PolicyDecisionKind.ALLOW, "ok", f"muted={body.muted}"
         )
         return VoiceStatusOut(**status)
+
+    @app.get("/v1/memories", response_model=list[MemoryItem])
+    async def list_memories(
+        request: Request,
+        p: Annotated[Principal, Depends(authorize(Action.MEMORY_READ))],
+        q: Annotated[str | None, Query(max_length=200)] = None,
+        scope: Annotated[str | None, Query(max_length=128)] = None,
+        limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    ) -> list[MemoryItem]:
+        st = _state(request)
+        async with st.sm() as s:
+            if q and q.strip():
+                return await memory_repo.search_memories(
+                    s, principal_id=p.id, query=q.strip(), scope=scope, limit=min(limit, 10)
+                )
+            return await memory_repo.list_memories(s, principal_id=p.id, scope=scope, limit=limit)
+
+    @app.post("/v1/memories", response_model=MemoryItem, status_code=status.HTTP_201_CREATED)
+    async def create_memory(
+        request: Request,
+        body: MemoryCreateIn,
+        p: Annotated[Principal, Depends(authorize(Action.MEMORY_WRITE))],
+    ) -> MemoryItem:
+        st = _state(request)
+
+        async def tx(s: AsyncSession) -> tuple[MemoryItem, list[Event]]:
+            item = await memory_repo.create_memory(
+                s,
+                principal_id=p.id,
+                content=body.content,
+                scope=body.scope,
+                kind=body.kind,
+                source=body.source,
+                privacy=body.privacy,
+            )
+            ev = await repo.append_event(
+                s,
+                EventType.MEMORY_UPDATED,
+                actor=p.id,
+                payload={"action": "created", "memory_id": str(item.id), "scope": item.scope},
+            )
+            return item, [ev]
+
+        try:
+            item = await st.writer.write(tx)
+        except memory_repo.MemoryRejected as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+        await _audit(
+            st,
+            p.id,
+            Action.MEMORY_WRITE,
+            f"memory:{item.scope}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"created memory {item.id} ({len(item.content)} chars)",
+        )
+        return item
+
+    @app.patch("/v1/memories/{memory_id}", response_model=MemoryItem)
+    async def patch_memory(
+        request: Request,
+        memory_id: UUID,
+        body: MemoryPatchIn,
+        p: Annotated[Principal, Depends(authorize(Action.MEMORY_WRITE))],
+    ) -> MemoryItem:
+        st = _state(request)
+
+        async def tx(s: AsyncSession) -> tuple[MemoryItem | None, list[Event]]:
+            item = await memory_repo.update_memory(
+                s,
+                principal_id=p.id,
+                memory_id=memory_id,
+                content=body.content,
+                scope=body.scope,
+                kind=body.kind,
+                privacy=body.privacy,
+            )
+            if item is None:
+                return None, []
+            ev = await repo.append_event(
+                s,
+                EventType.MEMORY_UPDATED,
+                actor=p.id,
+                payload={"action": "updated", "memory_id": str(item.id), "scope": item.scope},
+            )
+            return item, [ev]
+
+        try:
+            item = await st.writer.write(tx)
+        except memory_repo.MemoryRejected as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+        if item is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "memory not found")
+        await _audit(
+            st,
+            p.id,
+            Action.MEMORY_WRITE,
+            f"memory:{item.scope}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"updated memory {item.id}",
+        )
+        return item
+
+    @app.delete("/v1/memories/{memory_id}", status_code=status.HTTP_204_NO_CONTENT)
+    async def delete_memory(
+        request: Request,
+        memory_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.MEMORY_WRITE))],
+    ) -> None:
+        st = _state(request)
+
+        async def tx(s: AsyncSession) -> tuple[bool, list[Event]]:
+            deleted = await memory_repo.delete_memory(s, principal_id=p.id, memory_id=memory_id)
+            if not deleted:
+                return False, []
+            ev = await repo.append_event(
+                s,
+                EventType.MEMORY_UPDATED,
+                actor=p.id,
+                payload={"action": "deleted", "memory_id": str(memory_id)},
+            )
+            return True, [ev]
+
+        if not await st.writer.write(tx):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "memory not found")
+        await _audit(
+            st,
+            p.id,
+            Action.MEMORY_WRITE,
+            f"memory:{memory_id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"deleted memory {memory_id}",
+        )
+
+    @app.get("/v1/memories/grants", response_model=list[MemoryGrant])
+    async def list_memory_grants(
+        request: Request, p: Annotated[Principal, Depends(authorize(Action.MEMORY_READ))]
+    ) -> list[MemoryGrant]:
+        async with _state(request).sm() as s:
+            return await memory_repo.list_memory_grants(s, principal_id=p.id)
+
+    @app.post("/v1/memories/grants", response_model=MemoryGrant, status_code=status.HTTP_201_CREATED)
+    async def create_memory_grant(
+        request: Request,
+        body: MemoryGrantIn,
+        p: Annotated[Principal, Depends(authorize(Action.MEMORY_WRITE))],
+    ) -> MemoryGrant:
+        st = _state(request)
+        async with st.sm() as s:
+            grant = await memory_repo.grant_memory_share(
+                s, principal_id=p.id, from_scope=body.from_scope, to_scope=body.to_scope
+            )
+            await s.commit()
+        await _audit(
+            st,
+            p.id,
+            Action.MEMORY_WRITE,
+            f"memory:grant:{body.from_scope}->{body.to_scope}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"granted {body.from_scope} to {body.to_scope}",
+        )
+        return grant
+
+    @app.get("/v1/models", response_model=ModelCatalogOut)
+    async def list_models(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
+    ) -> ModelCatalogOut:
+        st = _state(request)
+        router = ModelRouter(privacy_mode=st.settings.privacy_mode)
+        return ModelCatalogOut(
+            privacy_mode=st.settings.privacy_mode,
+            default_model=st.settings.default_model,
+            models=router.list_models(),
+        )
 
     @app.websocket("/v1/events")
     async def events_ws(websocket: WebSocket, since: Annotated[int, Query(ge=0)] = 0) -> None:

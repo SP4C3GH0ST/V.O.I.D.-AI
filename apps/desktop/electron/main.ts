@@ -154,6 +154,22 @@ function registerIpc(client: ApiClient): void {
   );
   handle(CHANNELS.voiceCancel, () => client.request("POST", "/v1/voice/cancel"));
   handle(CHANNELS.voiceMute, (muted) => client.request("POST", "/v1/voice/mute", { muted: bool(muted, "muted") }));
+  handle(CHANNELS.memoriesList, (query, scope) => {
+    const q = searchQuery(query);
+    const sc = searchQuery(scope);
+    const params = new URLSearchParams({ limit: "200" });
+    if (q) params.set("q", q);
+    if (sc) params.set("scope", sc);
+    return client.request("GET", `/v1/memories?${params.toString()}`);
+  });
+  handle(CHANNELS.memoriesCreate, (input) => client.request("POST", "/v1/memories", input));
+  handle(CHANNELS.memoriesUpdate, (id, patch) =>
+    client.request("PATCH", `/v1/memories/${uuid(id, "memory id")}`, patch),
+  );
+  handle(CHANNELS.memoriesDelete, (id) =>
+    client.request("DELETE", `/v1/memories/${uuid(id, "memory id")}`),
+  );
+  handle(CHANNELS.modelsList, () => client.request("GET", "/v1/models"));
   handle(CHANNELS.reportFrames, async (report) => {
     const r = frameReport(report);
     log(

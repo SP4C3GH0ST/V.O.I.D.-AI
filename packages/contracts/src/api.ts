@@ -245,6 +245,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Memories */
+        get: operations["list_memories_v1_memories_get"];
+        put?: never;
+        /** Create Memory */
+        post: operations["create_memory_v1_memories_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memories/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Memory Grants */
+        get: operations["list_memory_grants_v1_memories_grants_get"];
+        put?: never;
+        /** Create Memory Grant */
+        post: operations["create_memory_grant_v1_memories_grants_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memories/{memory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Memory */
+        delete: operations["delete_memory_v1_memories__memory_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Memory */
+        patch: operations["patch_memory_v1_memories__memory_id__patch"];
+        trace?: never;
+    };
+    "/v1/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Models */
+        get: operations["list_models_v1_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs": {
         parameters: {
             query?: never;
@@ -720,7 +791,7 @@ export interface components {
          * EventType
          * @enum {string}
          */
-        EventType: "conversation.user_submitted" | "model.stream.delta" | "model.stream.completed" | "run.state.changed" | "system.degraded" | "system.stopped" | "approval.requested" | "approval.decided" | "tool.started" | "tool.executed" | "tool.denied" | "voice.state_changed" | "voice.mouth";
+        EventType: "conversation.user_submitted" | "model.stream.delta" | "model.stream.completed" | "run.state.changed" | "system.degraded" | "system.stopped" | "approval.requested" | "approval.decided" | "tool.started" | "tool.executed" | "tool.denied" | "voice.state_changed" | "voice.mouth" | "memory.updated";
         /** FileIn */
         FileIn: {
             /** Path */
@@ -756,6 +827,100 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** MemoryCreateIn */
+        MemoryCreateIn: {
+            /** Content */
+            content: string;
+            /** @default fact */
+            kind: components["schemas"]["MemoryKind"];
+            /** @default private */
+            privacy: components["schemas"]["MemoryPrivacy"];
+            /**
+             * Scope
+             * @default global
+             */
+            scope: string;
+            /**
+             * Source
+             * @default owner
+             */
+            source: string;
+        };
+        /** MemoryGrant */
+        MemoryGrant: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** From Scope */
+            from_scope: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Principal Id */
+            principal_id: string;
+            /** To Scope */
+            to_scope: string;
+        };
+        /** MemoryGrantIn */
+        MemoryGrantIn: {
+            /** From Scope */
+            from_scope: string;
+            /** To Scope */
+            to_scope: string;
+        };
+        /** MemoryItem */
+        MemoryItem: {
+            /** Content */
+            content: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            kind: components["schemas"]["MemoryKind"];
+            /** Principal Id */
+            principal_id: string;
+            privacy: components["schemas"]["MemoryPrivacy"];
+            /** Scope */
+            scope: string;
+            /** Score */
+            score?: number | null;
+            /** Source */
+            source: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * MemoryKind
+         * @enum {string}
+         */
+        MemoryKind: "fact" | "preference" | "note" | "decision";
+        /** MemoryPatchIn */
+        MemoryPatchIn: {
+            /** Content */
+            content?: string | null;
+            kind?: components["schemas"]["MemoryKind"] | null;
+            privacy?: components["schemas"]["MemoryPrivacy"] | null;
+            /** Scope */
+            scope?: string | null;
+        };
+        /**
+         * MemoryPrivacy
+         * @enum {string}
+         */
+        MemoryPrivacy: "private" | "shared";
         /** MessageIn */
         MessageIn: {
             /** Model */
@@ -772,6 +937,17 @@ export interface components {
             spoken: boolean;
             /** Text */
             text: string;
+        };
+        /** ModelCatalogOut */
+        ModelCatalogOut: {
+            /** Default Model */
+            default_model: string;
+            /** Models */
+            models: {
+                [key: string]: unknown;
+            }[];
+            /** Privacy Mode */
+            privacy_mode: string;
         };
         /** MuteIn */
         MuteIn: {
@@ -1481,6 +1657,209 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    list_memories_v1_memories_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+                scope?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_memory_v1_memories_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_memory_grants_v1_memories_grants_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryGrant"][];
+                };
+            };
+        };
+    };
+    create_memory_grant_v1_memories_grants_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryGrantIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryGrant"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_memory_v1_memories__memory_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_memory_v1_memories__memory_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryPatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_models_v1_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelCatalogOut"];
                 };
             };
         };

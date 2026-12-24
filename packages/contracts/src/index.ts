@@ -28,6 +28,11 @@ export type ListenOut = Schemas["ListenOut"];
 export type TurnOut = Schemas["TurnOut"];
 export type FileOpenOut = Schemas["FileOpenOut"];
 export type ImageOut = Schemas["ImageOut"];
+export type MemoryItem = Schemas["MemoryItem"];
+export type MemoryGrant = Schemas["MemoryGrant"];
+export type MemoryCreateIn = Schemas["MemoryCreateIn"];
+export type MemoryPatchIn = Schemas["MemoryPatchIn"];
+export type ModelCatalogOut = Schemas["ModelCatalogOut"];
 
 /** Frames sent by `WS /v1/events`. Not part of OpenAPI, which does not describe WebSockets. */
 export type EventFrame =

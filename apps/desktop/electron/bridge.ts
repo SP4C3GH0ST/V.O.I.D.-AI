@@ -9,6 +9,10 @@ import type {
   Health,
   ImageOut,
   ListenOut,
+  MemoryCreateIn,
+  MemoryItem,
+  MemoryPatchIn,
+  ModelCatalogOut,
   Run,
   StopOut,
   SubmitOut,
@@ -103,6 +107,11 @@ export interface VoidBridge {
   voiceTurn(conversation: boolean): Promise<BridgeResult<TurnOut>>;
   voiceCancel(): Promise<BridgeResult<VoiceActionOut>>;
   setMuted(muted: boolean): Promise<BridgeResult<VoiceStatusOut>>;
+  listMemories(query?: string, scope?: string): Promise<BridgeResult<MemoryItem[]>>;
+  createMemory(input: MemoryCreateIn): Promise<BridgeResult<MemoryItem>>;
+  updateMemory(memoryId: string, patch: MemoryPatchIn): Promise<BridgeResult<MemoryItem>>;
+  deleteMemory(memoryId: string): Promise<BridgeResult<null>>;
+  listModels(): Promise<BridgeResult<ModelCatalogOut>>;
   reportFrames(report: FrameReport): Promise<BridgeResult<null>>;
   shellInfo(): Promise<BridgeResult<ShellInfo>>;
   setOrb(enabled: boolean): Promise<BridgeResult<boolean>>;
@@ -148,6 +157,11 @@ export const CHANNELS = {
   voiceTurn: "void:voice:turn",
   voiceCancel: "void:voice:cancel",
   voiceMute: "void:voice:mute",
+  memoriesList: "void:memories:list",
+  memoriesCreate: "void:memories:create",
+  memoriesUpdate: "void:memories:update",
+  memoriesDelete: "void:memories:delete",
+  modelsList: "void:models:list",
   reportFrames: "void:telemetry:frames",
   shellInfo: "void:shell:info",
   setOrb: "void:orb:set",

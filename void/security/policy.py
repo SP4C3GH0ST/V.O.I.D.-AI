@@ -31,6 +31,8 @@ class Action(StrEnum):
     APPROVAL_READ = "approval.read"
     APPROVAL_DECIDE = "approval.decide"
     VOICE_USE = "voice.use"
+    MEMORY_READ = "memory.read"
+    MEMORY_WRITE = "memory.write"
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,8 @@ PHASE1_OWNER_GRANTS: frozenset[Action] = frozenset(
         Action.APPROVAL_READ,
         Action.APPROVAL_DECIDE,
         Action.VOICE_USE,
+        Action.MEMORY_READ,
+        Action.MEMORY_WRITE,
     }
 )
 

@@ -46,6 +46,7 @@ class EventType(StrEnum):
     TOOL_DENIED = "tool.denied"
     VOICE_STATE_CHANGED = "voice.state_changed"
     VOICE_MOUTH = "voice.mouth"
+    MEMORY_UPDATED = "memory.updated"
 
 
 class ApprovalStatus(StrEnum):
@@ -166,3 +167,36 @@ class Capabilities(Strict):
     default_model: str
     allowed_models: list[str]
     items: list[Capability]
+
+
+class MemoryKind(StrEnum):
+    FACT = "fact"
+    PREFERENCE = "preference"
+    NOTE = "note"
+    DECISION = "decision"
+
+
+class MemoryPrivacy(StrEnum):
+    PRIVATE = "private"
+    SHARED = "shared"
+
+
+class MemoryItem(Strict):
+    id: UUID
+    principal_id: str
+    scope: str
+    kind: MemoryKind
+    content: str
+    source: str
+    privacy: MemoryPrivacy
+    created_at: datetime
+    updated_at: datetime
+    score: float | None = None
+
+
+class MemoryGrant(Strict):
+    id: UUID
+    principal_id: str
+    from_scope: str
+    to_scope: str
+    created_at: datetime

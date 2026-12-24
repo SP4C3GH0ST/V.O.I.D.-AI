@@ -65,6 +65,20 @@ try {
         $label.Text = 'Starting V.O.I.D.'
     }
 
+    if (-not (Test-Ollama)) {
+        $label.Text = 'Starting Ollama...'
+        $ollamaApp = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama app.exe'
+        if (Test-Path $ollamaApp) {
+            Start-Process -FilePath $ollamaApp -WindowStyle Minimized
+        } elseif (Test-Command 'ollama') {
+            Start-Process -FilePath 'ollama' -ArgumentList 'serve' -WindowStyle Hidden
+        } else {
+            throw 'Ollama is not installed; V.O.I.D. needs it for local models.'
+        }
+        if (-not (Wait-Until { Test-Ollama } 60)) { throw 'Ollama did not start within one minute.' }
+        $label.Text = 'Starting V.O.I.D.'
+    }
+
     # Rebuild only when the source is newer than the last build.
     $built = Get-Item (Join-Path $app 'dist\index.html'), (Join-Path $app 'dist-electron\main.js') -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime | Select-Object -First 1

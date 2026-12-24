@@ -35,6 +35,11 @@ if (Test-PortListening 8765) { throw 'Port 8765 is in use. Is V.O.I.D. already r
 Write-Step 'Database'
 if (-not (Test-Postgres)) { Invoke-Compose @('up', '-d', '--wait') }
 Write-Ok 'postgres healthy on 127.0.0.1:55432'
+if (-not $Fixture) {
+    Write-Step 'Ollama'
+    if (-not (Start-OllamaIfNeeded)) { throw 'Ollama is not reachable on 127.0.0.1:11434.' }
+    Write-Ok 'ollama reachable on 127.0.0.1:11434'
+}
 $env:VOID_DB_PASSWORD = Get-VoidSecret 'db-password'
 try {
     # Alembic logs progress on stderr, which PowerShell 5.1 would treat as a failure.

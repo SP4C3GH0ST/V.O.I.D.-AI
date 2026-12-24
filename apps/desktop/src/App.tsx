@@ -16,6 +16,7 @@ import { Activity } from "./screens/Activity";
 import { Agents } from "./screens/Agents";
 import { Approvals } from "./screens/Approvals";
 import { Home } from "./screens/Home";
+import { Memory } from "./screens/Memory";
 import { Tools } from "./screens/Tools";
 import { Settings } from "./screens/Settings";
 import { PLANNED, PlannedScreenView } from "./screens/Unavailable";
@@ -156,7 +157,8 @@ export function App() {
               setOrb={(v) => void setOrb(v)}
             />
           )}
-          {(screen === "projects" || screen === "workflows" || screen === "memory") && (
+          {screen === "memory" && <Memory />}
+          {(screen === "projects" || screen === "workflows") && (
             <PlannedScreenView screen={PLANNED[screen]} />
           )}
         </main>

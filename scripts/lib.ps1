@@ -53,3 +53,25 @@ function Wait-Http([string]$Url, [int]$TimeoutSec = 60) {
 function Test-PortListening([int]$Port) {
     [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
 }
+
+function Test-Ollama {
+    try {
+        Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/tags' -TimeoutSec 2 | Out-Null
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Start-OllamaIfNeeded {
+    if (Test-Ollama) { return $true }
+    $ollamaApp = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama app.exe'
+    if (Test-Path $ollamaApp) {
+        Start-Process -FilePath $ollamaApp -WindowStyle Minimized
+    } elseif (Test-Command 'ollama') {
+        Start-Process -FilePath 'ollama' -ArgumentList 'serve' -WindowStyle Hidden
+    } else {
+        return $false
+    }
+    return (Wait-Http 'http://127.0.0.1:11434/api/tags' 60)
+}
