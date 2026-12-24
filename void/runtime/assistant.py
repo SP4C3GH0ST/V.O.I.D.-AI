@@ -149,6 +149,28 @@ class AssistantRuntime:
             )
         return ComponentHealth(name="runtime", status="ok", detail="local model with VOID tools")
 
+    async def installed_ids(self) -> set[str]:
+        """Every model Ollama has installed, as `ollama/<name>`. Cached briefly so the UI can list them."""
+        now = asyncio.get_running_loop().time()
+        cached = getattr(self, "_installed_cache", None)
+        if cached is not None and now - cached[0] < 15:
+            return set(cached[1])
+        try:
+            r = await self._client.get("/api/tags", timeout=5.0)
+            r.raise_for_status()
+            names = {f"ollama/{m['name']}" for m in r.json().get("models", []) if m.get("name")}
+        except (httpx.HTTPError, ValueError, KeyError):
+            names = set(self._allowed)
+        self._installed_cache = (now, frozenset(names))
+        return names
+
+    async def allows(self, model: str) -> bool:
+        if model in self._allowed:
+            return True
+        if not model.startswith("ollama/"):
+            return False
+        return model in await self.installed_ids()
+
     async def set_low_power(self, on: bool, next_model: str) -> None:
         """Take the models off the GPU, or bring the main one back. `next_model` answers from now on."""
         self._low_power = on
@@ -185,6 +207,8 @@ class AssistantRuntime:
         """Load the model onto the GPU and keep it there. From a USB disk the first load can take minutes."""
         import time as _time
 
+        if model not in self._allowed and model not in await self.installed_ids():
+            return
         name = model.removeprefix("ollama/")
         began = _time.monotonic()
         try:
@@ -230,9 +254,13 @@ class AssistantRuntime:
         max_steps: int | None = None,
         owner_text: str | None = None,
         spoken: bool = False,
+        research_model: str | None = None,
     ) -> AsyncIterator[Chunk]:
-        if model not in self._allowed:
-            raise ModelNotAllowed(f"model {model!r} is not allowed in local_only mode")
+        if not await self.allows(model):
+            raise ModelNotAllowed(f"model {model!r} is not installed locally")
+        lookup = research_model if research_model and research_model != model else None
+        if lookup is not None and not await self.allows(lookup):
+            lookup = None
         # `text` can carry VOID's own notes; what a turn may do depends only on the owner's words.
         asked = text if owner_text is None else owner_text
         toolbox = Toolbox(self._workspace, asked, allowed_tools)
@@ -252,7 +280,8 @@ class AssistantRuntime:
         done: list[str] = []
         retried = False
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
-        if allowed_tools is None and (plan := await self._plan(model, messages, toolbox, asked, spoken)):
+        planner = lookup or model
+        if allowed_tools is None and (plan := await self._plan(planner, messages, toolbox, asked, spoken)):
             looked_up: list[Message] = []
             async for event in self._look_up(plan, toolbox, looked_up):
                 yield event

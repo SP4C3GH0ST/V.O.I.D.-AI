@@ -37,7 +37,15 @@ function record(value: unknown, name: string): Record<string, unknown> {
 export function sendOptions(value: unknown): SendOptions {
   const v = record(value, "send options");
   if (typeof v.model !== "string" || v.model.length > 128) throw new InvalidInput("model invalid");
-  return { model: v.model, reasoning: bool(v.reasoning, "reasoning"), spoken: bool(v.spoken, "spoken") };
+  const research = v.researchModel ?? v.research_model;
+  return {
+    model: v.model,
+    reasoning: bool(v.reasoning, "reasoning"),
+    spoken: bool(v.spoken, "spoken"),
+    ...(typeof research === "string" && research.length > 0 && research.length <= 128
+      ? { researchModel: research }
+      : {}),
+  };
 }
 
 export function conversationPatch(value: unknown): ConversationPatch {

@@ -104,6 +104,7 @@ class RunManager:
         *,
         reasoning: bool = True,
         spoken: bool = False,
+        research_model: str | None = None,
     ) -> tuple[Run, Conversation]:
         if len(self._tasks) >= self._max:
             raise RunCapacity
@@ -136,7 +137,16 @@ class RunManager:
 
         run, conv, prompt, reasons = await self._writer.write(tx)
         task = asyncio.create_task(
-            self._execute(run, conv.runtime_session_ref, prompt, reasons, spoken, text), name=f"run-{run.id}"
+            self._execute(
+                run,
+                conv.runtime_session_ref,
+                prompt,
+                reasons,
+                spoken,
+                text,
+                research_model=None if spoken else research_model,
+            ),
+            name=f"run-{run.id}",
         )
         self._tasks[run.id] = task
         task.add_done_callback(lambda t: self._on_done(run, t))
@@ -194,24 +204,38 @@ class RunManager:
         await asyncio.gather(*list(self._finalizers), return_exceptions=True)
 
     async def _execute(
-        self, run: Run, session_ref: str, prompt: str, reasoning: bool, spoken: bool, said: str
+        self,
+        run: Run,
+        session_ref: str,
+        prompt: str,
+        reasoning: bool,
+        spoken: bool,
+        said: str,
+        research_model: str | None = None,
     ) -> None:
         voice = self._voice if spoken else None
         if voice is None:
-            await self._generate(run, session_ref, prompt, reasoning, None, said)
+            await self._generate(run, session_ref, prompt, reasoning, None, said, research_model)
             return
         self._spoken_run = run.id
         completed = False
         await voice.begin_reply()
         try:
-            completed = await self._generate(run, session_ref, prompt, reasoning, voice, said)
+            completed = await self._generate(run, session_ref, prompt, reasoning, voice, said, None)
         finally:
             if self._spoken_run == run.id:
                 self._spoken_run = None
             await voice.end_reply(completed=completed)
 
     async def _generate(
-        self, run: Run, session_ref: str, prompt: str, reasoning: bool, voice: ReplyVoice | None, said: str
+        self,
+        run: Run,
+        session_ref: str,
+        prompt: str,
+        reasoning: bool,
+        voice: ReplyVoice | None,
+        said: str,
+        research_model: str | None = None,
     ) -> bool:
         """Runs the model to the end. True when the reply completed."""
         buffer: list[str] = []
@@ -250,6 +274,7 @@ class RunManager:
                     reasoning=reasoning,
                     owner_text=said,
                     spoken=voice is not None,
+                    research_model=research_model,
                 )
                 async for chunk in stream:
                     if isinstance(chunk, Delta):

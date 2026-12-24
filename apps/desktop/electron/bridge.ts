@@ -84,6 +84,8 @@ export interface SendOptions {
   reasoning: boolean;
   /** Said aloud: the reply is kept short enough to be read out. */
   spoken: boolean;
+  /** Deep: look things up with this model, then answer with `model`. */
+  researchModel?: string | null;
 }
 
 export interface ToolRequest {

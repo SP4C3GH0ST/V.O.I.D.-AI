@@ -73,6 +73,7 @@ class AgentRuntime(Protocol):
         max_steps: int | None = None,
         owner_text: str | None = None,
         spoken: bool = False,
+        research_model: str | None = None,
     ) -> AsyncIterator[Chunk]:
         """Yield zero or more `Delta`s then exactly one `Completed`, or raise `RuntimeError_`."""
         ...

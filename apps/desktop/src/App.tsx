@@ -82,10 +82,14 @@ export function App() {
 
   const runs = state.core.runs.length;
   const fixture = state.caps?.runtime_is_fixture ?? false;
-  const booting =
-    state.connection !== "connected" ||
-    (state.ready !== null && !state.ready.ready) ||
-    (state.ready === null && !state.apiError);
+  const [entered, setEntered] = useState(false);
+  const gateOpen = state.connection === "connected" && state.ready?.ready === true;
+  useEffect(() => {
+    if (gateOpen) setEntered(true);
+  }, [gateOpen]);
+  // Once the default model and speech are up, stay in the app. A reconnect or a background
+  // Deep warmup must not throw the window back to the loading screen.
+  const booting = !entered && !state.apiError && !gateOpen;
 
   if (booting && !state.apiError) {
     return (

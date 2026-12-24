@@ -123,7 +123,15 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.sendMessage, (id, text, options) =>
     client.request("POST", `/v1/conversations/${uuid(id, "conversation id")}/messages`, {
       text: messageText(text),
-      ...sendOptions(options),
+      ...(() => {
+        const opts = sendOptions(options);
+        return {
+          model: opts.model,
+          reasoning: opts.reasoning,
+          spoken: opts.spoken,
+          ...(opts.researchModel ? { research_model: opts.researchModel } : {}),
+        };
+      })(),
     }),
   );
   handle(CHANNELS.cancelRun, (id) => client.request("POST", `/v1/runs/${uuid(id, "run id")}/cancel`));

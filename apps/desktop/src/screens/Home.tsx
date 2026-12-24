@@ -44,7 +44,10 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
   const [busy, setBusy] = useState(false);
   const [sends, setSends] = useState(0);
   const [positions] = useState(() => new Map<string, number>());
-  const [mode, setMode, modes] = useMode(state.caps?.allowed_models ?? NO_MODELS);
+  const [mode, setMode, modes, answerModel, setAnswerModel, installedModels] = useMode(
+    state.caps?.allowed_models ?? NO_MODELS,
+    state.caps?.default_model ?? "ollama/gemma4:12b",
+  );
   // A keypress can arrive before React re-renders, so refs decide where a message goes and whether one is in flight.
   const selectedRef = useRef<string | null>(null);
   const sending = useRef(false);
@@ -95,10 +98,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
     void window.void.listConversations().then((r) => {
       if (r.ok) setConversations(r.value);
     });
-    // Warm the selected mode (Deep from USB otherwise waits until the first message).
-    void window.void.setBootModel(mode.model);
-    void window.void.warmModel(mode.model);
-  }, [state.connection, mode.model]);
+  }, [state.connection]);
 
   useEffect(() => {
     const q = query.trim();
@@ -161,7 +161,12 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
             select(id);
           }
         }
-        const r = await window.void.sendMessage(id, text, { model: mode.model, reasoning: mode.reasoning, spoken });
+        const r = await window.void.sendMessage(id, text, {
+          model: mode.model,
+          reasoning: mode.reasoning,
+          spoken,
+          researchModel: spoken ? null : mode.researchModel,
+        });
         if (!r.ok) {
           setNotice(r.error);
           return null;
@@ -176,7 +181,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
         setBusy(false);
       }
     },
-    [mode.model, mode.reasoning, select, upsert],
+    [mode.model, mode.reasoning, mode.researchModel, select, upsert],
   );
 
   const sendSpoken = useCallback((text: string) => submit(text, true), [submit]);
@@ -345,6 +350,9 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
             mode={mode}
             modes={modes}
             setMode={setMode}
+            models={installedModels}
+            model={answerModel}
+            setModel={setAnswerModel}
             available={chatAvailable}
             busy={busy}
             running={runId !== null}

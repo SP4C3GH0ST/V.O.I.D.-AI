@@ -7,7 +7,6 @@ import base64
 import hmac
 import io
 import logging
-import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -83,7 +82,7 @@ from void.runtime.assistant import AssistantRuntime
 from void.runtime.base import AgentRuntime, RuntimeUnavailable
 from void.runtime.fixture import FixtureRuntime
 from void.runtime.openclaw import OpenClawRuntime
-from void.runtime.router import ModelRouter
+from void.runtime.router import ModelRouter, ModelSpec
 from void.runtime.supervisor import GatewaySupervisor
 from void.security.paths import PathPolicyError, resolve_in_workspace
 from void.security.policy import Action, PolicyBroker, Principal
@@ -107,6 +106,8 @@ class MessageIn(BaseModel):
     model: str | None = None
     reasoning: bool = True
     spoken: bool = False
+    # Deep only: look things up with this model, then write the answer with `model`.
+    research_model: str | None = None
 
 
 class ConversationPatch(BaseModel):
@@ -538,13 +539,9 @@ def create_app(
                     finally:
                         state.warming_models.discard(model)
 
+                # Always boot the default model. Deep loads a second model later, in the background,
+                # and must not hold the loading screen.
                 boot_model = settings.default_model
-                pref = Path(os.environ.get("LOCALAPPDATA", "")) / "VOID" / "preferred-model.txt"
-                if pref.is_file():
-                    name = pref.read_text(encoding="utf-8").strip()
-                    candidate = f"ollama/{name}" if not name.startswith("ollama/") else name
-                    if candidate in settings.allowed_local_models:
-                        boot_model = candidate
                 state.warming_models.add(boot_model)
                 warming = asyncio.create_task(_boot_warm(boot_model))
         await _fail_orphaned_runs(state)
@@ -668,6 +665,15 @@ async def _prepare_tool(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
 
 
+async def _usable_models(st: AppState) -> set[str]:
+    """Configured local models plus every model Ollama actually has installed."""
+    usable = {m for m in st.settings.allowed_local_models if m.startswith("ollama/")}
+    rt = st.runtime
+    if isinstance(rt, AssistantRuntime):
+        usable |= {m for m in await rt.installed_ids() if m.startswith("ollama/")}
+    return usable or set(st.settings.allowed_local_models)
+
+
 def _state(request: Request) -> AppState:
     st: AppState = request.app.state.void
     return st
@@ -759,7 +765,7 @@ def _routes(app: FastAPI) -> None:
             runtime_is_fixture=st.runtime.is_fixture,
             privacy_mode=st.settings.privacy_mode,
             default_model=st.settings.default_model,
-            allowed_models=list(st.settings.allowed_local_models),
+            allowed_models=sorted(await _usable_models(st)),
             items=[
                 Capability(
                     name="chat",
@@ -925,7 +931,8 @@ def _routes(app: FastAPI) -> None:
         conv = await _owned_conversation(st, conversation_id, p)
         scope = f"conversation:{conv.id}"
         model = body.model or st.settings.default_model
-        if model not in st.settings.allowed_local_models:
+        usable = await _usable_models(st)
+        if model not in usable:
             await _audit(
                 st,
                 p.id,
@@ -933,17 +940,26 @@ def _routes(app: FastAPI) -> None:
                 scope,
                 PolicyDecisionKind.DENY,
                 "denied",
-                f"model {model!r} outside local_only allowlist",
+                f"model {model!r} is not installed locally",
             )
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT, "model is not allowed in local_only mode"
-            )
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "model is not installed locally")
+        research = body.research_model
+        if research is not None and (body.spoken or research == model or research not in usable):
+            research = None
         if len(body.text) > st.settings.max_message_chars:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "message too long")
         model = st.companion.model_for(model, body.spoken)
+        if body.spoken:
+            research = None
         try:
             run, conv = await st.runs.submit(
-                conv, p.id, body.text, model, reasoning=body.reasoning, spoken=body.spoken
+                conv,
+                p.id,
+                body.text,
+                model,
+                reasoning=body.reasoning,
+                spoken=body.spoken,
+                research_model=research,
             )
         except ConversationGone:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found") from None
@@ -2614,7 +2630,15 @@ def _routes(app: FastAPI) -> None:
         request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
     ) -> ModelCatalogOut:
         st = _state(request)
-        router = ModelRouter(privacy_mode=st.settings.privacy_mode)
+        installed = await _usable_models(st)
+        known = {m.id: m for m in ModelRouter(privacy_mode=st.settings.privacy_mode).catalog}
+        specs = [
+            known.get(mid)
+            or ModelSpec(id=mid, provider="ollama", local=True, vram_gb=0.0, context_tokens=8_192)
+            for mid in sorted(installed)
+        ]
+        catalog = tuple(s for s in specs if s is not None) or tuple(known.values())
+        router = ModelRouter(privacy_mode=st.settings.privacy_mode, catalog=catalog)
         return ModelCatalogOut(
             privacy_mode=st.settings.privacy_mode,
             default_model=st.settings.default_model,
@@ -2629,17 +2653,21 @@ def _routes(app: FastAPI) -> None:
     ) -> ModelWarmOut:
         """Load a local model into VRAM in the background (Deep cold-start from USB is otherwise minutes)."""
         st = _state(request)
-        allowed = {m.removeprefix("ollama/") for m in st.settings.allowed_local_models}
         name = body.model.removeprefix("ollama/")
-        if name not in allowed and f"ollama/{name}" not in st.settings.allowed_local_models:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "model not allowed")
         model = body.model if body.model.startswith("ollama/") else f"ollama/{name}"
+        if model not in await _usable_models(st):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "model is not installed locally")
 
         rt = st.runtime
         if not isinstance(rt, AssistantRuntime):
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE, "model warmup needs the assistant runtime"
             )
+
+        if model in st.ready_models:
+            return ModelWarmOut(model=model, warming=False)
+        if model in st.warming_models:
+            return ModelWarmOut(model=model, warming=True)
 
         st.warming_models.add(model)
 
@@ -2662,8 +2690,11 @@ def _routes(app: FastAPI) -> None:
         """Whether chat and speech are warm enough to use. The desktop shows a loading screen until ready."""
         st = _state(request)
         speech = st.voice.speech_ready()
-        warming = sorted(m.removeprefix("ollama/") for m in st.warming_models)
-        chat = not warming
+        # Only the default model holds the loading screen. A second model (Deep) warms in the background.
+        gate = st.settings.default_model
+        blocking = gate in st.warming_models and gate not in st.ready_models
+        warming = [gate.removeprefix("ollama/")] if blocking else []
+        chat = not blocking
         ready = chat and speech
         if ready:
             detail = "Ready"

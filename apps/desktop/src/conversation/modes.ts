@@ -7,38 +7,74 @@ export interface Mode extends Omit<SendOptions, "spoken"> {
   id: ModeId;
   label: string;
   hint: string;
+  /** Deep only: this model looks things up; `model` writes the answer. */
+  researchModel: string | null;
 }
 
-/** Real model settings, not personas: each maps to a local model and whether it reasons before answering. */
-export const MODES: readonly Mode[] = [
-  { id: "quick", label: "Quick", model: "ollama/gemma4:12b", reasoning: false, hint: "Looks things up and answers straight away (Gemma 4)" },
-  { id: "balanced", label: "Balanced", model: "ollama/gemma4:12b", reasoning: true, hint: "Looks things up, thinks, then answers (Gemma 4)" },
-  { id: "deep", label: "Deep", model: "ollama/qwen3:14b", reasoning: true, hint: "A second opinion from another model, slower (qwen3 14b)" },
-];
+function short(model: string): string {
+  return model.replace(/^ollama\//, "");
+}
 
 export function modeLabel(model: string | undefined, reasoning: boolean | undefined): string | null {
   if (!model) return null;
-  const name = model.replace(/^ollama\//, "");
-  // Messages from before modes existed did not record reasoning.
-  const mode = reasoning === undefined ? undefined : MODES.find((m) => m.model === model && m.reasoning === reasoning);
-  return mode ? `${mode.label} · ${name}` : name;
+  const name = short(model);
+  if (reasoning === false) return `Quick · ${name}`;
+  if (reasoning === true) return name;
+  return name;
 }
 
-const KEY = "void.mode.v1";
+const MODE_KEY = "void.mode.v1";
+const MODEL_KEY = "void.model.v1";
 
-export function useMode(allowed: readonly string[]): [Mode, (id: ModeId) => void, readonly Mode[]] {
-  const [id, setId] = useState<string>(() => localStorage.getItem(KEY) ?? "balanced");
-  const available = MODES.filter((m) => allowed.length === 0 || allowed.includes(m.model));
-  const fallback = MODES[1] as Mode;
-  const mode = available.find((m) => m.id === id) ?? available.find((m) => m.id === "balanced") ?? available[0] ?? fallback;
-  const choose = (next: ModeId) => {
-    localStorage.setItem(KEY, next);
-    setId(next);
-    const picked = available.find((m) => m.id === next) ?? available.find((m) => m.id === "balanced");
-    if (picked) {
-      void window.void.setBootModel(picked.model);
-      void window.void.warmModel(picked.model);
-    }
+const CHOICES: readonly { id: ModeId; label: string }[] = [
+  { id: "quick", label: "Quick" },
+  { id: "balanced", label: "Balanced" },
+  { id: "deep", label: "Deep" },
+];
+
+export function useMode(
+  installed: readonly string[],
+  defaultModel: string,
+): [Mode, (id: ModeId) => void, readonly { id: ModeId; label: string }[], string, (model: string) => void, readonly string[]] {
+  const models = installed.length > 0 ? [...installed] : [defaultModel];
+  const [id, setId] = useState<ModeId>(() => {
+    const saved = localStorage.getItem(MODE_KEY);
+    return saved === "quick" || saved === "balanced" || saved === "deep" ? saved : "balanced";
+  });
+  const [picked, setPicked] = useState<string>(() => localStorage.getItem(MODEL_KEY) ?? defaultModel);
+  const answer = models.includes(picked) ? picked : models.includes(defaultModel) ? defaultModel : models[0]!;
+  const other = models.find((m) => m !== answer) ?? null;
+  const research = id === "deep" ? (answer === defaultModel ? other : defaultModel) : null;
+  const researchModel = research && research !== answer ? research : null;
+
+  const hint =
+    id === "quick"
+      ? `Answers straight away (${short(answer)})`
+      : id === "balanced"
+        ? `Thinks, then answers (${short(answer)})`
+        : researchModel
+          ? `Looks it up with ${short(researchModel)}, then answers with ${short(answer)}`
+          : `Thinks, then answers (${short(answer)})`;
+
+  const mode: Mode = {
+    id,
+    label: id === "quick" ? "Quick" : id === "balanced" ? "Balanced" : "Deep",
+    model: answer,
+    reasoning: id !== "quick",
+    researchModel,
+    hint,
   };
-  return [mode, choose, available];
+
+  const choose = (next: ModeId) => {
+    localStorage.setItem(MODE_KEY, next);
+    setId(next);
+  };
+  const chooseModel = (next: string) => {
+    if (!models.includes(next)) return;
+    localStorage.setItem(MODEL_KEY, next);
+    setPicked(next);
+    // Background only. Never blocks the loading screen, and never becomes the boot model.
+    void window.void.warmModel(next);
+  };
+  return [mode, choose, CHOICES, answer, chooseModel, models];
 }

@@ -122,7 +122,7 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
         ) : (
           <p className="muted">Unavailable while the API is unreachable.</p>
         )}
-        <p className="hint">Choose Quick, Balanced or Deep under the message box. Spoken conversations always use the default model, which is already loaded.</p>
+        <p className="hint">Every installed local model is in the list under the message box. Quick and Balanced use that model. Deep looks things up with the default model, then writes the answer with the one you picked. Spoken conversations stay on the default model so they do not wait on a second load.</p>
       </section>
 
       <section className="card" aria-labelledby="companion-h">

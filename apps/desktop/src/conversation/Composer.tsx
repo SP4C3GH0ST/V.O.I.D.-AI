@@ -10,8 +10,11 @@ interface Props {
   draft: string;
   setDraft: (text: string) => void;
   mode: Mode;
-  modes: readonly Mode[];
+  modes: readonly { id: ModeId; label: string }[];
   setMode: (id: ModeId) => void;
+  models: readonly string[];
+  model: string;
+  setModel: (model: string) => void;
   available: boolean;
   busy: boolean;
   running: boolean;
@@ -64,12 +67,26 @@ export function Composer(p: Props) {
         rows={1}
       />
       <div className="composer-bar">
+        <label className="model-pick">
+          <span className="sr-only">Model</span>
+          <select
+            aria-label="Model"
+            value={p.model}
+            onChange={(e) => p.setModel(e.target.value)}
+          >
+            {p.models.map((m) => (
+              <option key={m} value={m}>
+                {m.replace(/^ollama\//, "")}
+              </option>
+            ))}
+          </select>
+        </label>
         <fieldset className="modes">
           <legend className="sr-only">Reply mode</legend>
           {p.modes.map((m) => {
             const Icon = ICONS[m.id];
             return (
-              <label key={m.id} className={m.id === p.mode.id ? "mode active" : "mode"} title={m.hint}>
+              <label key={m.id} className={m.id === p.mode.id ? "mode active" : "mode"} title={m.id === p.mode.id ? p.mode.hint : m.label}>
                 <input type="radio" name="mode" className="sr-only" checked={m.id === p.mode.id} onChange={() => p.setMode(m.id)} />
                 <Icon size={14} aria-hidden />
                 {m.label}
