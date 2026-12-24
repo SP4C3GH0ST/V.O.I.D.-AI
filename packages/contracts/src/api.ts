@@ -1868,7 +1868,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "text" | "image" | "office" | "file";
+            kind: "text" | "image" | "table" | "office" | "file";
             /** Location */
             location: string;
             /** Name */
@@ -2013,6 +2013,8 @@ export interface components {
              * @default true
              */
             reasoning: boolean;
+            /** Research Model */
+            research_model?: string | null;
             /**
              * Spoken
              * @default false

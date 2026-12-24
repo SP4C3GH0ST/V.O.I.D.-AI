@@ -98,12 +98,18 @@ SPECS: dict[str, dict[str, Any]] = {
     "create_spreadsheet": _spec(
         "create_spreadsheet",
         "Create a new Excel file and open it. Put real content in rows. Row 1 is the header, so the first data row "
-        "is row 2. Formulas such as =SUM(B2:B4) work. Never add income and expenses together: total each "
-        "separately, then subtract.",
+        "is row 2. Every cell must be a JSON string or number — never bare Python. Formulas must be quoted "
+        'strings such as "=SUM(B2:B4)". Never add income and expenses together: total each separately, then subtract.',
         {
             "filename": _TEXT,
             "headers": {"type": "array", "items": _TEXT},
-            "rows": {"type": "array", "items": {"type": "array", "items": _TEXT}},
+            "rows": {
+                "type": "array",
+                "items": {
+                    "type": "array",
+                    "items": {"type": ["string", "number", "null"]},
+                },
+            },
         },
         ["filename", "headers", "rows"],
     ),

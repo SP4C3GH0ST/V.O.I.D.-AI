@@ -51,8 +51,8 @@ RATE = 16_000
 # During a reply the microphone stays open and the last moments are checked this often for the owner's voice.
 WATCH_EVERY_S = 0.05
 WATCH_WINDOW_S = 2.5
-# Clear allowed-voice looks in a row before cutting the reply (≈50 ms at WATCH_EVERY_S).
-OWNER_CUT_LOOKS = 1
+# Clear allowed-voice looks in a row before cutting the reply. One look was too eager and cut mid-sentence.
+OWNER_CUT_LOOKS = 4
 # If the window that runs a conversation is gone, its microphone does not stay open.
 ABANDONED_S = 10.0
 # A turn that ends this soon after a reply may be the end of that reply, heard late.
@@ -409,7 +409,11 @@ class VoiceService:
         self._was_carried = self._carried
         if not self._carried:
             await self._wait_for_silence()
-            self._recorder.drop_before(len(self._recorder.snapshot()))
+            # Keep the last 1.5s: wiping the buffer made the owner repeat themselves when they
+            # started talking during the post-reply quiet, and 0.5s still clipped the first word.
+            audio = self._recorder.snapshot()
+            keep = int(1.5 * RATE)
+            self._recorder.drop_before(max(0, len(audio) - keep))
         self._carried = False
         self._listening = True
         await self._emit("listening")

@@ -36,15 +36,30 @@ export function ArtifactCard({
   path,
   location,
   name,
+  expanded = false,
 }: {
   path: string;
   location?: string;
   name?: string;
+  /** When true, load an inline preview under the card (chat / project runs). */
+  expanded?: boolean;
 }) {
   const label = name || path.split(/[/\\]/).pop() || path;
-  const where = location || path;
   const [preview, setPreview] = useState(false);
+  const [inline, setInline] = useState<FilePreviewOut | null>(null);
+  const where = inline?.location || location || path;
   const Icon = label.endsWith(".xlsx") ? FileSpreadsheet : FileText;
+
+  useEffect(() => {
+    let current = true;
+    void window.void.previewFile(path).then((r) => {
+      if (current && r.ok) setInline(r.value);
+    });
+    return () => {
+      current = false;
+    };
+  }, [path]);
+
   return (
     <>
       <div className="file-card artifact-card">
@@ -54,7 +69,7 @@ export function ArtifactCard({
           <button
             type="button"
             className="file-path"
-            title={where}
+            title={`Copy full path: ${where}`}
             onClick={() => {
               void window.void.copyText(where);
             }}
@@ -64,12 +79,17 @@ export function ArtifactCard({
         </div>
         <div className="file-actions">
           <button type="button" className="ghost small" onClick={() => setPreview(true)}>
-            Preview
+            Expand
           </button>
           <OpenButton path={path} />
           <RevealButton path={path} />
         </div>
       </div>
+      {expanded && inline?.text && (
+        <pre className="artifact-inline" data-testid="artifact-inline">
+          {inline.text.length > 8_000 ? `${inline.text.slice(0, 8_000)}\n\n… (truncated — use Expand)` : inline.text}
+        </pre>
+      )}
       {preview && <ArtifactPreview path={path} onClose={() => setPreview(false)} />}
     </>
   );
@@ -140,13 +160,11 @@ function ArtifactPreview({ path, onClose }: { path: string; onClose: () => void 
           {error && <p className="muted">{error}</p>}
           {!error && !body && <p className="muted">Loading…</p>}
           {body?.kind === "image" && body.data_url && <img src={body.data_url} alt={body.name} />}
-          {body?.kind === "text" && body.text != null && <pre className="artifact-text">{body.text}</pre>}
-          {body && body.kind !== "text" && body.kind !== "image" && (
-            <p className="muted">
-              {body.kind === "office"
-                ? "Open this Office file to read it, or show it in your folder."
-                : "Preview is not available for this type. Open it or show it in your folder."}
-            </p>
+          {(body?.kind === "text" || body?.kind === "table" || body?.kind === "office") && body.text != null && (
+            <pre className="artifact-text">{body.text}</pre>
+          )}
+          {body && !body.text && body.kind !== "image" && (
+            <p className="muted">Preview is not available for this type. Open it or show it in your folder.</p>
           )}
         </div>
       </div>

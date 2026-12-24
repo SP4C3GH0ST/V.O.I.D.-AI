@@ -157,12 +157,18 @@ class ProjectService:
 
             events: list[Event] = []
             if approve:
+                # Keep research/review text available after the gate; a bare "Approved" makes empty artifacts.
+                prior = "\n\n".join(
+                    f"## {n.node_id}\n\n{(n.output_text or '').strip()}"
+                    for n in run.node_states
+                    if n.status is NodeStatus.SUCCEEDED and (n.output_text or "").strip()
+                )
                 await project_repo.update_checkpoint(
                     s,
                     run_id=run_id,
                     node_id=node_id,
                     status=NodeStatus.SUCCEEDED,
-                    output_text="Approved by owner.",
+                    output_text=prior or "Approved by owner.",
                 )
                 await project_repo.set_run_status(s, run_id=run_id, status=NodeStatus.QUEUED)
                 events.append(
@@ -339,10 +345,9 @@ class ProjectService:
                     # Confirmed checkpoint: never re-run!
                     continue
 
-                # Gather upstream outputs as context
-                upstream = "\n\n".join(
-                    f"[{dep}]\n{outputs.get(dep, '')}" for dep in deps.get(node.id, []) if outputs.get(dep)
-                )
+                # Gather upstream outputs as context. Approval nodes only say "Approved by owner." —
+                # for artifacts, pull every prior agent/review output so the report has substance.
+                upstream = self._upstream_context(node.id, deps, outputs, plan.nodes)
 
                 if node.kind is NodeKind.APPROVAL:
                     await self._pause_for_approval(run_id, node)
@@ -401,6 +406,42 @@ class ProjectService:
             return None, [ev]
 
         await self._writer.write(tx)
+
+    @staticmethod
+    def _upstream_context(
+        node_id: str,
+        deps: dict[str, list[str]],
+        outputs: dict[str, str],
+        nodes: list[ProjectNodeSpec],
+    ) -> str:
+        """Text earlier steps produced for this node. Artifacts need agent briefs, not approval stubs."""
+        kinds = {n.id: n.kind for n in nodes}
+        seen: set[str] = set()
+        ordered: list[str] = []
+
+        def walk(nid: str) -> None:
+            for dep in deps.get(nid, []):
+                if dep in seen:
+                    continue
+                seen.add(dep)
+                walk(dep)
+                text = (outputs.get(dep) or "").strip()
+                if not text:
+                    continue
+                if kinds.get(dep) is NodeKind.APPROVAL and len(text) < 80:
+                    continue
+                ordered.append(f"## {dep}\n\n{text}")
+
+        walk(node_id)
+        if ordered:
+            return "\n\n".join(ordered)
+        # Fallback: any non-empty prior agent output in the run.
+        extras = [
+            f"## {nid}\n\n{text}"
+            for nid, text in outputs.items()
+            if text.strip() and kinds.get(nid) is NodeKind.AGENT
+        ]
+        return "\n\n".join(extras)
 
     async def _run_node(
         self,
@@ -484,7 +525,42 @@ class ProjectService:
             rel = f"projects/{str(run_id)[:8]}-{slug}.md"
             dest = self._workspace_dir / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
-            body = f"# {node.prompt or node.title}\n\n{upstream_context}\n"
+            title = (node.prompt or node.title).strip() or "Project report"
+            body = upstream_context.strip()
+            stub = body.lower() in {"approved by owner.", "approved by owner", "approved.", ""}
+            if stub or len(body) < 120:
+                # Last resort: reload the run and take every substantial succeeded node output.
+                from void.persistence.tables import ProjectRunRow
+
+                async with self._writer.sm() as s:
+                    row = await s.get(ProjectRunRow, run_id)
+                    live = (
+                        await project_repo.get_project_run(s, principal_id=row.principal_id, run_id=run_id)
+                        if row is not None
+                        else None
+                    )
+                if live is not None:
+                    skip = {"approved by owner.", "approved by owner", "approved."}
+                    chunks = [
+                        f"## {n.node_id}\n\n{(n.output_text or '').strip()}"
+                        for n in live.node_states
+                        if n.status is NodeStatus.SUCCEEDED
+                        and len((n.output_text or "").strip()) >= 80
+                        and not (n.output_text or "").strip().lower().startswith("wrote artifact")
+                        and (n.output_text or "").strip().lower() not in skip
+                    ]
+                    if chunks:
+                        body = "\n\n".join(chunks)
+            if not body.strip() or len(body.strip()) < 80:
+                body = (
+                    f"# {title}\n\n"
+                    "_No research content was available from earlier steps. "
+                    "Re-run the project after the research step succeeds._\n"
+                )
+            elif not body.lstrip().startswith("#"):
+                body = f"# {title}\n\n{body}\n"
+            else:
+                body = f"{body.rstrip()}\n"
             dest.write_text(body, encoding="utf-8")
             summary = f"Wrote artifact {rel} ({len(body)} chars)"
             async with self._writer.sm.begin() as s:

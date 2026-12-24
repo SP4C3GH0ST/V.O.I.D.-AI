@@ -314,6 +314,9 @@ class Speaker:
                 if stream is None:
                     stream = sd.OutputStream(samplerate=rate, channels=1, dtype="float32", latency="low")
                     stream.start()
+                    # Quiet lead-in so Bluetooth / device buffers do not eat the first word.
+                    pad = np.zeros(max(1, rate // 8), dtype=np.float32)
+                    stream.write(pad.reshape(-1, 1))
                     started()
                 self._aloud.append((part, time.monotonic() + len(samples) / rate + float(stream.latency)))
                 if self._on_mouth is not None:

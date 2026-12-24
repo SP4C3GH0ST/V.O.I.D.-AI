@@ -19,7 +19,7 @@ export function modeLabel(model: string | undefined, reasoning: boolean | undefi
   if (!model) return null;
   const name = short(model);
   if (reasoning === false) return `Quick · ${name}`;
-  if (reasoning === true) return name;
+  if (reasoning === true) return `Balanced · ${name}`;
   return name;
 }
 

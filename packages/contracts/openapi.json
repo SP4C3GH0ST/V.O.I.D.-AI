@@ -1125,6 +1125,7 @@
             "enum": [
               "text",
               "image",
+              "table",
               "office",
               "file"
             ],
@@ -1499,6 +1500,17 @@
             "default": true,
             "title": "Reasoning",
             "type": "boolean"
+          },
+          "research_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Model"
           },
           "spoken": {
             "default": false,

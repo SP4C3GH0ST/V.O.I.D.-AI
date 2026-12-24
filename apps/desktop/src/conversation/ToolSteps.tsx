@@ -23,7 +23,7 @@ export function ToolSteps({ steps, active }: { steps: readonly ToolStep[]; activ
       </ul>
       {steps.map((s) =>
         s.file && (s.image ? <Shot key={s.id} step={s} /> : (
-          <ArtifactCard key={s.id} path={s.file.path} location={s.file.location} name={s.file.name} />
+          <ArtifactCard key={s.id} path={s.file.path} location={s.file.location} name={s.file.name} expanded />
         )),
       )}
       {sources.size > 0 && !active && (

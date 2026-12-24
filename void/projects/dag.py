@@ -141,14 +141,22 @@ def demo_report_plan(topic: str) -> tuple[str, str, list[ProjectNodeSpec], list[
             id="research",
             kind=NodeKind.AGENT,
             title="Research public sources",
-            prompt=f"Gather cited facts and recent developments on {clean}. Include source URLs.",
+            prompt=(
+                f"Research {clean} from public web sources. Write a substantial brief (at least 400 words) with "
+                "concrete facts, dates, and named sources. Every material claim needs a source URL. "
+                "Do not return only a title or a one-line summary."
+            ),
             max_retries=1,
         ),
         ProjectNodeSpec(
             id="review",
             kind=NodeKind.AGENT,
             title="Review claims and citations",
-            prompt="Check every claim from the research step against its cited source; flag gaps.",
+            prompt=(
+                "Rewrite the research into a clear cited report the owner can keep. Keep every source URL. "
+                "Expand thin sections. Output the full report body (headings, bullets, citations) — not a "
+                "one-line approval note."
+            ),
             max_retries=1,
         ),
         ProjectNodeSpec(

@@ -494,6 +494,19 @@ html.orb-window, html.orb-window body, html.orb-window #root { background: trans
 .artifact-body { overflow: auto; padding: 16px 18px; min-height: 160px; }
 .artifact-body img { max-width: 100%; height: auto; border-radius: 8px; }
 .artifact-text { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 1.45; }
+.artifact-inline {
+  margin: 0 0 12px;
+  max-height: 22rem;
+  overflow: auto;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
 .shot { margin: 0; overflow: hidden; }
 .shot img { display: block; width: 100%; height: auto; }
 .shot figcaption { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; }

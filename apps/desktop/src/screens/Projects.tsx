@@ -311,7 +311,7 @@ export function Projects({ state }: { state: VoidState }) {
                     {(r.artifacts ?? []).length > 0 ? (
                       <div className="artifact-stack">
                         {(r.artifacts ?? []).map((a) => (
-                          <ArtifactCard key={a} path={a} name={a.split(/[/\\]/).pop()} />
+                          <ArtifactCard key={a} path={a} name={a.split(/[/\\]/).pop()} expanded />
                         ))}
                       </div>
                     ) : null}

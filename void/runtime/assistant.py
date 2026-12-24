@@ -278,7 +278,7 @@ class AssistantRuntime:
         ]
         said: list[str] = []
         done: list[str] = []
-        retried = False
+        arg_retries = 0
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
         planner = lookup or model
         if allowed_tools is None and (plan := await self._plan(planner, messages, toolbox, asked, spoken)):
@@ -292,31 +292,65 @@ class AssistantRuntime:
             tools = toolbox.specs() if step < step_cap else []
             content: list[str] = []
             calls: list[dict[str, Any]] = []
-            async for part in self._chat(model, messages, tools, reasoning):
-                message = part.get("message") or {}
-                if piece := message.get("content"):
-                    if said and not content:
-                        piece = "\n\n" + piece.lstrip()
-                    content.append(piece)
-                    yield Delta(piece)
-                calls.extend(message.get("tool_calls") or [])
-                if part.get("done"):
-                    usage["prompt_tokens"] += int(part.get("prompt_eval_count") or 0)
-                    usage["completion_tokens"] += int(part.get("eval_count") or 0)
+            try:
+                async for part in self._chat(model, messages, tools, reasoning):
+                    message = part.get("message") or {}
+                    if piece := message.get("content"):
+                        if said and not content:
+                            piece = "\n\n" + piece.lstrip()
+                        content.append(piece)
+                        yield Delta(piece)
+                    calls.extend(message.get("tool_calls") or [])
+                    if part.get("done"):
+                        usage["prompt_tokens"] += int(part.get("prompt_eval_count") or 0)
+                        usage["completion_tokens"] += int(part.get("eval_count") or 0)
+            except RuntimeError_ as e:
+                # Ollama often fails when a formula like =SUM(...) is not quoted in tool JSON.
+                if "invalid arguments" in str(e).lower() and arg_retries < 2:
+                    arg_retries += 1
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "Your last tool call was not valid JSON. Call the tool again with "
+                                "strict JSON only: every cell and formula must be a quoted string "
+                                '(example: "=SUM(B2:B4)"), never bare =FORMULA(...).'
+                            ),
+                        }
+                    )
+                    continue
+                raise
             said.extend(content)
             if not calls:
-                if content or retried:
+                if content or arg_retries:
                     break
                 # qwen3 sometimes returns nothing at all with reasoning off; thinking it through fixes that.
-                retried = reasoning = True
+                arg_retries += 1
+                reasoning = True
                 continue
+            from void.runtime.tool_args import parse_tool_args
+
             messages.append({"role": "assistant", "content": "".join(content), "tool_calls": calls})
             for call in calls:
                 function = call.get("function") or {}
-                name, args = str(function.get("name") or ""), function.get("arguments")
+                name, raw_args = str(function.get("name") or ""), function.get("arguments")
+                args = parse_tool_args(raw_args)
                 call_id = uuid4().hex
                 yield ToolStarted(call_id, name, LABELS.get(name, name))
-                result = await asyncio.to_thread(toolbox.run, name, args if isinstance(args, dict) else {})
+                if not args and raw_args not in (None, "", {}, []):
+                    from void.runtime.toolbox import ToolResult
+
+                    bad = ToolResult(
+                        f"{name}: bad arguments",
+                        False,
+                        "FAILED: tool arguments were not valid JSON. Retry with quoted strings only "
+                        '(put formulas in quotes, e.g. "=SUM(B2:B4)").',
+                    )
+                    yield ToolFinished(call_id, name, bad.summary, bad.verified, bad.detail)
+                    done.append(bad.summary)
+                    messages.append({"role": "tool", "tool_name": name, "content": bad.for_model})
+                    continue
+                result = await asyncio.to_thread(toolbox.run, name, args)
                 yield ToolFinished(call_id, name, result.summary, result.verified, result.detail)
                 done.append(result.summary)
                 messages.append({"role": "tool", "tool_name": name, "content": result.for_model})

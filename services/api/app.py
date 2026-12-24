@@ -363,7 +363,7 @@ class FilePreviewOut(BaseModel):
     path: str
     location: str
     name: str
-    kind: Literal["text", "image", "office", "file"]
+    kind: Literal["text", "image", "table", "office", "file"]
     text: str | None = None
     data_url: str | None = None
 

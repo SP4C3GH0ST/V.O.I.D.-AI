@@ -31,11 +31,11 @@ MAX_RECORD_S = 180
 # Natural mid-sentence pauses in long paragraphs need a real gap.
 END_SILENCE_S = 1.8
 NO_SPEECH_S = 20.0
-_POLL_S = 0.1
+_POLL_S = 0.05
 _WINDOW_S = 10
 # If sound is still in the last this many seconds, the turn is not over.
 _STILL_TALKING_S = 0.55
-_STILL_RMS = 0.008
+_STILL_RMS = 0.004
 # Given noise, Whisper writes a stock phrase such as "Thank you." It hardly believes the first word itself (3%,
 # against 85% for a real one, measured 2026-12-24), so a short text with such a word was never said.
 _SHORT_WORDS = 4
@@ -207,7 +207,7 @@ def voice_in(audio: np.ndarray) -> bool:
     if float(np.sqrt(np.mean(np.asarray(audio, dtype=np.float32) ** 2))) >= _STILL_RMS:
         return True
     return bool(
-        get_speech_timestamps(audio, VadOptions(min_speech_duration_ms=60, speech_pad_ms=0, threshold=0.3))
+        get_speech_timestamps(audio, VadOptions(min_speech_duration_ms=40, speech_pad_ms=0, threshold=0.25))
     )
 
 
@@ -237,7 +237,7 @@ def wait_for_turn(
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
     options = VadOptions(
-        min_speech_duration_ms=120, min_silence_duration_ms=250, speech_pad_ms=60, threshold=0.35
+        min_speech_duration_ms=50, min_silence_duration_ms=200, speech_pad_ms=120, threshold=0.25
     )
     heard = False
     while not cancel.wait(poll_s):

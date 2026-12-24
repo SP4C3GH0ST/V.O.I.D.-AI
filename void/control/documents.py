@@ -25,7 +25,27 @@ Cell = str | int | float | bool | None
 
 OPENABLE = frozenset({".xlsx", ".docx", ".txt", ".md", ".csv", ".json", ".png"})
 PREVIEW_TEXT = frozenset(
-    {".txt", ".md", ".csv", ".json", ".py", ".log", ".html", ".htm", ".xml", ".yaml", ".yml"}
+    {
+        ".txt",
+        ".md",
+        ".csv",
+        ".json",
+        ".py",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".css",
+        ".rs",
+        ".go",
+        ".toml",
+        ".log",
+        ".html",
+        ".htm",
+        ".xml",
+        ".yaml",
+        ".yml",
+    }
 )
 PREVIEW_MAX_CHARS = 120_000
 SAFE_FUNCTIONS = frozenset(
@@ -209,12 +229,14 @@ def reveal_file(workspace: Path, path: Path) -> bool:
 
 
 def read_preview(path: Path) -> tuple[str, str | None]:
-    """Kind and optional text for an in-app preview. Images and Office files have no text body here."""
+    """Kind and optional text for an in-app preview. Spreadsheets and Word docs return readable text."""
     suffix = path.suffix.lower()
     if suffix == ".png":
         return "image", None
-    if suffix in {".xlsx", ".docx"}:
-        return "office", None
+    if suffix == ".xlsx":
+        return "table", _preview_xlsx(path)
+    if suffix == ".docx":
+        return "text", _preview_docx(path)
     if suffix in PREVIEW_TEXT:
         raw = path.read_bytes()
         text = raw.decode("utf-8", errors="replace")
@@ -222,3 +244,36 @@ def read_preview(path: Path) -> tuple[str, str | None]:
             text = text[:PREVIEW_MAX_CHARS] + "\n\n… (truncated)"
         return "text", text
     return "file", None
+
+
+def _preview_xlsx(path: Path) -> str:
+    book = load_workbook(path, data_only=False, read_only=True)
+    chunks: list[str] = []
+    for sheet in book.worksheets[:6]:
+        chunks.append(f"## {sheet.title}")
+        rows: list[str] = []
+        for i, row in enumerate(sheet.iter_rows(values_only=True)):
+            if i >= 80:
+                rows.append("… (more rows)")
+                break
+            cells = ["" if c is None else str(c)[:200] for c in row]
+            if any(cells):
+                rows.append(" | ".join(cells))
+        chunks.append("\n".join(rows) if rows else "(empty sheet)")
+    book.close()
+    text = "\n\n".join(chunks)
+    if len(text) > PREVIEW_MAX_CHARS:
+        return text[:PREVIEW_MAX_CHARS] + "\n\n… (truncated)"
+    return text
+
+
+def _preview_docx(path: Path) -> str:
+    doc = Document(str(path))
+    parts = [p.text for p in doc.paragraphs if p.text.strip()]
+    for table in doc.tables[:10]:
+        for row in table.rows[:40]:
+            parts.append(" | ".join(cell.text.strip() for cell in row.cells))
+    text = "\n\n".join(parts) if parts else "(empty document)"
+    if len(text) > PREVIEW_MAX_CHARS:
+        return text[:PREVIEW_MAX_CHARS] + "\n\n… (truncated)"
+    return text
