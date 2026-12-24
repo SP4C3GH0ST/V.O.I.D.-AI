@@ -26,6 +26,9 @@ import {
   messageText,
   searchQuery,
   sendOptions,
+  speakText,
+  toolExecuteRequest,
+  toolRequest,
   uuid,
 } from "./validate";
 
@@ -115,6 +118,34 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.activeRuns, () => client.request("GET", "/v1/runs"));
   handle(CHANNELS.stopAll, () => stopAll(client));
   handle(CHANNELS.audit, () => client.request("GET", "/v1/audit?limit=200"));
+  handle(CHANNELS.listTools, () => client.request("GET", "/v1/tools"));
+  handle(CHANNELS.toolPreview, (request) => {
+    const r = toolRequest(request);
+    return client.request("POST", "/v1/tools/preview", { tool: r.tool, args: r.args });
+  });
+  handle(CHANNELS.toolExecute, (request) => {
+    const r = toolExecuteRequest(request);
+    return client.request("POST", "/v1/tools/execute", {
+      tool: r.tool,
+      args: r.args,
+      ...(r.approvalId ? { approval_id: r.approvalId } : {}),
+    });
+  });
+  handle(CHANNELS.approvalsList, () => client.request("GET", "/v1/approvals?limit=100"));
+  handle(CHANNELS.approvalDecide, (id, approve) =>
+    client.request("POST", `/v1/approvals/${uuid(id, "approval id")}/decide`, {
+      approve: bool(approve, "approve"),
+    }),
+  );
+  handle(CHANNELS.approvalRevoke, (id) =>
+    client.request("POST", `/v1/approvals/${uuid(id, "approval id")}/revoke`),
+  );
+  handle(CHANNELS.voiceStatus, () => client.request("GET", "/v1/voice/status"));
+  handle(CHANNELS.voiceSpeak, (text) => client.request("POST", "/v1/voice/speak", { text: speakText(text) }));
+  handle(CHANNELS.voiceStop, () => client.request("POST", "/v1/voice/stop"));
+  handle(CHANNELS.voiceListenStart, () => client.request("POST", "/v1/voice/listen/start"));
+  handle(CHANNELS.voiceListenStop, () => client.request("POST", "/v1/voice/listen/stop"));
+  handle(CHANNELS.voiceMute, (muted) => client.request("POST", "/v1/voice/mute", { muted: bool(muted, "muted") }));
   handle(CHANNELS.reportFrames, async (report) => {
     const r = frameReport(report);
     log(

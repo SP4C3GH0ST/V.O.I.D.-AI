@@ -171,6 +171,45 @@ export function Home({ state, appearance, visible }: { state: VoidState; appeara
   const askAgain = useMemo(() => (lastUser ? () => void submit(lastUser) : undefined), [lastUser, submit]);
   const lastReply = messages.findLast((m) => m.role === "assistant")?.key;
 
+  const speak = useCallback(
+    (text: string) => {
+      void window.void.speak(text).then((r) => {
+        if (!r.ok) setNotice(r.error);
+        else void state.refresh();
+      });
+    },
+    [state],
+  );
+
+  const micToggle = useCallback(() => {
+    const v = state.voice;
+    if (!v) return;
+    if (v.listening) {
+      void window.void.listenStop().then((r) => {
+        if (!r.ok) setNotice(r.error);
+        else if (r.value.text) {
+          setDraft(r.value.text);
+          requestAnimationFrame(() => input.current?.focus());
+        }
+        void state.refresh();
+      });
+    } else {
+      void window.void.listenStart().then((r) => {
+        if (!r.ok) setNotice(r.error);
+        void state.refresh();
+      });
+    }
+  }, [setDraft, state]);
+
+  const muteToggle = useCallback(() => {
+    const v = state.voice;
+    if (!v) return;
+    void window.void.setMuted(!v.muted).then((r) => {
+      if (!r.ok) setNotice(r.error);
+      else void state.refresh();
+    });
+  }, [state]);
+
   const reuse = useCallback(
     (text: string) => {
       setDraft(text);
@@ -252,7 +291,13 @@ export function Home({ state, appearance, visible }: { state: VoidState; appeara
             </header>
             <Thread key={selected} id={selected} positions={positions} sends={sends}>
               {messages.map((m) => (
-                <MessageView key={m.key} message={m} onReuse={reuse} onAgain={m.key === lastReply && !runId ? askAgain : undefined} />
+                <MessageView
+                  key={m.key}
+                  message={m}
+                  onReuse={reuse}
+                  onSpeak={m.role === "assistant" && m.text ? speak : undefined}
+                  onAgain={m.key === lastReply && !runId ? askAgain : undefined}
+                />
               ))}
             </Thread>
           </>
@@ -280,6 +325,24 @@ export function Home({ state, appearance, visible }: { state: VoidState; appeara
               if (!runId) void submit(input.current?.value ?? "");
             }}
             onStop={() => void stop(runId)}
+            voice={
+              state.voice
+                ? {
+                    muted: state.voice.muted,
+                    listening: state.voice.listening,
+                    speaking: state.voice.speaking,
+                    asrAvailable: state.voice.asr_available,
+                  }
+                : { muted: true, listening: false, speaking: false, asrAvailable: false }
+            }
+            onMicToggle={micToggle}
+            onMuteToggle={muteToggle}
+            onStopSpeaking={() =>
+              void window.void.stopSpeaking().then((r) => {
+                if (!r.ok) setNotice(r.error);
+                void state.refresh();
+              })
+            }
           />
           {empty && (
             <div className="starters">

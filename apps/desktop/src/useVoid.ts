@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Capabilities, Health, VoidEvent } from "@void/contracts";
+import type { Capabilities, Health, VoiceStatusOut, VoidEvent } from "@void/contracts";
 import type { ConnectionState } from "../electron/bridge";
-import { applyEvents, deriveView, EMPTY_MODEL, seedRuns, type CoreModel, type CoreView } from "./core/state";
+import {
+  applyEvents,
+  deriveView,
+  EMPTY_MODEL,
+  seedApprovals,
+  seedRuns,
+  seedVoice,
+  type CoreModel,
+  type CoreView,
+} from "./core/state";
 
 const POLL_MS = 5000;
 const CLOCK_MS = 1000;
@@ -9,6 +18,7 @@ const CLOCK_MS = 1000;
 export interface VoidState {
   health: Health | null;
   caps: Capabilities | null;
+  voice: VoiceStatusOut | null;
   apiError: string | null;
   connection: ConnectionState;
   core: CoreView;
@@ -24,15 +34,17 @@ export function useVoid(): VoidState {
   const [health, setHealth] = useState<Health | null>(null);
   const [caps, setCaps] = useState<Capabilities | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
+  const [voice, setVoice] = useState<VoiceStatusOut | null>(null);
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [model, setModel] = useState<CoreModel>(EMPTY_MODEL);
   const [now, setNow] = useState(() => Date.now());
   const [listeners] = useState(() => new Set<Listener>());
 
   const refresh = useCallback(async () => {
-    const [h, c] = await Promise.all([window.void.health(), window.void.capabilities()]);
+    const [h, c, v] = await Promise.all([window.void.health(), window.void.capabilities(), window.void.voiceStatus()]);
     if (h.ok) setHealth(h.value);
     if (c.ok) setCaps(c.value);
+    if (v.ok) setVoice(v.value);
     setApiError(h.ok ? null : h.error);
   }, []);
 
@@ -61,6 +73,15 @@ export function useVoid(): VoidState {
       if (state === "connected") {
         void window.void.activeRuns().then((r) => {
           if (r.ok) setModel((m) => seedRuns(m, r.value));
+        });
+        void window.void.listApprovals().then((r) => {
+          if (r.ok) setModel((m) => seedApprovals(m, r.value));
+        });
+        void window.void.voiceStatus().then((r) => {
+          if (!r.ok) return;
+          setVoice(r.value);
+          const current = r.value.muted ? "muted" : r.value.listening ? "listening" : r.value.speaking ? "speaking" : "idle";
+          setModel((m) => seedVoice(m, current));
         });
       }
     };
@@ -93,5 +114,5 @@ export function useVoid(): VoidState {
     [model, connection, apiError, health, now],
   );
 
-  return { health, caps, apiError, connection, core, refresh, subscribe };
+  return { health, caps, voice, apiError, connection, core, refresh, subscribe };
 }

@@ -50,6 +50,11 @@ class Settings(BaseSettings):
     max_concurrent_runs: int = 2
     max_request_bytes: int = 64_000
 
+    # Local speech recognition (Phase 3). The model files live outside the repo, on the owner's
+    # models drive by default; see `asr_root`.
+    asr_model: str = "tiny.en"
+    asr_model_root: Path = Path(r"E:\ollama-models\whisper")
+
     @field_validator("bind")
     @classmethod
     def _loopback_only(cls, v: str) -> str:
@@ -95,6 +100,18 @@ class Settings(BaseSettings):
     @property
     def log_dir(self) -> Path:
         return self.data_dir / "logs"
+
+    @property
+    def workspace_dir(self) -> Path:
+        """The only folder Phase 3 tools may write to. Created at startup."""
+        return self.workspace_root or self.data_dir / "workspace"
+
+    @property
+    def asr_root(self) -> Path:
+        candidate = self.asr_model_root
+        if candidate.exists() or candidate.parent.exists():
+            return candidate
+        return self.data_dir / "models" / "whisper"
 
 
 @lru_cache

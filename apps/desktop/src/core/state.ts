@@ -1,15 +1,25 @@
-import type { Health, Run, VoidEvent } from "@void/contracts";
+import type { Approval, Health, Run, VoidEvent } from "@void/contracts";
 import type { ConnectionState } from "../../electron/bridge";
 
 /**
  * What the neural core and status UI show. Derived only from the API's event stream, run list and health;
  * the animation represents system state, never model "thinking".
  *
- * Spec priority: stopped > approval > error > speaking > executing > planning > listening > idle. Approvals,
- * speech and listening have no backend yet, so they cannot occur and are not modelled until they do.
+ * Spec priority: stopped > approval > error > speaking > executing > planning > listening > idle.
  * `disconnected` ranks above everything: without a live API connection nothing else is known.
  */
-export type CoreStatus = "disconnected" | "stopped" | "error" | "executing" | "planning" | "idle";
+export type CoreStatus =
+  | "disconnected"
+  | "stopped"
+  | "approval"
+  | "error"
+  | "speaking"
+  | "executing"
+  | "planning"
+  | "listening"
+  | "idle";
+
+export type VoiceState = "idle" | "listening" | "speaking" | "muted";
 
 export type ActiveRunStatus = "queued" | "running" | "streaming";
 
@@ -26,6 +36,8 @@ export interface CoreModel {
   stoppedAt: number | null;
   errorAt: number | null;
   errorDetail: string | null;
+  pendingApprovals: ReadonlySet<string>;
+  voice: VoiceState;
 }
 
 export interface CoreView {
@@ -38,7 +50,15 @@ export interface CoreView {
 export const STOPPED_HOLD_MS = 6000;
 export const ERROR_HOLD_MS = 8000;
 
-export const EMPTY_MODEL: CoreModel = { runs: new Map(), lastSeq: 0, stoppedAt: null, errorAt: null, errorDetail: null };
+export const EMPTY_MODEL: CoreModel = {
+  runs: new Map(),
+  lastSeq: 0,
+  stoppedAt: null,
+  errorAt: null,
+  errorDetail: null,
+  pendingApprovals: new Set(),
+  voice: "idle",
+};
 
 const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 
@@ -105,6 +125,25 @@ function applyOne(m: CoreModel, e: VoidEvent): CoreModel {
       runs.set(current.id, { ...current, status: "streaming" });
       return { ...m, runs };
     }
+    case "approval.requested": {
+      const id = typeof p.approval_id === "string" ? p.approval_id : null;
+      if (!id || m.pendingApprovals.has(id)) return m;
+      const pending = new Set(m.pendingApprovals);
+      pending.add(id);
+      return { ...m, pendingApprovals: pending };
+    }
+    case "approval.decided": {
+      const id = typeof p.approval_id === "string" ? p.approval_id : null;
+      if (!id || !m.pendingApprovals.has(id)) return m;
+      const pending = new Set(m.pendingApprovals);
+      pending.delete(id);
+      return { ...m, pendingApprovals: pending };
+    }
+    case "voice.state_changed": {
+      const state = String(p.state);
+      if (state !== "idle" && state !== "listening" && state !== "speaking" && state !== "muted") return m;
+      return state === m.voice ? m : { ...m, voice: state };
+    }
     case "system.degraded":
       return { ...m, errorAt: at, errorDetail: typeof p.detail === "string" ? p.detail : "runtime degraded" };
     case "system.stopped": {
@@ -140,9 +179,14 @@ export function deriveView(model: CoreModel, inputs: Inputs, now: number): CoreV
   if (model.errorAt !== null && now - model.errorAt < ERROR_HOLD_MS) {
     return { status: "error", runs, detail: model.errorDetail ?? "error" };
   }
+  if (model.pendingApprovals.size > 0) {
+    return { status: "approval", runs, detail: countText(model.pendingApprovals.size, "approval needed", "approvals needed") };
+  }
+  if (model.voice === "speaking") return { status: "speaking", runs, detail: "Speaking" };
   const executing = runs.filter((r) => r.status !== "queued").length;
   if (executing > 0) return { status: "executing", runs, detail: countText(executing, "run executing", "runs executing") };
   if (runs.length > 0) return { status: "planning", runs, detail: countText(runs.length, "run queued", "runs queued") };
+  if (model.voice === "listening") return { status: "listening", runs, detail: "Listening" };
   return { status: "idle", runs, detail: "Ready" };
 }
 
@@ -153,8 +197,23 @@ function countText(n: number, one: string, many: string): string {
 export const STATUS_LABEL: Record<CoreStatus, string> = {
   disconnected: "Disconnected",
   stopped: "Stopped",
+  approval: "Approval",
+  speaking: "Speaking",
+  listening: "Listening",
   error: "Attention",
   executing: "Executing",
   planning: "Queued",
   idle: "Idle",
 };
+
+/** Approvals still awaiting a decision, seeded after (re)connect so a missed event cannot hide one. */
+export function seedApprovals(model: CoreModel, approvals: readonly Approval[]): CoreModel {
+  const pending = new Set(approvals.flatMap((a) => (a.status === "pending" && a.id ? [a.id] : [])));
+  return { ...model, pendingApprovals: pending };
+}
+
+/** Voice state reported by the API on (re)connect, for windows that missed the transition events. */
+export function seedVoice(model: CoreModel, voice: string): CoreModel {
+  if (voice !== "idle" && voice !== "listening" && voice !== "speaking" && voice !== "muted") return model;
+  return voice === model.voice ? model : { ...model, voice };
+}

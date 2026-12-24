@@ -14,7 +14,9 @@ import { useCallback, useEffect, useState } from "react";
 import { STATUS_LABEL } from "./core/state";
 import { Activity } from "./screens/Activity";
 import { Agents } from "./screens/Agents";
+import { Approvals } from "./screens/Approvals";
 import { Home } from "./screens/Home";
+import { Tools } from "./screens/Tools";
 import { Settings } from "./screens/Settings";
 import { PLANNED, PlannedScreenView } from "./screens/Unavailable";
 import { useAppearance } from "./settings";
@@ -33,7 +35,7 @@ const SCREENS = [
 ] as const;
 
 type ScreenId = (typeof SCREENS)[number]["id"];
-const LIVE: ReadonlySet<ScreenId> = new Set(["home", "agents", "activity", "settings"]);
+const LIVE: ReadonlySet<ScreenId> = new Set(["home", "tools", "approvals", "agents", "activity", "settings"]);
 
 export function App() {
   const state = useVoid();
@@ -133,6 +135,8 @@ export function App() {
         <main className="outlet">
           {/* Stays mounted so the open chat, drafts and scroll positions survive a visit to another screen. */}
           <Home state={state} appearance={appearance} visible={screen === "home"} />
+          {screen === "tools" && <Tools />}
+          {screen === "approvals" && <Approvals state={state} />}
           {screen === "agents" && <Agents state={state} />}
           {screen === "activity" && <Activity state={state} />}
           {screen === "settings" && (
@@ -144,7 +148,7 @@ export function App() {
               setOrb={(v) => void setOrb(v)}
             />
           )}
-          {(screen === "projects" || screen === "tools" || screen === "workflows" || screen === "memory" || screen === "approvals") && (
+          {(screen === "projects" || screen === "workflows" || screen === "memory") && (
             <PlannedScreenView screen={PLANNED[screen]} />
           )}
         </main>

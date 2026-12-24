@@ -10,9 +10,12 @@ def test_owner_gets_phase1_conversation_grants() -> None:
         assert broker.decide(OWNER, action, "conversation:x").allowed
 
 
-def test_effects_are_denied_even_for_owner() -> None:
+def test_tool_execute_granted_but_raw_file_write_denied() -> None:
+    # Phase 3: the owner may execute allowlisted tools, but only behind an unexpired, exact-bound
+    # approval enforced by the API (T17). A raw file-write action still does not exist.
     broker = PolicyBroker()
-    assert not broker.decide(OWNER, Action.TOOL_EXECUTE, "tool:exec").allowed
+    assert broker.decide(OWNER, Action.TOOL_EXECUTE, "tool:exec").allowed
+    assert not broker.decide(OTHER, Action.TOOL_EXECUTE, "tool:exec").allowed
     assert not broker.decide(OWNER, Action.FILE_WRITE, "workspace:notes.md").allowed
 
 

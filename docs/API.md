@@ -1,6 +1,6 @@
 # API surface
 
-## VOID API (Phases 1–2, implemented)
+## VOID API (Phases 1–3, implemented)
 
 Served by `services/api` on `http://127.0.0.1:8765`. The OpenAPI document is generated into [`packages/contracts/openapi.json`](../packages/contracts/openapi.json) and the desktop's TypeScript types into `packages/contracts/src/api.ts` (`npm run contracts`). CI fails if they drift.
 
@@ -23,14 +23,26 @@ Every route except `/healthz` needs `Authorization: Bearer <per-launch token>` a
 | `GET /v1/runs` | The owner's active runs (`queued` or `running`), oldest first | Phase 2; the desktop seeds the core's satellites from this after every (re)connect |
 | `POST /v1/runs/stop-all` | Cancel every active run | Phase 2; 202 with `{"cancelled_runs": [...]}`; emits `system.stopped`; audited with scope `runs:*` |
 | `GET /v1/audit?limit=` | Audit records, newest first | Phase 2; `limit` 1–500 (default 100); summaries are redacted and never contain message text |
+| `GET /v1/tools` | The fixed, versioned tool registry with risk levels | Phase 3 |
+| `POST /v1/tools/preview` | Validate `{"tool", "args"}` and create a bound, pending approval with its human-readable preview | Phase 3; 200 with the approval; validation failures are 422 and audited |
+| `POST /v1/tools/execute` | Run a tool against its approval (`approval_id` required for R1/R2) | Phase 3; returns the verified outcome; changed arguments after approval → 409 and the approval is invalidated; expired/replayed/revoked approvals → 409 |
+| `GET /v1/approvals` | The owner's approvals, newest first (expired ones are reported as expired) | Phase 3 |
+| `POST /v1/approvals/{id}/decide` | Approve or deny a pending approval (`{"approve": true|false}`) | Phase 3; owner only |
+| `POST /v1/approvals/{id}/revoke` | Revoke an approved-but-not-yet-run approval | Phase 3; owner only |
+| `GET /v1/voice/status` | Voice engine state: available, muted, listening, speaking, microphone | Phase 3 |
+| `POST /v1/voice/speak` | Speak `{"text"}` with the local Windows voice | Phase 3; 409 while muted; audited with character count only |
+| `POST /v1/voice/stop` | Stop speaking immediately (barge-in) | Phase 3 |
+| `POST /v1/voice/listen/start` | Start push-to-talk listening | Phase 3; 409 while muted |
+| `POST /v1/voice/listen/stop` | Stop listening and return the transcript (fills the composer draft; never auto-sent) | Phase 3 |
+| `POST /v1/voice/mute` | Set mute (`{"muted": true|false}`); muting stops speech and listening | Phase 3 |
 | `GET /v1/events?since=&conversation_id=&limit=` | Event replay page | `limit` 1–1000 |
 | `GET /v1/events/head` | Latest event `seq` | Desktop starts its stream here |
 | `WS /v1/events?since=` | Replay then live events | Frames `{"type":"event","event":{...}}` and one `{"type":"replay.complete","seq":n}`; unauthorized → HTTP 403 before accept; a subscriber that falls 2,000 events behind is closed with code 1013 and should reconnect with its last `seq` |
 | `POST /v1/system/shutdown` | Graceful stop (used by `dev.ps1`) | Owner only, audited |
 
-Event types: `conversation.user_submitted`, `model.stream.delta` (coalesced every 0.1 s or 400 characters), `model.stream.completed`, `run.state.changed`, `system.degraded`, `system.stopped` (payload `{"cancelled_runs": [...]}`). Events have a global, gap-free `seq`.
+Event types: `conversation.user_submitted`, `model.stream.delta` (coalesced every 0.1 s or 400 characters), `model.stream.completed`, `run.state.changed`, `system.degraded`, `system.stopped` (payload `{"cancelled_runs": [...]}`). Phase 3 adds `approval.requested`, `approval.decided`, `tool.executed`, `tool.denied` and `voice.state_changed` (state only — never a transcript). Events have a global, gap-free `seq`.
 
-The remaining endpoints in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §5 (projects, agents, tools, approvals, memory) are not implemented.
+The remaining endpoints in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §5 (projects, agents, memory) are not implemented.
 
 ## Upstream calls VOID makes (verified against OpenClaw 2026.12.17)
 

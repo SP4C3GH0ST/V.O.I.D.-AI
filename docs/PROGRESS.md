@@ -1,5 +1,27 @@
 # Progress log
 
+## Phase 3: voice, vision and safe PC control (24 Dec 2026)
+
+**Status:** implemented; gate evidence ready 24 Dec 2026, owner approved 24 Dec 2026; committed and pushed. Evidence: [`acceptance/phase3.md`](acceptance/phase3.md).
+
+### Done
+
+- Approvals foundation: every write action is previewed, hash-bound (SHA-256 over `tool@version + canonical args`), owner-approved, single-use, 5-minute TTL; changed arguments invalidate the approval (T17); revoke and expiry supported. The model can never approve its own proposals.
+- Fixed tool registry (no shell anywhere): `windows.list_windows` (R0), `web.read_public_page` (R0; HTTPS-only, SSRF-guarded, page text returned strictly as data per T14), `windows.open_notepad` (R1), `files.write_spreadsheet` (R1), `windows.screenshot` (R2; metadata only — the image is never sent to the model or anywhere else). Writes are confined to the VOID workspace; every run verifies a postcondition (read-back, reopened spreadsheet, observed Notepad window, reopened PNG).
+- Voice, local only: Windows SAPI speech output and push-to-talk listening with faster-whisper `tiny.en` on CPU. The transcript fills the composer draft and is never auto-sent. Mute blocks both directions and stops anything in progress; the barge-in button stops speech. Wake-word deliberately not implemented (consent-gated future work). Voice events carry state only; audit records character counts, never text.
+- Brain gained approval, listening and speaking states (priority: disconnected > stopped-hold > approval > error > speaking > executing > planning > listening > idle), with pulses for the new event types along the real routes.
+- Tools and Approvals screens are live; Settings has a real Voice card (engine, microphone, mute). Fixed set only — no inert pretend controls.
+- Gate `scripts\test.ps1 -Ui` all green: ruff, mypy strict, pytest 106 passed / 1 skipped, UI harness 22 passed (T02 16 + T03 6), TypeScript, vitest 35. Live backend suite: 18/19 on first run; the one failure (`test_repeated_prompt_gets_fresh_replies`) is a stochastic-model flake that passed on immediate rerun — `void/runtime/` is untouched by Phase 3.
+
+### Carried forward / known limits
+
+- UFO remains disabled (labelled in capabilities): the separate standard test account could not be created by the agent because the owner account is not an administrator. Owner-run script ready: `scripts\setup-test-account.ps1` (elevated; prompts for the password; stores nothing). Owner decides at the gate: run it now or later.
+- Playwright-in-separate-profile browsing deferred: no browser binaries are installed. `web.read_public_page` covers public-page reading inside the SSRF guard.
+- Editing or deleting existing user files is deliberately not a tool; the registry only writes inside the VOID workspace.
+- DNS re-resolution TOCTOU residual on the web reader: recorded in `SECURITY.md`.
+
+### Next: Phase 4, memory and model routing (after owner approval of Phase 3)
+
 ## Phase 2: 3D identity and primary screens (24 Dec 2026)
 
 **Status:** gate passed 24 Dec 2026; owner reviewed the brain tile and approved moving to Phase 3. Evidence: [`acceptance/phase2.md`](acceptance/phase2.md).
@@ -18,10 +40,10 @@
 
 ### Carried forward
 
-- Approval, listening and speaking core states: Phase 3. Worker-team satellites: Phase 5.
+- Approval, listening and speaking core states: done in Phase 3. Worker-team satellites: Phase 5.
 - Harness-created test conversations in the owner's database can be deleted from the chat list.
 - Deleting a chat leaves OpenClaw's local session file: Phase 4.
-- Before Phase 3: create the standard local test account.
+- Standard local test account for UFO evaluation: `scripts\setup-test-account.ps1` ready for the owner to run elevated (Phase 3 gate decision).
 
 ### Next: Phase 3, voice, vision and safe PC control
 

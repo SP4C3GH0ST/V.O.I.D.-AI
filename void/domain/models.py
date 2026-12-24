@@ -39,6 +39,46 @@ class EventType(StrEnum):
     RUN_STATE_CHANGED = "run.state.changed"
     SYSTEM_DEGRADED = "system.degraded"
     SYSTEM_STOPPED = "system.stopped"
+    APPROVAL_REQUESTED = "approval.requested"
+    APPROVAL_DECIDED = "approval.decided"
+    TOOL_EXECUTED = "tool.executed"
+    TOOL_DENIED = "tool.denied"
+    VOICE_STATE_CHANGED = "voice.state_changed"
+
+
+class ApprovalStatus(StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    DENIED = "denied"
+    CONSUMED = "consumed"
+    EXPIRED = "expired"
+    REVOKED = "revoked"
+
+
+class RiskLevel(StrEnum):
+    """Spec 8.1: R0 read-only, R1 reversible workspace write, R2 sensitive effect needing exact approval."""
+
+    R0 = "R0"
+    R1 = "R1"
+    R2 = "R2"
+
+
+class Approval(Strict):
+    """One proposed action, bound to the exact tool version and arguments the owner saw."""
+
+    id: UUID = Field(default_factory=uuid4)
+    principal_id: str
+    tool: str
+    tool_version: int
+    args: dict[str, Any] = Field(default_factory=dict)
+    args_hash: str
+    preview: str
+    risk: RiskLevel
+    status: ApprovalStatus
+    created_at: datetime = Field(default_factory=utcnow)
+    expires_at: datetime
+    decided_at: datetime | None = None
+    executed_at: datetime | None = None
 
 
 class Sensitivity(StrEnum):

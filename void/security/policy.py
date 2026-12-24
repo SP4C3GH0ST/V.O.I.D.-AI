@@ -26,6 +26,11 @@ class Action(StrEnum):
     AUDIT_READ = "audit.read"
     TOOL_EXECUTE = "tool.execute"
     FILE_WRITE = "file.write"
+    TOOL_READ = "tool.read"
+    APPROVAL_CREATE = "approval.create"
+    APPROVAL_READ = "approval.read"
+    APPROVAL_DECIDE = "approval.decide"
+    VOICE_USE = "voice.use"
 
 
 @dataclass(frozen=True)
@@ -58,6 +63,12 @@ PHASE1_OWNER_GRANTS: frozenset[Action] = frozenset(
         Action.RUN_CANCEL,
         Action.EVENTS_READ,
         Action.AUDIT_READ,
+        Action.TOOL_READ,
+        Action.TOOL_EXECUTE,
+        Action.APPROVAL_CREATE,
+        Action.APPROVAL_READ,
+        Action.APPROVAL_DECIDE,
+        Action.VOICE_USE,
     }
 )
 

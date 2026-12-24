@@ -62,6 +62,14 @@ What `dev.ps1` does, in order:
 
 Ollama must already be running (tray app) with `qwen3:8b` pulled.
 
+## Using voice and tools (Phase 3)
+
+- **Tools screen:** the fixed registry — List windows and Read a public page (read-only, no approval), Open a note in Notepad and Write a spreadsheet (approval), Screenshot (approval; whole screen). For an approval-gated action: Preview → read the exact preview and hash → Approve → Execute. The green "Verified" line plus the outcome JSON is a checked postcondition, not a guess. Files are written inside the VOID workspace (`<data_dir>\workspace`, i.e. `%LOCALAPPDATA%\VOID\workspace` on this PC unless `workspace_root` is configured); editing arbitrary existing files is deliberately not offered.
+- **Approvals screen:** every preview created, with risk, status (pending/approved/denied/consumed/revoked/expired) and expiry time. Approve or deny pending ones; revoke approved ones before they run. Approvals expire after five minutes and work once. Changing the arguments after approval invalidates it — that is the tamper defence (T17) working as designed.
+- **Voice (push-to-talk):** the microphone button in the composer starts listening (the brain shows LISTENING); tap again to stop — the transcript lands in the message box for you to edit and send; it is never sent automatically. The speaker button on a reply reads it aloud with the local Windows voices. While VOID is speaking, the stop-speaking (barge-in) button silences it at once. Mute (composer button or Settings → Voice) turns microphone and speech off entirely and stops anything in progress; speak/listen then refuse (409) until unmuted. There is no wake-word and nothing listens in the background.
+- **Settings → Voice:** transcription engine and microphone status, current voice state, and the mute checkbox. The whisper model files live on `E:\ollama-models\whisper` on this PC (`asr_model_root` setting).
+- **Test account for broader desktop control:** UFO-style automation stays disabled until it can run in the separate standard account. The owner creates it once, elevated: `powershell -ExecutionPolicy RemoteSigned -File scripts\setup-test-account.ps1` (prompts for a password; the script stores nothing). Remove it later with `Remove-LocalUser -Name voidtest` in an elevated shell.
+
 ## Troubleshooting (Phase 1)
 
 | Symptom | Cause | Fix |

@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, ClassVar
 from uuid import UUID
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, Index, String, Text, false
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, Index, Integer, String, Text, false
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -63,6 +63,26 @@ class EventRow(Base):
     sensitivity: Mapped[str] = mapped_column(String(16))
 
     __table_args__ = (Index("ix_events_conversation_seq", "conversation_id", "seq"),)
+
+
+class ApprovalRow(Base):
+    __tablename__ = "approvals"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    principal_id: Mapped[str] = mapped_column(String(128))
+    tool: Mapped[str] = mapped_column(String(64))
+    tool_version: Mapped[int] = mapped_column(Integer)
+    args: Mapped[dict[str, Any]]
+    args_hash: Mapped[str] = mapped_column(String(64))
+    preview: Mapped[str] = mapped_column(Text)
+    risk: Mapped[str] = mapped_column(String(8))
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+    decided_at: Mapped[datetime | None]
+    executed_at: Mapped[datetime | None]
+
+    __table_args__ = (Index("ix_approvals_principal_status", "principal_id", "status"),)
 
 
 class AuditRow(Base):

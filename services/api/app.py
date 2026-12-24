@@ -8,7 +8,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
@@ -21,7 +21,19 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from services.api.events import EventBus, EventWriter, SubscriberOverflow
 from services.api.runs import ACTOR_VOID, ConversationGone, RunCapacity, RunConflict, RunManager
+from services.api.voice_service import VoiceBusy, VoiceError, VoiceMuted, VoiceService
+from void.control.approvals import APPROVAL_TTL, approval_hash
+from void.control.tools import (
+    TOOLS,
+    PreparedTool,
+    ToolRunError,
+    ToolValidationError,
+    execute_tool,
+    preview_tool,
+)
 from void.domain.models import (
+    Approval,
+    ApprovalStatus,
     AuditRecord,
     Capabilities,
     Capability,
@@ -33,6 +45,7 @@ from void.domain.models import (
     PolicyDecisionKind,
     Run,
     RunStatus,
+    utcnow,
 )
 from void.persistence import repo
 from void.persistence.db import make_engine, make_sessionmaker
@@ -80,6 +93,79 @@ class StopOut(BaseModel):
     cancelled_runs: list[UUID]
 
 
+class ToolPreviewIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tool: str = Field(min_length=1, max_length=64)
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+class ToolExecuteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tool: str = Field(min_length=1, max_length=64)
+    args: dict[str, Any] = Field(default_factory=dict)
+    approval_id: UUID | None = None
+
+
+class ToolInfoOut(BaseModel):
+    name: str
+    version: int
+    risk: str
+    requires_approval: bool
+    description: str
+
+
+class ToolPreviewOut(BaseModel):
+    tool: str
+    version: int
+    risk: str
+    requires_approval: bool
+    preview: str
+    args_hash: str
+    approval: Approval | None = None
+
+
+class ToolOutcomeOut(BaseModel):
+    tool: str
+    summary: str
+    verified: bool
+    detail: dict[str, Any]
+    approval_id: UUID | None = None
+
+
+class ApprovalDecideIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approve: bool
+
+
+class SpeakIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=4_000)
+
+
+class MuteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    muted: bool
+
+
+class VoiceStatusOut(BaseModel):
+    muted: bool
+    listening: bool
+    speaking: bool
+    microphone: str | None
+    asr_model: str
+    asr_available: bool
+    tts_available: bool
+
+
+class ListenOut(BaseModel):
+    text: str
+
+
+class VoiceActionOut(BaseModel):
+    speaking: bool = False
+    listening: bool = False
+
+
 @dataclass
 class AppState:
     settings: Settings
@@ -92,6 +178,7 @@ class AppState:
     writer: EventWriter
     runs: RunManager
     broker: PolicyBroker
+    voice: VoiceService
     runtime_error: str | None = None
 
 
@@ -144,7 +231,10 @@ def create_app(
                 writer, rt, max_concurrent=settings.max_concurrent_runs, timeout_s=settings.run_timeout_s
             ),
             broker=PolicyBroker(),
+            voice=VoiceService(writer, settings),
         )
+        state.voice.attach_loop()
+        settings.workspace_dir.mkdir(parents=True, exist_ok=True)
         app.state.void = state
         await _fail_orphaned_runs(state)
         starter: asyncio.Task[None] | None = None
@@ -156,6 +246,7 @@ def create_app(
             if starter is not None:
                 starter.cancel()
             await state.runs.shutdown()
+            await state.voice.shutdown()
             await rt.aclose()
             if supervisor is not None:
                 await asyncio.to_thread(supervisor.stop)
@@ -238,6 +329,24 @@ async def _start_gateway(state: AppState, supervisor: GatewaySupervisor, rt: Ope
         await state.writer.write(tx)
 
 
+async def _prepare_tool(
+    st: AppState, p: Principal, tool: str, args: dict[str, Any], action: Action
+) -> PreparedTool:
+    try:
+        return preview_tool(tool, args, st.settings.workspace_dir)
+    except (ToolValidationError, ValueError) as e:
+        await _audit(
+            st,
+            p.id,
+            action,
+            f"tool:{tool}",
+            PolicyDecisionKind.ALLOW,
+            "denied",
+            f"invalid arguments: {str(e)[:200]}",
+        )
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
+
+
 def _state(request: Request) -> AppState:
     st: AppState = request.app.state.void
     return st
@@ -304,7 +413,15 @@ def _routes(app: FastAPI) -> None:
         request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
     ) -> Health:
         st = _state(request)
-        components = [await _db_health(st), await st.runtime.health()]
+        components = [
+            await _db_health(st),
+            await st.runtime.health(),
+            ComponentHealth(
+                name="voice",
+                status="ok" if st.voice.status()["asr_available"] else "disabled",
+                detail=st.settings.asr_model if st.voice.status()["asr_available"] else "ASR unavailable",
+            ),
+        ]
         if st.runtime_error and components[1].status != "ok":
             components[1] = ComponentHealth(name="runtime", status="down", detail=st.runtime_error)
         overall = "ok" if all(c.status == "ok" for c in components) else "degraded"
@@ -329,14 +446,28 @@ def _routes(app: FastAPI) -> None:
                     reason=None if rt_health.status == "ok" else rt_health.detail,
                 ),
                 Capability(name="memory", available=False, reason="arrives in Phase 4"),
-                Capability(name="tools", available=False, reason="arrives in Phase 3"),
+                Capability(
+                    name="tools",
+                    available=True,
+                    reason="allowlisted tools; workspace writes need owner approval",
+                ),
                 Capability(
                     name="agents",
                     available=False,
                     reason="agent team arrives in Phase 5",
                 ),
-                Capability(name="desktop_control", available=False, reason="disabled (ENABLE_UFO=false)"),
-                Capability(name="voice", available=False, reason="arrives in Phase 3"),
+                Capability(
+                    name="desktop_control",
+                    available=False,
+                    reason="UFO disabled (ENABLE_UFO=false): no test account yet; the narrow bridge is under Tools",
+                ),
+                Capability(
+                    name="voice",
+                    available=bool(st.voice.status()["asr_available"]),
+                    reason=None
+                    if st.voice.status()["asr_available"]
+                    else "speech recognition unavailable; local speech output still works",
+                ),
                 Capability(
                     name="avatar",
                     available=False,
@@ -571,6 +702,380 @@ def _routes(app: FastAPI) -> None:
     ) -> EventHead:
         async with _state(request).sm() as s:
             return EventHead(seq=await repo.latest_seq(s))
+
+    @app.get("/v1/tools", response_model=list[ToolInfoOut])
+    async def list_tools(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.TOOL_READ))]
+    ) -> list[ToolInfoOut]:
+        return [
+            ToolInfoOut(
+                name=t.name,
+                version=t.version,
+                risk=t.risk.value,
+                requires_approval=t.requires_approval,
+                description=t.description,
+            )
+            for t in TOOLS.values()
+        ]
+
+    @app.post("/v1/tools/preview", response_model=ToolPreviewOut)
+    async def preview_tool_route(
+        request: Request,
+        body: ToolPreviewIn,
+        p: Annotated[Principal, Depends(authorize(Action.APPROVAL_CREATE))],
+    ) -> ToolPreviewOut:
+        st = _state(request)
+        prepared = await _prepare_tool(st, p, body.tool, body.args, Action.APPROVAL_CREATE)
+        digest = approval_hash(prepared.tool.name, prepared.tool.version, prepared.args)
+        approval: Approval | None = None
+        if prepared.tool.requires_approval:
+
+            async def tx(s: AsyncSession) -> tuple[Approval, list[Event]]:
+                created = await repo.create_approval(
+                    s,
+                    principal_id=p.id,
+                    tool=prepared.tool.name,
+                    tool_version=prepared.tool.version,
+                    args=prepared.args,
+                    args_hash=digest,
+                    preview=prepared.preview_text,
+                    risk=prepared.tool.risk,
+                    expires_at=utcnow() + APPROVAL_TTL,
+                )
+                event = await repo.append_event(
+                    s,
+                    EventType.APPROVAL_REQUESTED,
+                    actor=p.id,
+                    payload={
+                        "approval_id": str(created.id),
+                        "tool": created.tool,
+                        "risk": created.risk.value,
+                    },
+                )
+                return created, [event]
+
+            approval = await st.writer.write(tx)
+        await _audit(
+            st,
+            p.id,
+            Action.APPROVAL_CREATE,
+            f"tool:{prepared.tool.name}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"preview {prepared.tool.risk.value} "
+            f"({'approval ' + str(approval.id) if approval else 'no approval needed'})",
+        )
+        return ToolPreviewOut(
+            tool=prepared.tool.name,
+            version=prepared.tool.version,
+            risk=prepared.tool.risk.value,
+            requires_approval=prepared.tool.requires_approval,
+            preview=prepared.preview_text,
+            args_hash=digest,
+            approval=approval,
+        )
+
+    @app.post("/v1/tools/execute", response_model=ToolOutcomeOut)
+    async def execute_tool_route(
+        request: Request,
+        body: ToolExecuteIn,
+        p: Annotated[Principal, Depends(authorize(Action.TOOL_EXECUTE))],
+    ) -> ToolOutcomeOut:
+        st = _state(request)
+        prepared = await _prepare_tool(st, p, body.tool, body.args, Action.TOOL_EXECUTE)
+        digest = approval_hash(prepared.tool.name, prepared.tool.version, prepared.args)
+        used_approval: UUID | None = None
+        if prepared.tool.requires_approval:
+            if body.approval_id is None:
+                await _audit(
+                    st,
+                    p.id,
+                    Action.TOOL_EXECUTE,
+                    f"tool:{body.tool}",
+                    PolicyDecisionKind.ALLOW,
+                    "denied",
+                    "approval required",
+                )
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    "approval required: preview the action and approve it first",
+                )
+
+            async def consume_tx(s: AsyncSession) -> tuple[tuple[Approval | None, str], list[Event]]:
+                existing = await repo.get_approval(s, body.approval_id)  # type: ignore[arg-type]
+                if existing is not None and existing.principal_id != p.id:
+                    return (None, "not_found"), []
+                approval, verdict = await repo.consume_approval(s, body.approval_id, digest)  # type: ignore[arg-type]
+                if verdict == "ok":
+                    return (approval, verdict), []
+                events = []
+                if verdict in ("mismatch", "expired") and approval is not None:
+                    events.append(
+                        await repo.append_event(
+                            s,
+                            EventType.TOOL_DENIED,
+                            actor=p.id,
+                            payload={"tool": body.tool, "reason": verdict, "approval_id": str(approval.id)},
+                        )
+                    )
+                return (approval, verdict), events
+
+            (approval, verdict) = await st.writer.write(consume_tx)
+            if verdict == "not_found":
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "approval not found")
+            if verdict != "ok":
+                assert approval is not None
+                await _audit(
+                    st,
+                    p.id,
+                    Action.TOOL_EXECUTE,
+                    f"tool:{body.tool}",
+                    PolicyDecisionKind.ALLOW,
+                    "denied",
+                    f"approval {verdict} for {body.tool}",
+                )
+                messages = {
+                    "mismatch": "arguments do not match the approved preview; the approval was invalidated",
+                    "expired": "approval expired",
+                    "not_approved": f"approval is {approval.status.value}, not approved",
+                }
+                raise HTTPException(status.HTTP_409_CONFLICT, messages.get(verdict, verdict))
+            used_approval = approval.id if approval else None
+        try:
+            outcome = await asyncio.to_thread(
+                execute_tool, prepared.tool.name, prepared.args, st.settings.workspace_dir
+            )
+            summary, verified, detail = outcome.summary, outcome.verified, outcome.detail
+        except ToolRunError as e:
+            summary, verified, detail = str(e), False, {}
+
+        async def tx(s: AsyncSession) -> tuple[None, list[Event]]:
+            event = await repo.append_event(
+                s,
+                EventType.TOOL_EXECUTED,
+                actor=p.id,
+                payload={
+                    "tool": prepared.tool.name,
+                    "verified": verified,
+                    "approval_id": str(used_approval) if used_approval else None,
+                },
+            )
+            return None, [event]
+
+        await st.writer.write(tx)
+        await _audit(
+            st,
+            p.id,
+            Action.TOOL_EXECUTE,
+            f"tool:{prepared.tool.name}",
+            PolicyDecisionKind.ALLOW,
+            "ok" if verified else "error",
+            f"{prepared.tool.name}: {summary[:200]}",
+        )
+        return ToolOutcomeOut(
+            tool=prepared.tool.name,
+            summary=summary,
+            verified=verified,
+            detail=dict(detail),
+            approval_id=used_approval,
+        )
+
+    @app.get("/v1/approvals", response_model=list[Approval])
+    async def list_approvals(
+        request: Request,
+        p: Annotated[Principal, Depends(authorize(Action.APPROVAL_READ))],
+        limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    ) -> list[Approval]:
+        async with _state(request).sm() as s:
+            return await repo.list_approvals(s, p.id, limit)
+
+    @app.post("/v1/approvals/{approval_id}/decide", response_model=Approval)
+    async def decide_approval_route(
+        request: Request,
+        approval_id: UUID,
+        body: ApprovalDecideIn,
+        p: Annotated[Principal, Depends(authorize(Action.APPROVAL_DECIDE))],
+    ) -> Approval:
+        st = _state(request)
+
+        async def tx(s: AsyncSession) -> tuple[tuple[Approval | None, bool], list[Event]]:
+            existing = await repo.get_approval(s, approval_id)
+            if existing is None or existing.principal_id != p.id:
+                return (None, False), []
+            if existing.status is not ApprovalStatus.PENDING:
+                return (existing, False), []
+            decided = await repo.decide_approval(s, approval_id, body.approve)
+            assert decided is not None
+            event = await repo.append_event(
+                s,
+                EventType.APPROVAL_DECIDED,
+                actor=p.id,
+                payload={
+                    "approval_id": str(decided.id),
+                    "decision": decided.status.value,
+                    "tool": decided.tool,
+                },
+            )
+            return (decided, True), [event]
+
+        (approval, changed) = await st.writer.write(tx)
+        if approval is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "approval not found")
+        if not changed:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, f"approval already decided ({approval.status.value})"
+            )
+        await _audit(
+            st,
+            p.id,
+            Action.APPROVAL_DECIDE,
+            f"approval:{approval.id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"{approval.status.value} {approval.tool}",
+        )
+        return approval
+
+    @app.post("/v1/approvals/{approval_id}/revoke", response_model=Approval)
+    async def revoke_approval_route(
+        request: Request,
+        approval_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.APPROVAL_DECIDE))],
+    ) -> Approval:
+        st = _state(request)
+
+        async def tx(s: AsyncSession) -> tuple[tuple[Approval | None, bool], list[Event]]:
+            existing = await repo.get_approval(s, approval_id)
+            if existing is None or existing.principal_id != p.id:
+                return (None, False), []
+            if existing.status is not ApprovalStatus.APPROVED:
+                return (existing, False), []
+            revoked = await repo.revoke_approval(s, approval_id)
+            assert revoked is not None
+            event = await repo.append_event(
+                s,
+                EventType.APPROVAL_DECIDED,
+                actor=p.id,
+                payload={
+                    "approval_id": str(revoked.id),
+                    "decision": revoked.status.value,
+                    "tool": revoked.tool,
+                },
+            )
+            return (revoked, revoked.status is ApprovalStatus.REVOKED), [event]
+
+        (approval, changed) = await st.writer.write(tx)
+        if approval is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "approval not found")
+        if not changed:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"only an approved approval can be revoked (now {approval.status.value})",
+            )
+        await _audit(
+            st,
+            p.id,
+            Action.APPROVAL_DECIDE,
+            f"approval:{approval.id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"revoked {approval.tool}",
+        )
+        return approval
+
+    @app.get("/v1/voice/status", response_model=VoiceStatusOut)
+    async def voice_status(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.VOICE_USE))]
+    ) -> VoiceStatusOut:
+        return VoiceStatusOut(**_state(request).voice.status())
+
+    @app.post("/v1/voice/speak", response_model=VoiceActionOut)
+    async def voice_speak(
+        request: Request, body: SpeakIn, p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))]
+    ) -> VoiceActionOut:
+        st = _state(request)
+        try:
+            await st.voice.speak(body.text)
+        except VoiceMuted as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        except VoiceBusy as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        await _audit(
+            st,
+            p.id,
+            Action.VOICE_USE,
+            "voice:speak",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"speaking {len(body.text)} chars",
+        )
+        return VoiceActionOut(speaking=True)
+
+    @app.post("/v1/voice/stop", response_model=VoiceActionOut)
+    async def voice_stop(
+        request: Request, p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))]
+    ) -> VoiceActionOut:
+        st = _state(request)
+        await st.voice.stop_speaking()
+        await _audit(
+            st, p.id, Action.VOICE_USE, "voice:stop", PolicyDecisionKind.ALLOW, "ok", "speech stopped"
+        )
+        return VoiceActionOut(speaking=False)
+
+    @app.post("/v1/voice/listen/start", response_model=VoiceActionOut)
+    async def voice_listen_start(
+        request: Request, p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))]
+    ) -> VoiceActionOut:
+        st = _state(request)
+        try:
+            await st.voice.listen_start()
+        except (VoiceMuted, VoiceBusy) as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        except VoiceError as e:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e)) from e
+        await _audit(
+            st,
+            p.id,
+            Action.VOICE_USE,
+            "voice:listen",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            "listening started (push-to-talk)",
+        )
+        return VoiceActionOut(listening=True)
+
+    @app.post("/v1/voice/listen/stop", response_model=ListenOut)
+    async def voice_listen_stop(
+        request: Request, p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))]
+    ) -> ListenOut:
+        st = _state(request)
+        try:
+            text = await st.voice.listen_stop()
+        except (VoiceMuted, VoiceBusy) as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        except VoiceError as e:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e)) from e
+        await _audit(
+            st,
+            p.id,
+            Action.VOICE_USE,
+            "voice:listen",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"transcribed {len(text)} chars",
+        )
+        return ListenOut(text=text)
+
+    @app.post("/v1/voice/mute", response_model=VoiceStatusOut)
+    async def voice_mute(
+        request: Request, body: MuteIn, p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))]
+    ) -> VoiceStatusOut:
+        st = _state(request)
+        status = await st.voice.set_muted(body.muted)
+        await _audit(
+            st, p.id, Action.VOICE_USE, "voice:mute", PolicyDecisionKind.ALLOW, "ok", f"muted={body.muted}"
+        )
+        return VoiceStatusOut(**status)
 
     @app.websocket("/v1/events")
     async def events_ws(websocket: WebSocket, since: Annotated[int, Query(ge=0)] = 0) -> None:

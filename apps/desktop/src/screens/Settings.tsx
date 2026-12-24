@@ -139,7 +139,37 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
         </dl>
       </section>
 
-      <Unavailable title="Audio" phase="Phase 3" summary="Push-to-talk speech recognition and local voice output, with mute and an explicit listening indicator." />
+      <section className="card" aria-labelledby="voice-h">
+        <h2 id="voice-h">Voice</h2>
+        {state.voice ? (
+          <>
+            <dl className="kv">
+              <Row k="Speech recognition">
+                {state.voice.asr_available ? `${state.voice.asr_model} (local, on this PC)` : "unavailable — push-to-talk is disabled"}
+              </Row>
+              <Row k="Speech output">{state.voice.tts_available ? "Windows voices (local)" : "unavailable"}</Row>
+              <Row k="Microphone">{state.voice.microphone ?? "none found"}</Row>
+              <Row k="Now">{state.voice.muted ? "muted" : state.voice.listening ? "listening" : state.voice.speaking ? "speaking" : "idle"}</Row>
+            </dl>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={state.voice.muted}
+                onChange={(e) => {
+                  void window.void.setMuted(e.target.checked).then(() => void state.refresh());
+                }}
+              />
+              Mute voice (microphone and speech off)
+            </label>
+            <p className="hint">
+              Push-to-talk is the microphone button in the composer: tap it, speak, tap again — the transcript fills
+              the message box and is never sent until you press Send. Audio never leaves this PC.
+            </p>
+          </>
+        ) : (
+          <p className="muted">Unavailable while the API is unreachable.</p>
+        )}
+      </section>
       <Unavailable title="Remote access" phase="Phase 8" summary="Phone access over a private network with separate device credentials." />
     </div>
   );

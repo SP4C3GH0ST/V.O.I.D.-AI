@@ -17,6 +17,14 @@ export type MessageIn = Schemas["MessageIn"];
 export type EventHead = Schemas["EventHead"];
 export type StopOut = Schemas["StopOut"];
 export type AuditRecord = Schemas["AuditRecord"];
+export type Approval = Schemas["Approval"];
+export type ApprovalStatus = Schemas["ApprovalStatus"];
+export type ToolInfoOut = Schemas["ToolInfoOut"];
+export type ToolPreviewOut = Schemas["ToolPreviewOut"];
+export type ToolOutcomeOut = Schemas["ToolOutcomeOut"];
+export type VoiceStatusOut = Schemas["VoiceStatusOut"];
+export type VoiceActionOut = Schemas["VoiceActionOut"];
+export type ListenOut = Schemas["ListenOut"];
 
 /** Frames sent by `WS /v1/events`. Not part of OpenAPI, which does not describe WebSockets. */
 export type EventFrame =

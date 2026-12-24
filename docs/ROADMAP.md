@@ -6,8 +6,8 @@ Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each phase ends
 |---|---|---|---|
 | 0 | Upstream audit, compatibility spike, ADRs | Smoke demo | **Done; gate passed 2026-12-23** |
 | 1 | Monorepo, FastAPI, Postgres, Electron shell, `AgentRuntime` + OpenClaw HTTP adapter, policy broker skeleton, scripts | T01, T05 basic, T12, T25 | **Done; gate passed 2026-12-24** |
-| 2 | 3D neural core, primary screens, ambient orb | T02, T22 preliminary | Gate evidence ready; awaiting owner review |
-| 3 | Voice, Windows bridge, Playwright, approvals | T03–T05, T11, T14, T17 | |
+| 2 | 3D neural core, primary screens, ambient orb | T02, T22 preliminary | **Done; gate passed 2026-12-24** |
+| 3 | Voice, Windows bridge, Playwright, approvals | T03–T05, T11, T14, T17 | **Done; gate passed 2026-12-24** |
 | 4 | Memory (pgvector) and model routing | T12–T14, T18, T24 basic | |
 | 5 | Agent factory (VOID-driven worker runs) | T06, T07, T11, T18 | |
 | 6 | Durable projects, LangGraph, scheduler, effect ledger | T08–T10, T19, T21, T24 | |
@@ -19,7 +19,7 @@ Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each phase ends
 
 - Reboot completed so WSL2 and Docker Desktop are usable (Postgres runs in Docker on loopback).
 - ADR-001 approved (done).
-- Standard local Windows test account to be created before Phase 3 (decided).
+- Standard local Windows test account: setup script ready (`scripts\setup-test-account.ps1`, owner-run elevated because the dev account is not an administrator). UFO stays disabled until the account exists.
 
 ## Phase 1 adapter notes carried from the spike
 

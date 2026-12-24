@@ -6,10 +6,10 @@ Source: [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §1.1. Status reflects evi
 |---|---|---|---|---|
 | F01 | Natural language interaction | 1 | Verified basis: OpenClaw chat, streaming, sessions, disconnect-cancel | T01 |
 | F02 | Reactive 3D identity | 2, 9 | Verified basis: original particle core renders at 30–240 fps under inference | T02, T22 |
-| F03 | Voice | 3 | Not started | T03 |
-| F04 | Computer perception | 3 | Not started | T04, T14 |
-| F05 | Windows control | 3 | Blocked for UFO (needs isolated desktop); narrow bridge planned | T04, T05, T11 |
-| F06 | Web and research | 3, 6 | Not started | T14, T19 |
+| F03 | Voice | 3 | Phase 3 (2026-12-24): local push-to-talk ASR (faster-whisper tiny.en, CPU) + Windows SAPI TTS; mute and barge-in verified. Wake-word not implemented (consent-gated future work) | T03 |
+| F04 | Computer perception | 3 | Phase 3: `windows.screenshot` (whole screen into workspace; only size/metadata returned, image never leaves the PC) and `web.read_public_page` text-as-data. No general vision model yet | T04, T14 |
+| F05 | Windows control | 3 | Phase 3: narrow allowlisted bridge shipped (list windows, open Notepad, workspace-confined writes, verified postconditions). UFO still disabled — needs the separate standard account (setup script ready, owner-run) | T04, T05, T11 |
+| F06 | Web and research | 3, 6 | Phase 3: `web.read_public_page` — HTTPS-only, port 443, SSRF-guarded (globally-routed IPs only, re-validated per redirect), 512 KB cap, HTML→text. Playwright separate-profile browsing deferred (no browser binaries installed) | T14, T19 |
 | F07 | Dynamic agent factory | 5 | Model-driven spawn failed with local models; VOID-driven runs planned | T06, T07 |
 | F08 | Process factory | 6 | Not started | T08 |
 | F09 | Tool factory | 7 | Not started; Docker installed, engine pending reboot | T15, T16 |

@@ -39,6 +39,24 @@ export function visualTarget(status: CoreStatus, palette: Appearance["palette"],
     case "planning":
       t = { ...base, energy: 0.55, timeScale: 0.9, converge: 0.7, brightness: 0.85 };
       break;
+    case "approval":
+      t = {
+        ...base,
+        colorA: [0.72, 0.4, 0.05],
+        colorB: [1.0, 0.8, 0.4],
+        hot: [1.0, 0.85, 0.5],
+        energy: 0.3,
+        timeScale: 0.35,
+        converge: 0.35,
+        brightness: 0.85,
+      };
+      break;
+    case "listening":
+      t = { ...base, energy: 0.7, timeScale: 0.85, converge: 0.2, pulse: 0.35, brightness: 0.95 };
+      break;
+    case "speaking":
+      t = { ...base, energy: 0.85, timeScale: 1.1, pulse: 0.6, brightness: 1.0 };
+      break;
     case "executing":
       t = { ...base, energy: 1.0, timeScale: 1.3, pulse: 1.0, brightness: 1.0 };
       break;

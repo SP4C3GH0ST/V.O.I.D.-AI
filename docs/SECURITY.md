@@ -31,6 +31,18 @@ Normative rules are in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §8. This f
 | Renderer telemetry | Frame reports validated in main (numeric ranges, printable ASCII, length caps) before logging; no message text in any log | `validate.ts`, code review |
 | UI harness isolation | Runs its own API (port 8775/8776, temp data dir) against `void_test`, never the owner's `void` database; Electron uses a throwaway `--user-data-dir`; fresh token per run | `e2e/harness.ts` |
 
+## Added in Phase 3
+
+| Control | Setting | Verified by |
+|---|---|---|
+| Exact-bound approvals | SHA-256 over canonical JSON of `tool@version + args`; 5-minute TTL, single-use, revocable; arguments changed after approval → 409 and the approval is invalidated to `denied`; expired/replayed/revoked approvals denied; only the owner principal can decide or execute write tools | `tests/integration/test_phase3.py` (T17 cases); UI harness t03 tamper/revoke tests |
+| Fixed tool registry | Five allowlisted tools only; schema validation at preview AND execution; no shell (argv lists only); writes confined to the workspace via `resolve_in_workspace` (traversal/UNC/junction escapes denied, T05); verified postcondition before success is reported | `tests/test_phase3_units.py`, `test_phase3.py` (T04 cases) |
+| Web reader SSRF guard | HTTPS only, port 443 only, no credentials in URL, every redirect re-validated, host must resolve only to globally-routed IPs (loopback/private/reserved/CGNAT denied, including literal-IP URLs); 512 KB and 8,000-character caps; page text is data, never instructions (T14) | `test_phase3_units.py` guard tests; `test_phase3.py` |
+| Screenshot privacy | `windows.screenshot` is R2 (approval required); the PNG is written to the workspace and only its dimensions/size return — the image is never sent to a model, the renderer, or anywhere else | `test_phase3.py` |
+| Voice locality | TTS via local Windows SAPI; ASR via local faster-whisper on CPU; no audio or transcript leaves the PC; push-to-talk only (explicit start/stop, no wake-word, no ambient capture); the transcript fills the composer draft and is never auto-sent; mute blocks speak+listen and stops both; `voice.state_changed` carries state only; audit records character counts, never text | `test_phase3.py` (mute + SAPI→whisper round trip); UI harness t03 |
+| Child-process hygiene | The TTS PowerShell child runs with a scrubbed environment (allowlist); spoken text travels in an environment variable, never in the command string | `void/voice/tts.py` |
+| UFO boundary | UFO/desktop-wide automation remains disabled and labelled (`desktop_control` false in capabilities) until it can run in the separate standard test account; the narrow bridge above is the only PC control | Capabilities test; `scripts/setup-test-account.ps1` |
+
 ## Known risks
 
 | Risk | Severity | Mitigation / owner decision |
@@ -39,6 +51,8 @@ Normative rules are in [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §8. This f
 | `/tools/invoke` has no approval prompt | Medium | All host-effect tools denied; VOID broker owns effects |
 | Event log stores conversation text in Postgres | Low | Loopback-only database; volume on the local disk; deletion UI arrives with memory controls (Phase 4) |
 | UFO confirmation depends on the model labelling actions | High | UFO disabled; only in an isolated account/VM with whole-task approval |
+| Web reader DNS re-resolution (TOCTOU) | Medium | Host is validated before fetch and re-validated per redirect, but a hostile resolver could rebind between check and connect. Loopback-only deployment today; validated-IP pinning (with correct TLS SNI) is the future fix |
+| Whole-screen screenshot captures whatever is visible | Medium | R2 approval required for the exact preview; the PNG stays in the workspace and only metadata returns |
 | Local models mis-select tools | Medium | VOID creates workers deterministically; model spawn denied |
 | AIRI default avatars and Live2D/Spine runtimes are not MIT | Legal | Do not ship; original procedural core only |
 | Deleting a chat removes it from VOID's database, but OpenClaw's local session file under `%LOCALAPPDATA%\VOID\openclaw\state` remains | Medium (privacy, local only) | Documented; remove the session file too when session lifecycle is built (Phase 4) |

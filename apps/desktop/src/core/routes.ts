@@ -72,6 +72,20 @@ export function signalsFor(e: VoidEvent, fixture: boolean): Signal[] {
       return path(run, "api", "database");
     case "system.degraded":
       return path(run, "gateway", "api", "events");
+    case "approval.requested":
+      return path(run, "chat", "api");
+    case "approval.decided":
+      return path(run, "api", "events", "chat");
+    case "tool.executed":
+      return path(run, "api", "database");
+    case "tool.denied":
+      return path(run, "api", "events");
+    case "voice.state_changed": {
+      const state = String((e.payload as Record<string, unknown>).state);
+      if (state === "listening") return path(run, "chat", "api");
+      if (state === "speaking") return path(run, "api", "events", "chat");
+      return [];
+    }
     case "system.stopped":
       return path(run, "chat", "api", "gateway");
     default:

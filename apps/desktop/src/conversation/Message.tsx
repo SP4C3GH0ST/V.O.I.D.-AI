@@ -1,4 +1,4 @@
-import { Pencil, RefreshCw } from "lucide-react";
+import { Pencil, RefreshCw, Volume2 } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 import type { ChatMessage } from "../chat";
 import { CopyButton } from "./CopyButton";
@@ -10,10 +10,12 @@ interface Props {
   /** Set on the newest finished reply only. */
   onAgain?: (() => void) | undefined;
   onReuse: (text: string) => void;
+  /** Speak this reply aloud with local speech. */
+  onSpeak?: ((text: string) => void) | undefined;
 }
 
 export const MessageView = memo(
-  function MessageView({ message: m, onAgain, onReuse }: Props) {
+  function MessageView({ message: m, onAgain, onReuse, onSpeak }: Props) {
     if (m.role === "system") {
       return (
         <article className="message system">
@@ -52,6 +54,11 @@ export const MessageView = memo(
           {!active && (
             <div className="message-tools">
               {m.text && <CopyButton text={() => m.text} label="Copy reply" />}
+              {onSpeak && m.text && (
+                <button type="button" className="icon-btn" aria-label="Listen to this reply" title="Listen (local speech)" onClick={() => onSpeak(m.text)}>
+                  <Volume2 size={15} aria-hidden />
+                </button>
+              )}
               {onAgain && (
                 <button type="button" className="icon-btn" aria-label="Ask again for a different answer" title="Ask again for a different answer" onClick={onAgain}>
                   <RefreshCw size={15} aria-hidden />
@@ -71,7 +78,8 @@ export const MessageView = memo(
     a.message.error === b.message.error &&
     a.message.endedAt === b.message.endedAt &&
     a.onAgain === b.onAgain &&
-    a.onReuse === b.onReuse,
+    a.onReuse === b.onReuse &&
+    a.onSpeak === b.onSpeak,
 );
 
 const SLOW_S = 15;

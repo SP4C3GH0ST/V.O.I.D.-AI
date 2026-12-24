@@ -7,11 +7,15 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.20.1",
     "fastapi>=0.168.4",
+    "faster-whisper>=1.2.1",
     "httpx>=0.29.0",
     "keyring>=25.7.0",
+    "openpyxl>=3.1.5",
+    "pillow>=13.0.0",
     "psycopg[binary]>=3.3.11",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
+    "sounddevice>=0.5.6",
     "sqlalchemy[asyncio]>=2.1.10",
     "uvicorn[standard]>=0.58.0",
 ]
@@ -45,7 +49,7 @@ files = ["void", "services"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["keyring.*"]
+module = ["keyring.*", "faster_whisper.*", "sounddevice.*", "openpyxl.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

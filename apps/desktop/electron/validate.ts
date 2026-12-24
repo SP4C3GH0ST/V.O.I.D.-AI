@@ -3,9 +3,13 @@ import {
   MAX_COPY_CHARS,
   MAX_MESSAGE_CHARS,
   MAX_QUERY_CHARS,
+  MAX_SPEAK_CHARS,
   MAX_TITLE_CHARS,
+  MAX_TOOL_ARGS_CHARS,
   type FrameReport,
   type SendOptions,
+  type ToolExecuteRequest,
+  type ToolRequest,
 } from "./bridge";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -56,6 +60,36 @@ export function searchQuery(value: unknown): string {
 
 export function copyText(value: unknown): string {
   if (typeof value !== "string" || value.length > MAX_COPY_CHARS) throw new InvalidInput("text cannot be copied");
+  return value;
+}
+
+export function toolName(value: unknown): string {
+  if (typeof value !== "string" || !/^[a-z][a-z0-9_.]{0,63}$/.test(value)) throw new InvalidInput("tool name invalid");
+  return value;
+}
+
+function toolArgs(value: unknown): Record<string, unknown> {
+  const v = record(value, "tool arguments");
+  if (JSON.stringify(v).length > MAX_TOOL_ARGS_CHARS) throw new InvalidInput("tool arguments too large");
+  return v;
+}
+
+/** Shape only; the API re-validates every argument against the tool's fixed schema. */
+export function toolRequest(value: unknown): ToolRequest {
+  const v = record(value, "tool request");
+  return { tool: toolName(v.tool), args: v.args === undefined ? {} : toolArgs(v.args) };
+}
+
+export function toolExecuteRequest(value: unknown): ToolExecuteRequest {
+  const v = record(value, "tool execution");
+  const base = toolRequest(v);
+  return { ...base, approvalId: v.approvalId === undefined || v.approvalId === null ? null : uuid(v.approvalId, "approval id") };
+}
+
+export function speakText(value: unknown): string {
+  if (typeof value !== "string" || !value.trim() || value.length > MAX_SPEAK_CHARS) {
+    throw new InvalidInput("speech text invalid");
+  }
   return value;
 }
 

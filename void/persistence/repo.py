@@ -11,16 +11,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from void.domain.models import (
     SCHEMA_VERSION,
+    Approval,
+    ApprovalStatus,
     AuditRecord,
     Conversation,
     Event,
     EventType,
+    RiskLevel,
     Run,
     RunStatus,
     Sensitivity,
     utcnow,
 )
-from void.persistence.tables import AuditRow, ConversationRow, EventRow, RunRow
+from void.persistence.tables import ApprovalRow, AuditRow, ConversationRow, EventRow, RunRow
 
 EVENT_APPEND_LOCK = 0x564F4944  # "VOID"
 
@@ -317,3 +320,142 @@ async def write_audit(s: AsyncSession, record: AuditRecord) -> None:
         )
     )
     await s.flush()
+
+
+def _approval(row: ApprovalRow) -> Approval:
+    return Approval(
+        id=row.id,
+        principal_id=row.principal_id,
+        tool=row.tool,
+        tool_version=row.tool_version,
+        args=row.args,
+        args_hash=row.args_hash,
+        preview=row.preview,
+        risk=RiskLevel(row.risk),
+        status=ApprovalStatus(row.status),
+        created_at=row.created_at,
+        expires_at=row.expires_at,
+        decided_at=row.decided_at,
+        executed_at=row.executed_at,
+    )
+
+
+async def create_approval(
+    s: AsyncSession,
+    *,
+    principal_id: str,
+    tool: str,
+    tool_version: int,
+    args: dict[str, Any],
+    args_hash: str,
+    preview: str,
+    risk: RiskLevel,
+    expires_at: datetime,
+) -> Approval:
+    row = ApprovalRow(
+        id=uuid4(),
+        principal_id=principal_id,
+        tool=tool,
+        tool_version=tool_version,
+        args=args,
+        args_hash=args_hash,
+        preview=preview,
+        risk=risk.value,
+        status=ApprovalStatus.PENDING.value,
+        created_at=utcnow(),
+        expires_at=expires_at,
+    )
+    s.add(row)
+    await s.flush()
+    return _approval(row)
+
+
+async def get_approval(s: AsyncSession, approval_id: UUID) -> Approval | None:
+    row = await s.get(ApprovalRow, approval_id)
+    return _approval(row) if row else None
+
+
+async def expire_stale_approvals(s: AsyncSession, principal_id: str, now: datetime) -> None:
+    await s.execute(
+        update(ApprovalRow)
+        .where(
+            ApprovalRow.principal_id == principal_id,
+            ApprovalRow.status.in_([ApprovalStatus.PENDING.value, ApprovalStatus.APPROVED.value]),
+            ApprovalRow.expires_at <= now,
+        )
+        .values(status=ApprovalStatus.EXPIRED.value)
+    )
+
+
+_STATUS_RANK = {ApprovalStatus.PENDING.value: 0, ApprovalStatus.APPROVED.value: 1}
+
+
+async def list_approvals(s: AsyncSession, principal_id: str, limit: int = 100) -> list[Approval]:
+    await expire_stale_approvals(s, principal_id, utcnow())
+    rows = await s.scalars(
+        select(ApprovalRow)
+        .where(ApprovalRow.principal_id == principal_id)
+        .order_by(ApprovalRow.created_at.desc())
+        .limit(limit)
+    )
+    approvals = [_approval(r) for r in rows]
+    return sorted(approvals, key=lambda a: _STATUS_RANK.get(a.status.value, 2))
+
+
+async def decide_approval(s: AsyncSession, approval_id: UUID, approve: bool) -> Approval | None:
+    """Pending -> approved/denied. Expired pendings become expired. None means not found."""
+    row = await s.get(ApprovalRow, approval_id, with_for_update=True)
+    if row is None:
+        return None
+    now = utcnow()
+    if row.status == ApprovalStatus.PENDING.value and row.expires_at <= now:
+        row.status = ApprovalStatus.EXPIRED.value
+    elif row.status == ApprovalStatus.PENDING.value:
+        row.status = (ApprovalStatus.APPROVED if approve else ApprovalStatus.DENIED).value
+        row.decided_at = now
+    await s.flush()
+    return _approval(row)
+
+
+async def revoke_approval(s: AsyncSession, approval_id: UUID) -> Approval | None:
+    """Approved -> revoked. Anything else is returned unchanged."""
+    row = await s.get(ApprovalRow, approval_id, with_for_update=True)
+    if row is None:
+        return None
+    if row.status == ApprovalStatus.APPROVED.value and row.expires_at <= utcnow():
+        row.status = ApprovalStatus.EXPIRED.value
+    elif row.status == ApprovalStatus.APPROVED.value:
+        row.status = ApprovalStatus.REVOKED.value
+    await s.flush()
+    return _approval(row)
+
+
+async def consume_approval(
+    s: AsyncSession, approval_id: UUID, expected_hash: str
+) -> tuple[Approval | None, str]:
+    """Atomically spend an approval. Verdicts: ok, mismatch, expired, not_approved, not_found.
+
+    A hash mismatch invalidates the approval (denied) so it can never be spent later.
+    """
+    row = await s.get(ApprovalRow, approval_id, with_for_update=True)
+    if row is None:
+        return None, "not_found"
+    now = utcnow()
+    if row.expires_at <= now and row.status in (
+        ApprovalStatus.PENDING.value,
+        ApprovalStatus.APPROVED.value,
+    ):
+        row.status = ApprovalStatus.EXPIRED.value
+        await s.flush()
+        return _approval(row), "expired"
+    if row.status != ApprovalStatus.APPROVED.value:
+        return _approval(row), "not_approved"
+    if row.args_hash != expected_hash:
+        row.status = ApprovalStatus.DENIED.value
+        row.decided_at = now
+        await s.flush()
+        return _approval(row), "mismatch"
+    row.status = ApprovalStatus.CONSUMED.value
+    row.executed_at = now
+    await s.flush()
+    return _approval(row), "ok"

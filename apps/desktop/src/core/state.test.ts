@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { Health, Run, VoidEvent } from "@void/contracts";
-import { applyEvents, deriveView, EMPTY_MODEL, ERROR_HOLD_MS, seedRuns, STOPPED_HOLD_MS, type Inputs } from "./state";
+import {
+  applyEvents,
+  deriveView,
+  EMPTY_MODEL,
+  ERROR_HOLD_MS,
+  seedApprovals,
+  seedRuns,
+  seedVoice,
+  STOPPED_HOLD_MS,
+  type Inputs,
+} from "./state";
 
 const CONV = "11111111-1111-1111-1111-111111111111";
 const RUN_A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -100,6 +110,35 @@ describe("core state", () => {
       status: "disconnected",
       detail: "event stream reconnecting",
     });
+  });
+
+  it("an approval waiting for a decision outranks a running reply, then clears", () => {
+    let m = applyEvents(EMPTY_MODEL, [
+      ev("conversation.user_submitted", RUN_A),
+      ev("run.state.changed", RUN_A, { status: "running" }),
+      ev("approval.requested", null, { approval_id: "ap-1" }),
+    ]);
+    expect(deriveView(m, LIVE, T0)).toMatchObject({ status: "approval", detail: "1 approval needed" });
+    m = applyEvents(m, [ev("approval.decided", null, { approval_id: "ap-1", decision: "denied" })]);
+    expect(deriveView(m, LIVE, T0).status).toBe("executing");
+  });
+
+  it("speaking outranks executing and listening sits below planning", () => {
+    const busy = applyEvents(EMPTY_MODEL, [
+      ev("conversation.user_submitted", RUN_A),
+      ev("run.state.changed", RUN_A, { status: "running" }),
+    ]);
+    expect(deriveView(seedVoice(busy, "speaking"), LIVE, T0).status).toBe("speaking");
+    expect(deriveView(seedVoice(busy, "listening"), LIVE, T0).status).toBe("executing");
+    expect(deriveView(seedVoice(EMPTY_MODEL, "listening"), LIVE, T0).status).toBe("listening");
+    expect(deriveView(seedVoice(EMPTY_MODEL, "nonsense"), LIVE, T0).status).toBe("idle");
+  });
+
+  it("seeds pending approvals after reconnect", () => {
+    const pending = { id: "ap-9", status: "pending" } as Parameters<typeof seedApprovals>[1][number];
+    const done = { id: "ap-8", status: "consumed" } as Parameters<typeof seedApprovals>[1][number];
+    const m = seedApprovals(EMPTY_MODEL, [pending, done]);
+    expect(deriveView(m, LIVE, T0).status).toBe("approval");
   });
 
   it("seeds runs that started before the window opened", () => {

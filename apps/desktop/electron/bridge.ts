@@ -1,13 +1,20 @@
 import type {
+  Approval,
   AuditRecord,
   Capabilities,
   Conversation,
   ConversationPatch,
   EventFrame,
   Health,
+  ListenOut,
   Run,
   StopOut,
   SubmitOut,
+  ToolInfoOut,
+  ToolOutcomeOut,
+  ToolPreviewOut,
+  VoiceActionOut,
+  VoiceStatusOut,
   VoidEvent,
 } from "@void/contracts";
 
@@ -31,6 +38,15 @@ export interface FrameReport {
 export interface SendOptions {
   model: string;
   reasoning: boolean;
+}
+
+export interface ToolRequest {
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+export interface ToolExecuteRequest extends ToolRequest {
+  approvalId?: string | null;
 }
 
 export interface ShellInfo {
@@ -57,6 +73,18 @@ export interface VoidBridge {
   activeRuns(): Promise<BridgeResult<Run[]>>;
   stopAll(): Promise<BridgeResult<StopOut>>;
   audit(): Promise<BridgeResult<AuditRecord[]>>;
+  listTools(): Promise<BridgeResult<ToolInfoOut[]>>;
+  previewTool(request: ToolRequest): Promise<BridgeResult<ToolPreviewOut>>;
+  executeTool(request: ToolExecuteRequest): Promise<BridgeResult<ToolOutcomeOut>>;
+  listApprovals(): Promise<BridgeResult<Approval[]>>;
+  decideApproval(approvalId: string, approve: boolean): Promise<BridgeResult<Approval>>;
+  revokeApproval(approvalId: string): Promise<BridgeResult<Approval>>;
+  voiceStatus(): Promise<BridgeResult<VoiceStatusOut>>;
+  speak(text: string): Promise<BridgeResult<VoiceActionOut>>;
+  stopSpeaking(): Promise<BridgeResult<VoiceActionOut>>;
+  listenStart(): Promise<BridgeResult<VoiceActionOut>>;
+  listenStop(): Promise<BridgeResult<ListenOut>>;
+  setMuted(muted: boolean): Promise<BridgeResult<VoiceStatusOut>>;
   reportFrames(report: FrameReport): Promise<BridgeResult<null>>;
   shellInfo(): Promise<BridgeResult<ShellInfo>>;
   setOrb(enabled: boolean): Promise<BridgeResult<boolean>>;
@@ -83,6 +111,18 @@ export const CHANNELS = {
   activeRuns: "void:runs:active",
   stopAll: "void:runs:stop-all",
   audit: "void:audit:list",
+  listTools: "void:tools:list",
+  toolPreview: "void:tools:preview",
+  toolExecute: "void:tools:execute",
+  approvalsList: "void:approvals:list",
+  approvalDecide: "void:approvals:decide",
+  approvalRevoke: "void:approvals:revoke",
+  voiceStatus: "void:voice:status",
+  voiceSpeak: "void:voice:speak",
+  voiceStop: "void:voice:stop",
+  voiceListenStart: "void:voice:listen-start",
+  voiceListenStop: "void:voice:listen-stop",
+  voiceMute: "void:voice:mute",
   reportFrames: "void:telemetry:frames",
   shellInfo: "void:shell:info",
   setOrb: "void:orb:set",
@@ -98,3 +138,5 @@ export const MAX_TITLE_CHARS = 120;
 export const MAX_QUERY_CHARS = 200;
 export const MAX_COPY_CHARS = 2_000_000;
 export const RECENT_EVENTS = 300;
+export const MAX_SPEAK_CHARS = 4_000;
+export const MAX_TOOL_ARGS_CHARS = 64_000;

@@ -31,6 +31,18 @@ describe("routes", () => {
     expect(signalsFor(ev("something.else"), false)).toEqual([]);
   });
 
+  it("routes approvals, tools and voice along the parts they use", () => {
+    expect(stops(signalsFor(ev("approval.requested"), false))).toEqual(["chat>api"]);
+    expect(stops(signalsFor(ev("approval.decided"), false))).toEqual(["api>events", "events>chat"]);
+    expect(stops(signalsFor(ev("tool.executed"), false))).toEqual(["api>database"]);
+    expect(stops(signalsFor(ev("voice.state_changed", { state: "listening" }), false))).toEqual(["chat>api"]);
+    expect(stops(signalsFor(ev("voice.state_changed", { state: "speaking" }), false))).toEqual([
+      "api>events",
+      "events>chat",
+    ]);
+    expect(signalsFor(ev("voice.state_changed", { state: "idle" }), false)).toEqual([]);
+  });
+
   it("never shows the model working in fixture mode", () => {
     const seen = [...signalsFor(ev("model.stream.delta"), true), ...ongoing(run("running"), true)];
     expect(stops(seen).some((s) => s.includes("model"))).toBe(false);

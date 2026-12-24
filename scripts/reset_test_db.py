@@ -23,7 +23,9 @@ async def _truncate(password: str) -> None:
     try:
         async with engine.begin() as conn:
             await conn.execute(
-                text("TRUNCATE events, runs, conversations, audit_records RESTART IDENTITY CASCADE")
+                text(
+                    "TRUNCATE events, runs, conversations, approvals, audit_records RESTART IDENTITY CASCADE"
+                )
             )
     finally:
         await engine.dispose()

@@ -15,6 +15,14 @@ describe("visual mapping", () => {
     expect(visualTarget("idle", "cyan", 0.2).brightness).toBeLessThan(idle.brightness);
   });
 
+  it("gives approval, listening and speaking their own targets", () => {
+    const approval = visualTarget("approval", "cyan", 1);
+    expect(approval.timeScale).toBeLessThan(visualTarget("idle", "cyan", 1).timeScale);
+    expect(approval.colorB[0]).toBeGreaterThan(approval.colorB[2]);
+    expect(visualTarget("listening", "cyan", 1).pulse).toBeGreaterThan(0);
+    expect(visualTarget("speaking", "cyan", 1).energy).toBeGreaterThan(visualTarget("listening", "cyan", 1).energy);
+  });
+
   it("keeps run seeds stable and spread", () => {
     expect(runSeed("a")).toBe(runSeed("a"));
     expect(runSeed("a")).not.toBe(runSeed("b"));

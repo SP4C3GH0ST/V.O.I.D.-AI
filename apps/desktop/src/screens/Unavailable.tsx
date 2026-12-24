@@ -17,7 +17,7 @@ export interface PlannedScreen {
   now: string;
 }
 
-export const PLANNED: Record<"projects" | "workflows" | "tools" | "memory" | "approvals", PlannedScreen> = {
+export const PLANNED: Record<"projects" | "workflows" | "memory", PlannedScreen> = {
   projects: {
     title: "Projects & tasks",
     phase: "Phase 6",
@@ -30,24 +30,11 @@ export const PLANNED: Record<"projects" | "workflows" | "tools" | "memory" | "ap
     summary: "Reusable workflows as graphs, with schedules and run history.",
     now: "No workflows exist and nothing is scheduled.",
   },
-  tools: {
-    title: "Tools",
-    phase: "Phase 3",
-    summary:
-      "Typed, allowlisted tools (open an approved app, read or write in the project folder) with verified results. The tool factory and test reports follow in Phase 7.",
-    now: "The model has no tools. Every OpenClaw host tool is denied and model tool calling is off.",
-  },
   memory: {
     title: "Memory",
     phase: "Phase 4",
     summary: "Search, sources, scope, edit and delete for what VOID remembers across conversations.",
     now: "VOID remembers only within a conversation. The conversation log is stored locally in Postgres.",
-  },
-  approvals: {
-    title: "Approvals",
-    phase: "Phase 3",
-    summary: "Previews of proposed actions, exact action binding, approve, deny and revoke.",
-    now: "Nothing can request approval yet because no action-taking tools exist.",
   },
 };
 

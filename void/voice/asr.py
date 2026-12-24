@@ -1,0 +1,131 @@
+"""Local speech recognition with faster-whisper (CPU, int8). Audio is decoded here, never by PyAV.
+
+The model is loaded lazily on first use and cached for the life of the process. Model files live outside
+the repository (settings.asr_root, on the owner's models drive by default).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import threading
+import wave
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from faster_whisper import WhisperModel
+
+TARGET_RATE = 16_000
+MAX_RECORD_S = 60
+
+_model: WhisperModel | None = None
+_model_key: tuple[str, str] | None = None
+_model_lock = threading.Lock()
+
+
+def asr_available() -> bool:
+    return (
+        importlib.util.find_spec("faster_whisper") is not None
+        and importlib.util.find_spec("sounddevice") is not None
+    )
+
+
+def _load_model(root: Path, name: str) -> WhisperModel:
+    global _model, _model_key
+    key = (str(root), name)
+    with _model_lock:
+        if _model is None or _model_key != key:
+            from faster_whisper import WhisperModel
+
+            _model = WhisperModel(name, device="cpu", compute_type="int8", download_root=str(root))
+            _model_key = key
+        return _model
+
+
+def resample_to_16k(samples: np.ndarray, sample_rate: int) -> np.ndarray:
+    if sample_rate == TARGET_RATE:
+        return samples.astype(np.float32, copy=False)
+    if len(samples) == 0:
+        return np.zeros(0, dtype=np.float32)
+    target_len = round(len(samples) * TARGET_RATE / sample_rate)
+    positions = np.linspace(0, len(samples), target_len, endpoint=False)
+    return np.asarray(np.interp(positions, np.arange(len(samples)), samples), dtype=np.float32)
+
+
+def transcribe_samples(samples: np.ndarray, sample_rate: int, root: Path, name: str) -> str:
+    if len(samples) == 0:
+        return ""
+    audio = resample_to_16k(np.asarray(samples, dtype=np.float32).reshape(-1), sample_rate)
+    model = _load_model(root, name)
+    segments, _info = model.transcribe(audio, beam_size=1, vad_filter=True)
+    return "".join(segment.text for segment in segments).strip()
+
+
+def transcribe_wav(path: Path, root: Path, name: str) -> str:
+    """Transcribe a 16-bit PCM WAV (the format the synthesizer and the recorder produce)."""
+    with wave.open(str(path)) as wav:
+        channels = wav.getnchannels()
+        width = wav.getsampwidth()
+        rate = wav.getframerate()
+        frames = wav.readframes(wav.getnframes())
+    if width != 2:
+        raise ValueError("only 16-bit PCM WAV files can be transcribed")
+    audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+    if channels > 1:
+        audio = audio.reshape(-1, channels).mean(axis=1)
+    return transcribe_samples(audio, rate, root, name)
+
+
+def device_name() -> str | None:
+    try:
+        import sounddevice as sd
+
+        device = sd.query_devices(kind="input")
+        name = device.get("name") if isinstance(device, dict) else None
+        return str(name) if name else None
+    except Exception:  # no microphone configured: reported as None, never faked
+        return None
+
+
+class Recorder:
+    """Push-to-talk capture from the default input device, 16 kHz mono, capped at MAX_RECORD_S."""
+
+    def __init__(self) -> None:
+        self._frames: list[np.ndarray] = []
+        self._stream: Any = None
+        self._lock = threading.Lock()
+
+    @property
+    def recording(self) -> bool:
+        return self._stream is not None
+
+    def start(self) -> None:
+        import sounddevice as sd
+
+        if self._stream is not None:
+            raise RuntimeError("already recording")
+        with self._lock:
+            self._frames = []
+
+        def callback(indata: np.ndarray, _frames: int, _time: Any, _status: Any) -> None:
+            with self._lock:
+                self._frames.append(np.array(indata[:, 0], dtype=np.float32))
+
+        stream = sd.InputStream(samplerate=TARGET_RATE, channels=1, dtype="float32", callback=callback)
+        stream.start()
+        self._stream = stream
+
+    def stop(self) -> np.ndarray:
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            stream.stop()
+            stream.close()
+        with self._lock:
+            frames = self._frames
+            self._frames = []
+        if not frames:
+            return np.zeros(0, dtype=np.float32)
+        audio = np.concatenate(frames)
+        return audio[: MAX_RECORD_S * TARGET_RATE]

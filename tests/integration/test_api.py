@@ -317,13 +317,19 @@ async def test_repeated_message_asks_for_a_fresh_answer(
 async def test_health_and_capabilities_label_fixture(api: Api) -> None:
     health = (await api.http.get("/v1/health")).json()
     assert health["status"] == "ok"
-    assert {c["name"]: c["status"] for c in health["components"]} == {"database": "ok", "runtime": "ok"}
+    assert {c["name"]: c["status"] for c in health["components"]} == {
+        "database": "ok",
+        "runtime": "ok",
+        "voice": "ok",
+    }
     caps = (await api.http.get("/v1/capabilities")).json()
     assert caps["runtime"] == "fixture" and caps["runtime_is_fixture"] is True
     assert caps["privacy_mode"] == "local_only"
     items = {i["name"]: i for i in caps["items"]}
     assert items["chat"]["available"] is True
-    assert items["desktop_control"]["available"] is False
+    assert items["desktop_control"]["available"] is False  # UFO stays disabled without a test account
+    assert items["tools"]["available"] is True and "approval" in items["tools"]["reason"]
+    assert items["voice"]["available"] is True
 
 
 async def test_requires_token_and_audits_denial(api: Api) -> None:
