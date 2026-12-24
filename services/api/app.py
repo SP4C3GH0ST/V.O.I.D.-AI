@@ -2690,20 +2690,17 @@ def _routes(app: FastAPI) -> None:
         """Whether chat and speech are warm enough to use. The desktop shows a loading screen until ready."""
         st = _state(request)
         speech = st.voice.speech_ready()
-        # Only the default model holds the loading screen. A second model (Deep) warms in the background.
+        # Only the default chat model holds the loading screen. Speech and Deep warm in the background
+        # so a slow Whisper load cannot trap the owner on the gate.
         gate = st.settings.default_model
         blocking = gate in st.warming_models and gate not in st.ready_models
         warming = [gate.removeprefix("ollama/")] if blocking else []
         chat = not blocking
-        ready = chat and speech
+        ready = chat
         if ready:
-            detail = "Ready"
-        elif warming and not speech:
-            detail = f"Loading {' and '.join(warming)} and speech"
+            detail = "Ready" if speech else "Ready · speech still warming"
         elif warming:
             detail = f"Loading {' and '.join(warming)}"
-        elif not speech:
-            detail = "Loading speech recognition"
         else:
             detail = "Loading models"
         return ReadyOut(ready=ready, chat=chat, speech=speech, warming=warming, detail=detail)

@@ -20,7 +20,7 @@ import { Home } from "./screens/Home";
 import { Memory } from "./screens/Memory";
 import { Tools } from "./screens/Tools";
 import { Settings } from "./screens/Settings";
-import { PLANNED, PlannedScreenView } from "./screens/Unavailable";
+import { Workflows } from "./screens/Workflows";
 import { Notices } from "./Notices";
 import { LoadingScreen } from "./screens/Loading";
 import { useAppearance } from "./settings";
@@ -39,7 +39,7 @@ const SCREENS = [
 ] as const;
 
 type ScreenId = (typeof SCREENS)[number]["id"];
-const LIVE: ReadonlySet<ScreenId> = new Set(["home", "projects", "tools", "approvals", "agents", "activity", "settings"]);
+const LIVE: ReadonlySet<ScreenId> = new Set(SCREENS.map((s) => s.id));
 
 export function App() {
   const state = useVoid();
@@ -191,9 +191,7 @@ export function App() {
           )}
           {screen === "memory" && <Memory />}
           {screen === "projects" && <Projects state={state} />}
-          {screen === "workflows" && (
-            <PlannedScreenView screen={PLANNED[screen]} />
-          )}
+          {screen === "workflows" && <Workflows state={state} />}
         </main>
       </div>
     </div>

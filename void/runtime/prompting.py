@@ -8,7 +8,10 @@ TITLE_CHARS = 60
 
 # Added beside every message the model sees. In the system prompt the same words sat in the middle of 10,000
 # characters and qwen3 ignored them; next to the message it follows them (measured 2026-12-24, docs/PROGRESS.md).
-STYLE = "(Reply in your own voice, like a friend: no offers of help, no describing yourself, no emoji.)"
+STYLE = (
+    "(Reply as JARVIS from Iron Man would: crisp British AI manner, lead with the answer, dry wit if it fits, "
+    "no offers of help, no describing yourself, no emoji.)"
+)
 
 
 def normalize(text: str) -> str:

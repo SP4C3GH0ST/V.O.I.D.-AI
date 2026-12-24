@@ -108,8 +108,39 @@ def synthesize(text: str, root: Path, voice: str) -> tuple[np.ndarray, int]:
     lang = "en-gb" if voice.startswith("b") else "en-us"
     kokoro = _load_kokoro(root)
     style = np.mean([kokoro.get_voice_style(name) for name in voice.split("+")], axis=0)
-    samples, rate = kokoro.create(text, voice=style, speed=1.0, lang=lang)
-    return np.asarray(samples, dtype=np.float32), int(rate)
+    # Slightly brisk for crisp diction without sounding rushed.
+    samples, rate = kokoro.create(text, voice=style, speed=1.06, lang=lang)
+    audio = _crisp(np.asarray(samples, dtype=np.float32), int(rate))
+    return audio, int(rate)
+
+
+def _crisp(samples: np.ndarray, rate: int) -> np.ndarray:
+    """Strip soft lead-in, normalize, and keep the first phoneme sharp on real speakers."""
+    audio: np.ndarray = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if len(audio) == 0:
+        return audio
+    peak = float(np.max(np.abs(audio)) or 1.0)
+    thresh = max(0.008, 0.02 * peak)
+    start = 0
+    for i, sample in enumerate(audio):
+        if abs(float(sample)) >= thresh:
+            # Keep a few milliseconds before onset so consonants are not chopped.
+            start = max(0, i - max(1, rate // 250))
+            break
+    audio = audio[start:]
+    if len(audio) == 0:
+        return audio
+    # Mild presence: emphasize consonants without harshness.
+    delayed = np.empty_like(audio)
+    delayed[0] = audio[0]
+    delayed[1:] = audio[:-1]
+    sharpened: np.ndarray = audio + 0.18 * (audio - delayed)
+    peak = float(np.max(np.abs(sharpened)) or 1.0)
+    sharpened = sharpened * (0.92 / peak)
+    # Tiny fade so the stream does not click; start already audible.
+    fade = min(len(sharpened), max(1, rate // 400))
+    sharpened[:fade] *= np.linspace(0.55, 1.0, fade, dtype=np.float32)
+    return np.asarray(sharpened, dtype=np.float32)
 
 
 def phonemes(text: str, root: Path, voice: str) -> str:
@@ -314,8 +345,8 @@ class Speaker:
                 if stream is None:
                     stream = sd.OutputStream(samplerate=rate, channels=1, dtype="float32", latency="low")
                     stream.start()
-                    # Quiet lead-in so Bluetooth / device buffers do not eat the first word.
-                    pad = np.zeros(max(1, rate // 8), dtype=np.float32)
+                    # Quiet lead-in so Bluetooth / device buffers do not eat the first word (~250 ms).
+                    pad = np.zeros(max(1, rate // 4), dtype=np.float32)
                     stream.write(pad.reshape(-1, 1))
                     started()
                 self._aloud.append((part, time.monotonic() + len(samples) / rate + float(stream.latency)))

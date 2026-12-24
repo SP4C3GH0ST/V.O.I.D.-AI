@@ -507,6 +507,15 @@ html.orb-window, html.orb-window body, html.orb-window #root { background: trans
   font-size: 12.5px;
   line-height: 1.45;
 }
+.workflow-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.workflow-card {
+  display: grid; gap: 10px; padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 12px; background: color-mix(in srgb, currentColor 4%, transparent);
+}
+.workflow-card header { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.workflow-dag { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.workflow-dag li { line-height: 1.35; }
 .shot { margin: 0; overflow: hidden; }
 .shot img { display: block; width: 100%; height: auto; }
 .shot figcaption { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; }

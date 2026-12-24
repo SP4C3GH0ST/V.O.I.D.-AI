@@ -13,7 +13,7 @@ import {
 } from "./core/state";
 
 const POLL_MS = 5000;
-const READY_MS = 800;
+const READY_MS = 400;
 const CLOCK_MS = 1000;
 
 export interface VoidState {

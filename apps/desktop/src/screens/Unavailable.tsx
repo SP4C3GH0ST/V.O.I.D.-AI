@@ -17,19 +17,7 @@ export interface PlannedScreen {
   now: string;
 }
 
-export const PLANNED: Record<"projects" | "workflows" | "memory", PlannedScreen> = {
-  projects: {
-    title: "Projects & tasks",
-    phase: "Phase 6",
-    summary: "Durable projects with plans, tasks, artifacts and logs that survive restarts.",
-    now: "There are no projects yet. Conversations on Home are the only work VOID tracks today.",
-  },
-  workflows: {
-    title: "Workflows",
-    phase: "Phase 6",
-    summary: "Reusable workflows as graphs, with schedules and run history.",
-    now: "No workflows exist and nothing is scheduled.",
-  },
+export const PLANNED: Record<"memory", PlannedScreen> = {
   memory: {
     title: "Memory",
     phase: "Phase 4",

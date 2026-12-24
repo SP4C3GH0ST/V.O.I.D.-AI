@@ -39,11 +39,12 @@ FLUSH_CHARS = 400
 ACTOR_RUNTIME = "runtime"
 ACTOR_VOID = "void"
 SPOKEN_NOTE = (
-    "\n\n(This was said aloud, and your reply will be read out. Speech recognition may have misheard a word: read "
-    "it as what makes sense in this conversation, without remarking on it. Do exactly what was asked, at the length "
-    "it needs: a remark or a simple question gets a sentence or two; a story, summary or explanation is told in "
-    "full, and if a long one was asked for, it is long. Speak in flowing sentences, with no lists, links, headings "
-    "or symbols. Begin with a short sentence that already says something.)"
+    "\n\n(This was said aloud, and your reply will be read out in your Jarvis voice. Speech recognition may have "
+    "misheard a word: read it as what makes sense in this conversation, without remarking on it. Do exactly what "
+    "was asked, at the length it needs: a remark or a simple question gets a sentence or two; a story, summary or "
+    "explanation is told in full. Speak in crisp, flowing sentences — no lists, links, headings, markdown or "
+    "symbols. Sound like JARVIS from Iron Man: composed British AI, precise, dry wit, 'sir' sparingly, lead with "
+    "the answer, never waffle. Begin on the first word with substance — no soft throat-clearing openers.)"
 )
 # Said when a search starts before anything else was, so that the owner is not left in silence.
 LOOKING = "One moment, I'm looking that up. "
