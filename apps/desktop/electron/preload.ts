@@ -33,6 +33,7 @@ const bridge: VoidBridge = {
   workspaceImage: (path) => ipcRenderer.invoke(CHANNELS.fileImage, path),
   warmModel: (model) => ipcRenderer.invoke(CHANNELS.modelsWarm, model),
   setBootModel: (model) => ipcRenderer.invoke(CHANNELS.bootModel, model),
+  ready: () => ipcRenderer.invoke(CHANNELS.ready),
   listApprovals: () => ipcRenderer.invoke(CHANNELS.approvalsList),
   decideApproval: (approvalId, approve) => ipcRenderer.invoke(CHANNELS.approvalDecide, approvalId, approve),
   revokeApproval: (approvalId) => ipcRenderer.invoke(CHANNELS.approvalRevoke, approvalId),

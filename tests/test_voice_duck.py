@@ -9,7 +9,7 @@ def should_duck(margin: float | None) -> bool:
 
 
 def should_cut(owner_looks: int) -> bool:
-    """Same rule as VoiceService._watch: two clear looks cut the reply without Whisper."""
+    """Same rule as VoiceService._watch: one clear look cuts the reply without Whisper."""
     return owner_looks >= OWNER_CUT_LOOKS
 
 
@@ -26,7 +26,7 @@ def test_the_owner_does_duck() -> None:
     assert should_duck(0.3)
 
 
-def test_a_clear_allowed_voice_cuts_after_two_looks() -> None:
-    assert not should_cut(0) and not should_cut(1)
-    assert should_cut(2) and should_cut(3)
-    assert OWNER_CUT_LOOKS == 2
+def test_a_clear_allowed_voice_cuts_on_the_first_look() -> None:
+    assert not should_cut(0)
+    assert should_cut(1) and should_cut(2)
+    assert OWNER_CUT_LOOKS == 1

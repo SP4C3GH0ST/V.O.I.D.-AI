@@ -842,6 +842,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ready Status
+         * @description Whether chat and speech are warm enough to use. The desktop shows a loading screen until ready.
+         */
+        get: operations["ready_status_v1_ready_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs": {
         parameters: {
             query?: never;
@@ -2113,6 +2133,22 @@ export interface components {
          * @enum {string}
          */
         ProjectStatus: "draft" | "active" | "paused" | "archived";
+        /** ReadyOut */
+        ReadyOut: {
+            /** Chat */
+            chat: boolean;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Ready */
+            ready: boolean;
+            /** Speech */
+            speech: boolean;
+            /** Warming */
+            warming?: string[];
+        };
         /**
          * RiskLevel
          * @description Spec 8.1: R0 read-only, R1 reversible workspace write, R2 sensitive effect needing exact approval.
@@ -4115,6 +4151,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ready_status_v1_ready_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadyOut"];
                 };
             };
         };

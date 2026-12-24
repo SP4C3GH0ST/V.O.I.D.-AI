@@ -22,6 +22,7 @@ import { Tools } from "./screens/Tools";
 import { Settings } from "./screens/Settings";
 import { PLANNED, PlannedScreenView } from "./screens/Unavailable";
 import { Notices } from "./Notices";
+import { LoadingScreen } from "./screens/Loading";
 import { useAppearance } from "./settings";
 import { useVoid } from "./useVoid";
 
@@ -81,6 +82,21 @@ export function App() {
 
   const runs = state.core.runs.length;
   const fixture = state.caps?.runtime_is_fixture ?? false;
+  const booting =
+    state.connection !== "connected" ||
+    (state.ready !== null && !state.ready.ready) ||
+    (state.ready === null && !state.apiError);
+
+  if (booting && !state.apiError) {
+    return (
+      <div className="shell" data-status="starting">
+        <LoadingScreen
+          detail={state.ready?.detail || (state.connection === "connected" ? "Loading models…" : "Connecting…")}
+          warming={state.ready?.warming ?? []}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="shell" data-status={state.core.status}>

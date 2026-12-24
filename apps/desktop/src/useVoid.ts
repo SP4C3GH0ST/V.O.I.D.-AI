@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Capabilities, CompanionOut, Health, VoiceStatusOut, VoidEvent } from "@void/contracts";
+import type { Capabilities, CompanionOut, Health, ReadyOut, VoiceStatusOut, VoidEvent } from "@void/contracts";
 import type { ConnectionState } from "../electron/bridge";
 import {
   applyEvents,
@@ -13,6 +13,7 @@ import {
 } from "./core/state";
 
 const POLL_MS = 5000;
+const READY_MS = 800;
 const CLOCK_MS = 1000;
 
 export interface VoidState {
@@ -20,6 +21,7 @@ export interface VoidState {
   caps: Capabilities | null;
   voice: VoiceStatusOut | null;
   companion: CompanionOut | null;
+  ready: ReadyOut | null;
   apiError: string | null;
   connection: ConnectionState;
   core: CoreView;
@@ -37,22 +39,25 @@ export function useVoid(): VoidState {
   const [apiError, setApiError] = useState<string | null>(null);
   const [voice, setVoice] = useState<VoiceStatusOut | null>(null);
   const [companion, setCompanion] = useState<CompanionOut | null>(null);
+  const [ready, setReady] = useState<ReadyOut | null>(null);
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [model, setModel] = useState<CoreModel>(EMPTY_MODEL);
   const [now, setNow] = useState(() => Date.now());
   const [listeners] = useState(() => new Set<Listener>());
 
   const refresh = useCallback(async () => {
-    const [h, c, v, p] = await Promise.all([
+    const [h, c, v, p, r] = await Promise.all([
       window.void.health(),
       window.void.capabilities(),
       window.void.voiceStatus(),
       window.void.companion(),
+      window.void.ready(),
     ]);
     if (h.ok) setHealth(h.value);
     if (c.ok) setCaps(c.value);
     if (v.ok) setVoice(v.value);
     if (p.ok) setCompanion(p.value);
+    if (r.ok) setReady(r.value);
     setApiError(h.ok ? null : h.error);
   }, []);
 
@@ -61,6 +66,17 @@ export function useVoid(): VoidState {
     const timer = setInterval(() => void refresh(), POLL_MS);
     return () => clearInterval(timer);
   }, [refresh]);
+
+  // Poll faster while models are still loading so the gate lifts as soon as they are ready.
+  useEffect(() => {
+    if (ready?.ready) return;
+    const timer = setInterval(() => {
+      void window.void.ready().then((r) => {
+        if (r.ok) setReady(r.value);
+      });
+    }, READY_MS);
+    return () => clearInterval(timer);
+  }, [ready?.ready]);
 
   useEffect(() => {
     const clock = setInterval(() => setNow(Date.now()), CLOCK_MS);
@@ -127,5 +143,5 @@ export function useVoid(): VoidState {
     [model, connection, apiError, health, now],
   );
 
-  return { health, caps, voice, companion, apiError, connection, core, refresh, subscribe };
+  return { health, caps, voice, companion, ready, apiError, connection, core, refresh, subscribe };
 }

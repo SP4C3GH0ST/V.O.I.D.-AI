@@ -51,14 +51,14 @@ RATE = 16_000
 # During a reply the microphone stays open and the last moments are checked this often for the owner's voice.
 WATCH_EVERY_S = 0.05
 WATCH_WINDOW_S = 2.5
-# Clear allowed-voice looks in a row before cutting the reply (≈100 ms at WATCH_EVERY_S).
-OWNER_CUT_LOOKS = 2
+# Clear allowed-voice looks in a row before cutting the reply (≈50 ms at WATCH_EVERY_S).
+OWNER_CUT_LOOKS = 1
 # If the window that runs a conversation is gone, its microphone does not stay open.
 ABANDONED_S = 10.0
 # A turn that ends this soon after a reply may be the end of that reply, heard late.
 ECHO_TURN_S = 6.0
 # Someone who stopped in the middle of a sentence gets longer to finish it.
-THINKING_S = 2.4
+THINKING_S = 2.8
 # After a false alarm the voice stays low for this many looks.
 DUCK_LOOKS = 8
 # The room, and a Bluetooth speaker, go on sounding after the last sound was handed over.
@@ -159,6 +159,14 @@ class VoiceService:
         self._speaker.warm_up()
         if self._asr_loader is None and self._asr_available:
             self._asr_loader = warm_up(self._settings.asr_root, self._asr_name)
+
+    def speech_ready(self) -> bool:
+        """True when recognition can take a turn without a cold load (or when warm-up was never started)."""
+        if not self._asr_available:
+            return True
+        if self._asr_loader is None:
+            return True
+        return self._asr_loader.done()
 
     async def _emit(self, state: str) -> None:
         await self._write(EventType.VOICE_STATE_CHANGED, {"state": state})
@@ -413,9 +421,9 @@ class VoiceService:
             await asyncio.gather(task, return_exceptions=True)
 
     async def _watch(self) -> None:
-        """Between turns: notice when an allowed person talks over the reply."""
+        """Between turns: notice when an allowed person talks over the reply, or says stop."""
         settings = self._settings
-        idle, sure, ducked, owner_looks = 0.0, False, 0, 0
+        idle, sure, ducked, owner_looks, last_asr = 0.0, False, 0, 0, 0.0
         while True:
             await asyncio.sleep(WATCH_EVERY_S)
             busy = self._replying or self._speaker.speaking
@@ -424,68 +432,69 @@ class VoiceService:
                 await self.cancel()
                 return
             self._recorder.drop_before(max(0, len(self._recorder.snapshot()) - int(WATCH_WINDOW_S * RATE)))
-            if self._profile is None and self._speaker.silent_for < TAIL_S:
-                # It cannot tell its own voice from the owner's yet, so it does not listen while it talks.
-                self._recorder.drop_before(len(self._recorder.snapshot()))
-                sure, owner_looks = False, 0
-                self._speaker.duck(False)
-                continue
             audio = self._recorder.snapshot()
             if not busy or len(audio) < RATE // 2:
                 continue
+            talking = self._speaker.silent_for < TAIL_S
             margin: float | None = None
             owner = False
+            soft = False
+            found: tuple[float, bool] | None = None
             try:
+                recent = audio[-int(WHO_WINDOW_S * RATE) :]
                 voice = await asyncio.to_thread(voice_in, audio[-RATE // 2 :])
-                if voice and self._profile is not None and self._speaker.silent_for < TAIL_S:
-                    recent = audio[-int(WHO_WINDOW_S * RATE) :]
+                if self._profile is not None and talking and voice:
                     margin = await asyncio.to_thread(self._profile.margin, recent)
-                    # Own voice and short scraps score near zero or None; only a clear match counts.
-                    voice = margin is None or margin > CLEARLY_NOT_OWNER
-                # Lower the reply only for a clear allowed voice. Echo used to pump the volume.
-                owner = margin is not None and margin > 0
-                ducked = DUCK_LOOKS if owner else max(0, ducked - 1)
-                self._speaker.duck(ducked > 0)
-                if not voice:
-                    sure, owner_looks = False, 0
-                    continue
-                # Clear allowed voice → cut without waiting on Whisper. Filtering+ASR was killing interrupts.
+                    owner = margin is not None and margin > 0
+                    soft = margin is not None and margin > CLEARLY_NOT_OWNER
+                # Clear allowed voice → cut without Whisper.
                 if owner:
                     owner_looks += 1
-                    found: tuple[float, bool] | None = (
-                        (max(0.0, len(audio) / RATE - WHO_WINDOW_S), False)
-                        if owner_looks >= OWNER_CUT_LOOKS
-                        else None
-                    )
-                    heard: list[Any] = []
+                    if owner_looks >= OWNER_CUT_LOOKS:
+                        found = (max(0.0, len(audio) / RATE - WHO_WINDOW_S), False)
+                elif soft:
+                    owner_looks += 1
+                    if owner_looks >= OWNER_CUT_LOOKS + 1:
+                        found = (max(0.0, len(audio) / RATE - WHO_WINDOW_S), False)
                 else:
                     owner_looks = 0
+                # "Stop" / "shut up" must work even without a voice profile and even when quiet.
+                # Do not wipe the mic while speaking — that made long replies ignore the owner.
+                now = time.monotonic()
+                if found is None and (voice or (talking and now - last_asr >= 0.35)):
+                    last_asr = now
                     heard = await asyncio.to_thread(
-                        transcribe_words, audio, settings.asr_root, self._asr_name
+                        transcribe_words, recent, settings.asr_root, self._asr_name
                     )
-                    found = interruption(heard, self._speaker.aloud())
-                    if self._profile is not None and self._speaker.silent_for < TAIL_S:
-                        # Unclear whose voice: only an explicit stop word cuts in.
-                        if found is None or not found[1]:
-                            found = None
+                    hit = interruption(heard, self._speaker.aloud())
+                    if hit is not None and hit[1]:
+                        found = hit
+                    elif hit is not None and not talking:
+                        found = hit
+                    elif hit is not None and self._profile is None and not talking:
+                        found = hit
+                ducked = (
+                    DUCK_LOOKS if owner or soft or (found is not None and found[1]) else max(0, ducked - 1)
+                )
+                self._speaker.duck(ducked > 0)
+                if found is None and not voice:
+                    sure = False
             except Exception:
                 log.exception("could not listen for an interruption")
                 return
             if found is None:
-                if not owner:
+                if not owner and not soft:
                     sure = False
                 continue
             start, order = found
-            # Two looks in a row for word-based cuts, so one misheard echo does not stop the reply.
-            if not (owner or sure or order):
+            if not (owner or soft or sure or order):
                 sure = True
                 continue
             self._recorder.drop_before(max(0, int((start - 0.25) * RATE)))
             self._carried = True
-            # From here on this must finish, even if the next turn starts at once.
             self._interrupting, self._watcher = self._watcher, None
             self._replying = False
-            log.info("interrupted by allowed voice%s", "" if margin is None else f" ({margin:.2f})")
+            log.info("interrupted%s", "" if margin is None else f" ({margin:.2f})")
             if report := self._echo.report():
                 log.info("%s", report)
             await self._write(EventType.VOICE_STATE_CHANGED, {"state": "idle", "interrupted": True})

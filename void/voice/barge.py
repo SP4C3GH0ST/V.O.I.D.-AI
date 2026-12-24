@@ -11,7 +11,20 @@ from difflib import SequenceMatcher
 Word = tuple[str, float, float]
 """Text, start and end in seconds."""
 
-_COMMANDS = {"stop", "wait", "enough", "quiet", "pause", "shush"}
+_COMMANDS = {
+    "stop",
+    "wait",
+    "enough",
+    "quiet",
+    "pause",
+    "shush",
+    "cancel",
+    "halt",
+    "silence",
+    "hold",
+}
+# Multi-word cut-ins heard as separate tokens.
+_COMMAND_PHRASES = (("shut", "up"), ("hold", "on"), ("hang", "on"), ("cut", "it"))
 _SIMILAR = 0.72
 
 
@@ -85,8 +98,16 @@ def interruption(heard: list[Word], said: str) -> tuple[float, bool] | None:
     # Numbers are said as words but heard as digits, so they tell nothing.
     words = [(plain, start) for text, start, _ in heard for plain in _plain(text) if not plain.isdigit()]
     new = [(word, start) for word, start in words if not _echo(word, spoken)]
+    plains = [w for w, _ in new]
+    for a, b in _COMMAND_PHRASES:
+        for i in range(len(plains) - 1):
+            if plains[i] == a and plains[i + 1] == b:
+                return new[i][1], True
     if order := next((start for word, start in new if word in _COMMANDS), None):
         return order, True
+    # A single clear "stop" sometimes arrives alone.
+    if len(new) == 1 and new[0][0] in _COMMANDS:
+        return new[0][1], True
     if (len(new) >= 3 and len(new) * 2 >= len(words)) or (len(new) == 2 and len(words) == 2):
         return new[0][1], False
     return None

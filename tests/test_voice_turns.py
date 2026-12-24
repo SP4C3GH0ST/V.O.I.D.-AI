@@ -73,6 +73,9 @@ def test_the_owner_is_told_apart_from_an_echo() -> None:
     assert interruption(heard("Titan is the largest"), said) is None
     assert interruption([], said) is None
     assert interruption(heard("the largest. Stop!"), said) == (0.6, True)
+    shut = interruption(heard("shut up now"), said)
+    assert shut is not None and shut[1] is True
+    assert interruption(heard("Stop"), "") == (0.0, True)
     assert interruption(heard("Titan is no what about Jupiter"), said) == (0.6, False)
     # Before any sound is played there is nothing to echo.
     assert interruption(heard("and also butter"), "") == (0.0, False)

@@ -35,6 +35,7 @@ export type FilePreviewOut = Schemas["FilePreviewOut"];
 export type ImageOut = Schemas["ImageOut"];
 export type ModelWarmOut = Schemas["ModelWarmOut"];
 export type ModelWarmIn = Schemas["ModelWarmIn"];
+export type ReadyOut = Schemas["ReadyOut"];
 export type MemoryItem = Schemas["MemoryItem"];
 export type MemoryGrant = Schemas["MemoryGrant"];
 export type MemoryCreateIn = Schemas["MemoryCreateIn"];

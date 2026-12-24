@@ -152,6 +152,7 @@ function registerIpc(client: ApiClient): void {
     if (!name) throw new InvalidInput("model invalid");
     return client.request("POST", "/v1/models/warm", { model: name });
   });
+  handle(CHANNELS.ready, () => client.request("GET", "/v1/ready"));
   handle(CHANNELS.bootModel, async (model) => {
     const name = typeof model === "string" ? model.replace(/^ollama\//, "").trim() : "";
     if (!/^[a-zA-Z0-9._:-]{1,64}$/.test(name)) throw new InvalidInput("model invalid");

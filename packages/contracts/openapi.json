@@ -2283,6 +2283,41 @@
         "title": "ProjectStatus",
         "type": "string"
       },
+      "ReadyOut": {
+        "properties": {
+          "chat": {
+            "title": "Chat",
+            "type": "boolean"
+          },
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "speech": {
+            "title": "Speech",
+            "type": "boolean"
+          },
+          "warming": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warming",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ready",
+          "chat",
+          "speech"
+        ],
+        "title": "ReadyOut",
+        "type": "object"
+      },
       "RiskLevel": {
         "description": "Spec 8.1: R0 read-only, R1 reversible workspace write, R2 sensitive effect needing exact approval.",
         "enum": [
@@ -5229,6 +5264,25 @@
           }
         },
         "summary": "Create Project Schedule Ep"
+      }
+    },
+    "/v1/ready": {
+      "get": {
+        "description": "Whether chat and speech are warm enough to use. The desktop shows a loading screen until ready.",
+        "operationId": "ready_status_v1_ready_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ready Status"
       }
     },
     "/v1/runs": {

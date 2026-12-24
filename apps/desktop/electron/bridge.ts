@@ -16,6 +16,7 @@ import type {
   Health,
   ImageOut,
   ModelWarmOut,
+  ReadyOut,
   ListenOut,
   MemoryCreateIn,
   MemoryItem,
@@ -114,6 +115,8 @@ export interface VoidBridge {
   warmModel(model: string): Promise<BridgeResult<ModelWarmOut>>;
   /** Remember which model to warm on the next boot. */
   setBootModel(model: string): Promise<BridgeResult<null>>;
+  /** Whether chat and speech models are warm; desktop shows a loading screen until ready. */
+  ready(): Promise<BridgeResult<ReadyOut>>;
   listApprovals(): Promise<BridgeResult<Approval[]>>;
   decideApproval(approvalId: string, approve: boolean): Promise<BridgeResult<Approval>>;
   revokeApproval(approvalId: string): Promise<BridgeResult<Approval>>;
@@ -201,6 +204,7 @@ export const CHANNELS = {
   filePreview: "void:files:preview",
   modelsWarm: "void:models:warm",
   bootModel: "void:boot-model",
+  ready: "void:ready",
   approvalsList: "void:approvals:list",
   approvalDecide: "void:approvals:decide",
   approvalRevoke: "void:approvals:revoke",

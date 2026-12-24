@@ -344,6 +344,14 @@ class ModelWarmOut(BaseModel):
     warming: bool
 
 
+class ReadyOut(BaseModel):
+    ready: bool
+    chat: bool
+    speech: bool
+    warming: list[str] = Field(default_factory=list)
+    detail: str = ""
+
+
 class NoticeTextOut(BaseModel):
     app: str
     title: str
@@ -373,6 +381,8 @@ class AppState:
     companion: Companion
     runtime_error: str | None = None
     warm_tasks: set[asyncio.Task[None]] = field(default_factory=set)
+    warming_models: set[str] = field(default_factory=set)
+    ready_models: set[str] = field(default_factory=set)
 
 
 def build_runtime(
@@ -470,7 +480,17 @@ def create_app(
         warming: asyncio.Task[None] | None = None
         if preload:
             voice.preload()
+
             if isinstance(rt, AssistantRuntime):
+                assistant = rt
+
+                async def _boot_warm(model: str) -> None:
+                    try:
+                        await assistant.warm_up(model)
+                        state.ready_models.add(model)
+                    finally:
+                        state.warming_models.discard(model)
+
                 boot_model = settings.default_model
                 pref = Path(os.environ.get("LOCALAPPDATA", "")) / "VOID" / "preferred-model.txt"
                 if pref.is_file():
@@ -478,7 +498,8 @@ def create_app(
                     candidate = f"ollama/{name}" if not name.startswith("ollama/") else name
                     if candidate in settings.allowed_local_models:
                         boot_model = candidate
-                warming = asyncio.create_task(rt.warm_up(boot_model))
+                state.warming_models.add(boot_model)
+                warming = asyncio.create_task(_boot_warm(boot_model))
         await _fail_orphaned_runs(state)
         await state.agents.fail_orphaned()
         await state.projects.reclaim()
@@ -2342,13 +2363,41 @@ def _routes(app: FastAPI) -> None:
                 status.HTTP_503_SERVICE_UNAVAILABLE, "model warmup needs the assistant runtime"
             )
 
+        st.warming_models.add(model)
+
         async def load() -> None:
-            await rt.warm_up(model)
+            try:
+                await rt.warm_up(model)
+                st.ready_models.add(model)
+            finally:
+                st.warming_models.discard(model)
 
         task = asyncio.create_task(load(), name=f"warm-{name}")
         st.warm_tasks.add(task)
         task.add_done_callback(st.warm_tasks.discard)
         return ModelWarmOut(model=model, warming=True)
+
+    @app.get("/v1/ready", response_model=ReadyOut)
+    async def ready_status(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
+    ) -> ReadyOut:
+        """Whether chat and speech are warm enough to use. The desktop shows a loading screen until ready."""
+        st = _state(request)
+        speech = st.voice.speech_ready()
+        warming = sorted(m.removeprefix("ollama/") for m in st.warming_models)
+        chat = not warming
+        ready = chat and speech
+        if ready:
+            detail = "Ready"
+        elif warming and not speech:
+            detail = f"Loading {' and '.join(warming)} and speech"
+        elif warming:
+            detail = f"Loading {' and '.join(warming)}"
+        elif not speech:
+            detail = "Loading speech recognition"
+        else:
+            detail = "Loading models"
+        return ReadyOut(ready=ready, chat=chat, speech=speech, warming=warming, detail=detail)
 
     @app.websocket("/v1/events")
     async def events_ws(websocket: WebSocket, since: Annotated[int, Query(ge=0)] = 0) -> None:
