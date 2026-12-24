@@ -25,6 +25,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from services.api.agent_service import AgentCapacity, AgentRunRejected, AgentService
 from services.api.events import EventBus, EventWriter, SubscriberOverflow
+from services.api.project_service import ProjectRunRejected, ProjectService
 from services.api.runs import ACTOR_VOID, ConversationGone, RunCapacity, RunConflict, RunManager
 from services.api.voice_service import VoiceBusy, VoiceError, VoiceMuted, VoiceService
 from void.agents.factory import ProposalRejected, propose_trio, validate_proposal
@@ -57,13 +58,21 @@ from void.domain.models import (
     MemoryItem,
     MemoryKind,
     MemoryPrivacy,
+    NodeStatus,
     PolicyDecisionKind,
+    ProjectEdgeSpec,
+    ProjectNodeSpec,
+    ProjectPlan,
+    ProjectRunRecord,
+    ProjectSchedule,
+    ProjectStatus,
     Run,
     RunStatus,
     utcnow,
 )
-from void.persistence import agent_repo, memory_repo, repo
+from void.persistence import agent_repo, memory_repo, project_repo, repo
 from void.persistence.db import make_engine, make_sessionmaker
+from void.projects import ProjectPlanError, demo_report_plan, next_weekly_run, validate_dag
 from void.runtime.assistant import AssistantRuntime
 from void.runtime.base import AgentRuntime, RuntimeUnavailable
 from void.runtime.fixture import FixtureRuntime
@@ -225,6 +234,42 @@ class AgentRunIn(BaseModel):
     child_budget_usd: float | None = Field(default=None, ge=0.0, le=10.0)
 
 
+class ProjectCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=1_000)
+    nodes: list[ProjectNodeSpec] = Field(min_length=1, max_length=24)
+    edges: list[ProjectEdgeSpec] = Field(default_factory=list, max_length=64)
+    autostart: bool = False
+
+
+class ProjectPatchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    description: str | None = Field(default=None, max_length=1_000)
+    nodes: list[ProjectNodeSpec] | None = Field(default=None, max_length=24)
+    edges: list[ProjectEdgeSpec] | None = Field(default=None, max_length=64)
+    autostart: bool | None = None
+
+
+class ProjectDemoIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    topic: str = Field(default="solar policy", min_length=1, max_length=120)
+
+
+class ProjectScheduleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    timezone: str = Field(default="UTC", min_length=1, max_length=64)
+    weekday: int = Field(default=0, ge=0, le=6)
+    hour: int = Field(default=9, ge=0, le=23)
+    minute: int = Field(default=0, ge=0, le=59)
+    enabled: bool = False
+
+
+class ScheduleToggleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
 class VoiceStatusOut(BaseModel):
     muted: bool
     listening: bool
@@ -280,6 +325,7 @@ class AppState:
     writer: EventWriter
     runs: RunManager
     agents: AgentService
+    projects: ProjectService
     broker: PolicyBroker
     voice: VoiceService
     runtime_error: str | None = None
@@ -362,6 +408,12 @@ def create_app(
                 router=ModelRouter(privacy_mode=settings.privacy_mode),
                 default_model=settings.default_model,
             ),
+            projects=ProjectService(
+                writer,
+                rt,
+                default_model=settings.default_model,
+                workspace_dir=settings.workspace_dir,
+            ),
             broker=PolicyBroker(),
             voice=voice,
         )
@@ -376,6 +428,8 @@ def create_app(
                 warming = asyncio.create_task(rt.warm_up(settings.default_model))
         await _fail_orphaned_runs(state)
         await state.agents.fail_orphaned()
+        await state.projects.reclaim_on_startup()
+        state.projects.start_scheduler()
         starter: asyncio.Task[None] | None = None
         if supervisor is not None and isinstance(rt, OpenClawRuntime):
             starter = asyncio.create_task(_start_gateway(state, supervisor, rt))
@@ -386,6 +440,7 @@ def create_app(
                 starter.cancel()
             if warming is not None:
                 warming.cancel()
+            await state.projects.shutdown()
             await state.agents.shutdown()
             await state.runs.shutdown()
             await state.voice.shutdown()
@@ -601,6 +656,11 @@ def _routes(app: FastAPI) -> None:
                     reason="owner-approved specialists: bounded tools, memory scopes, timeouts and budgets",
                 ),
                 Capability(
+                    name="projects",
+                    available=True,
+                    reason="durable DAG projects with checkpoints, worker leases, effect ledger and scheduler",
+                ),
+                Capability(
                     name="desktop_control",
                     available=False,
                     reason="UFO disabled (ENABLE_UFO=false): no test account yet; making and opening files works",
@@ -787,6 +847,7 @@ def _routes(app: FastAPI) -> None:
         await st.voice.cancel()
         stopped = await st.runs.stop_all(p.id)
         agent_stopped = await st.agents.cancel_all()
+        await st.projects.cancel_all()
         await _audit(
             st,
             p.id,
@@ -1697,6 +1758,345 @@ def _routes(app: FastAPI) -> None:
         )
         return await _owned_agent_run(st, run_id, p)
 
+    @app.get("/v1/projects", response_model=list[ProjectPlan])
+    async def list_projects(
+        request: Request,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_READ))],
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ) -> list[ProjectPlan]:
+        async with _state(request).sm() as s:
+            return await project_repo.list_plans(s, principal_id=p.id, limit=limit)
+
+    @app.post("/v1/projects", response_model=ProjectPlan, status_code=status.HTTP_201_CREATED)
+    async def create_project(
+        request: Request,
+        body: ProjectCreateIn,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_WRITE))],
+    ) -> ProjectPlan:
+        st = _state(request)
+        try:
+            validate_dag(body.nodes, body.edges)
+        except ProjectPlanError as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+
+        async def tx(s: AsyncSession) -> tuple[ProjectPlan, list[Event]]:
+            plan = await project_repo.create_plan(
+                s,
+                principal_id=p.id,
+                name=body.name.strip(),
+                description=body.description.strip(),
+                nodes=body.nodes,
+                edges=body.edges,
+                autostart=body.autostart,
+            )
+            ev = await repo.append_event(
+                s,
+                EventType.PROJECT_UPDATED,
+                actor=p.id,
+                correlation_id=plan.id,
+                payload={"project_id": str(plan.id), "name": plan.name, "status": plan.status.value},
+            )
+            return plan, [ev]
+
+        plan = await st.writer.write(tx)
+        await _audit(
+            st,
+            p.id,
+            Action.PROJECT_WRITE,
+            f"project:{plan.id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"created project {plan.name} v{plan.version}",
+        )
+        return plan
+
+    @app.post("/v1/projects/demo-report", response_model=ProjectPlan, status_code=status.HTTP_201_CREATED)
+    async def create_demo_report_project(
+        request: Request,
+        body: ProjectDemoIn,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_WRITE))],
+    ) -> ProjectPlan:
+        st = _state(request)
+        try:
+            name, desc, nodes, edges = demo_report_plan(body.topic)
+        except ProjectPlanError as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+
+        async def tx(s: AsyncSession) -> tuple[ProjectPlan, list[Event]]:
+            plan = await project_repo.create_plan(
+                s, principal_id=p.id, name=name, description=desc, nodes=nodes, edges=edges
+            )
+            ev = await repo.append_event(
+                s,
+                EventType.PROJECT_UPDATED,
+                actor=p.id,
+                correlation_id=plan.id,
+                payload={"project_id": str(plan.id), "name": plan.name, "status": plan.status.value},
+            )
+            return plan, [ev]
+
+        plan = await st.writer.write(tx)
+        await _audit(
+            st,
+            p.id,
+            Action.PROJECT_WRITE,
+            f"project:{plan.id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"created demo report project {plan.name}",
+        )
+        return plan
+
+    @app.get("/v1/projects/{project_id}", response_model=ProjectPlan)
+    async def get_project(
+        request: Request,
+        project_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_READ))],
+    ) -> ProjectPlan:
+        return await _owned_project(_state(request), project_id, p)
+
+    @app.patch("/v1/projects/{project_id}", response_model=ProjectPlan)
+    async def patch_project(
+        request: Request,
+        project_id: UUID,
+        body: ProjectPatchIn,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_WRITE))],
+    ) -> ProjectPlan:
+        st = _state(request)
+        current = await _owned_project(st, project_id, p)
+        nodes = body.nodes if body.nodes is not None else current.nodes
+        edges = body.edges if body.edges is not None else current.edges
+        try:
+            validate_dag(nodes, edges)
+        except ProjectPlanError as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+
+        async def tx(s: AsyncSession) -> tuple[ProjectPlan | None, list[Event]]:
+            updated = await project_repo.update_draft_plan(
+                s,
+                principal_id=p.id,
+                project_id=project_id,
+                description=body.description.strip() if body.description is not None else None,
+                nodes=body.nodes,
+                edges=body.edges,
+                autostart=body.autostart,
+            )
+            if updated is None:
+                return None, []
+            ev = await repo.append_event(
+                s,
+                EventType.PROJECT_UPDATED,
+                actor=p.id,
+                correlation_id=updated.id,
+                payload={"project_id": str(updated.id), "status": updated.status.value},
+            )
+            return updated, [ev]
+
+        try:
+            updated = await st.writer.write(tx)
+        except ValueError as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        if updated is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
+        return updated
+
+    @app.post("/v1/projects/{project_id}/activate", response_model=ProjectPlan)
+    async def activate_project(
+        request: Request,
+        project_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_WRITE))],
+    ) -> ProjectPlan:
+        return await _project_lifecycle(request, project_id, p, ProjectStatus.ACTIVE, "activate")
+
+    @app.post("/v1/projects/{project_id}/pause", response_model=ProjectPlan)
+    async def pause_project(
+        request: Request,
+        project_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_WRITE))],
+    ) -> ProjectPlan:
+        return await _project_lifecycle(request, project_id, p, ProjectStatus.PAUSED, "pause")
+
+    @app.post("/v1/projects/{project_id}/archive", response_model=ProjectPlan)
+    async def archive_project(
+        request: Request,
+        project_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_WRITE))],
+    ) -> ProjectPlan:
+        return await _project_lifecycle(request, project_id, p, ProjectStatus.ARCHIVED, "archive")
+
+    @app.post(
+        "/v1/projects/{project_id}/runs", response_model=ProjectRunRecord, status_code=status.HTTP_201_CREATED
+    )
+    async def start_project_run(
+        request: Request,
+        project_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_RUN))],
+    ) -> ProjectRunRecord:
+        st = _state(request)
+        plan = await _owned_project(st, project_id, p)
+        try:
+            run = await st.projects.start_run(principal_id=p.id, plan=plan)
+        except ProjectRunRejected as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        await _audit(
+            st,
+            p.id,
+            Action.PROJECT_RUN,
+            f"project-run:{run.id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"started project {plan.name} v{plan.version}",
+        )
+        return run
+
+    @app.get("/v1/project-runs", response_model=list[ProjectRunRecord])
+    async def list_project_runs_ep(
+        request: Request,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_READ))],
+        project_id: UUID | None = None,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ) -> list[ProjectRunRecord]:
+        async with _state(request).sm() as s:
+            return await project_repo.list_project_runs(
+                s, principal_id=p.id, project_id=project_id, limit=limit
+            )
+
+    @app.get("/v1/project-runs/{run_id}", response_model=ProjectRunRecord)
+    async def get_project_run_ep(
+        request: Request,
+        run_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_READ))],
+    ) -> ProjectRunRecord:
+        return await _owned_project_run(_state(request), run_id, p)
+
+    @app.post(
+        "/v1/project-runs/{run_id}/cancel",
+        response_model=ProjectRunRecord,
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    async def cancel_project_run_ep(
+        request: Request,
+        run_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_RUN))],
+    ) -> ProjectRunRecord:
+        st = _state(request)
+        await _owned_project_run(st, run_id, p)
+        st.projects.cancel(run_id)
+        async with st.sm.begin() as s:
+            await project_repo.set_run_status(
+                s, run_id=run_id, status=NodeStatus.CANCELLED, error="cancelled"
+            )
+        return await _owned_project_run(st, run_id, p)
+
+    @app.post("/v1/project-runs/{run_id}/approve/{node_id}", response_model=ProjectRunRecord)
+    async def approve_project_node_ep(
+        request: Request,
+        run_id: UUID,
+        node_id: str,
+        body: ApprovalDecideIn,
+        p: Annotated[Principal, Depends(authorize(Action.APPROVAL_DECIDE))],
+    ) -> ProjectRunRecord:
+        st = _state(request)
+        try:
+            updated = await st.projects.approve_node(
+                principal_id=p.id, run_id=run_id, node_id=node_id, approve=body.approve
+            )
+        except ProjectRunRejected as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        await _audit(
+            st,
+            p.id,
+            Action.APPROVAL_DECIDE,
+            f"project-run:{run_id}:{node_id}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"{'approved' if body.approve else 'denied'} project node {node_id}",
+        )
+        return updated
+
+    @app.post("/v1/project-runs/{run_id}/resume", response_model=ProjectRunRecord)
+    async def resume_project_run_ep(
+        request: Request,
+        run_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_RUN))],
+    ) -> ProjectRunRecord:
+        st = _state(request)
+        try:
+            return await st.projects.resume_run(principal_id=p.id, run_id=run_id)
+        except ProjectRunRejected as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+
+    @app.get("/v1/projects/{project_id}/schedules", response_model=list[ProjectSchedule])
+    async def list_project_schedules_ep(
+        request: Request,
+        project_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_READ))],
+    ) -> list[ProjectSchedule]:
+        st = _state(request)
+        await _owned_project(st, project_id, p)
+        async with st.sm() as s:
+            return await project_repo.list_schedules(s, principal_id=p.id, project_id=project_id)
+
+    @app.post(
+        "/v1/projects/{project_id}/schedules",
+        response_model=ProjectSchedule,
+        status_code=status.HTTP_201_CREATED,
+    )
+    async def create_project_schedule_ep(
+        request: Request,
+        project_id: UUID,
+        body: ProjectScheduleIn,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_WRITE))],
+    ) -> ProjectSchedule:
+        st = _state(request)
+        await _owned_project(st, project_id, p)
+        try:
+            next_at = next_weekly_run(
+                timezone=body.timezone, weekday=body.weekday, hour=body.hour, minute=body.minute
+            )
+        except ProjectPlanError as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+        async with st.sm.begin() as s:
+            sched = await project_repo.create_schedule(
+                s,
+                principal_id=p.id,
+                project_id=project_id,
+                timezone=body.timezone,
+                weekday=body.weekday,
+                hour=body.hour,
+                minute=body.minute,
+                enabled=body.enabled,
+                next_run_at=next_at,
+            )
+        return sched
+
+    @app.post("/v1/project-schedules/{schedule_id}/toggle", response_model=ProjectSchedule)
+    async def toggle_project_schedule_ep(
+        request: Request,
+        schedule_id: UUID,
+        body: ScheduleToggleIn,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_WRITE))],
+    ) -> ProjectSchedule:
+        st = _state(request)
+        async with st.sm() as s:
+            scheds = await project_repo.list_schedules(s, principal_id=p.id)
+        existing = next((x for x in scheds if x.id == schedule_id), None)
+        if existing is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "schedule not found")
+        next_at = next_weekly_run(
+            timezone=existing.timezone,
+            weekday=existing.weekday,
+            hour=existing.hour,
+            minute=existing.minute,
+        )
+        async with st.sm.begin() as s:
+            updated = await project_repo.toggle_schedule(
+                s, principal_id=p.id, schedule_id=schedule_id, enabled=body.enabled, next_run_at=next_at
+            )
+        if updated is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "schedule not found")
+        return updated
+
     @app.get("/v1/models", response_model=ModelCatalogOut)
     async def list_models(
         request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
@@ -1886,6 +2286,70 @@ async def _agent_lifecycle(
         p.id,
         Action.AGENT_WRITE,
         f"agent:{updated.id}",
+        PolicyDecisionKind.ALLOW,
+        "ok",
+        f"{verb}: {updated.name} v{updated.version} -> {target.value}",
+    )
+    return updated
+
+
+async def _owned_project(st: AppState, project_id: UUID, p: Principal) -> ProjectPlan:
+    async with st.sm() as s:
+        plan = await project_repo.get_plan(s, principal_id=p.id, project_id=project_id)
+    if plan is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
+    return plan
+
+
+async def _owned_project_run(st: AppState, run_id: UUID, p: Principal) -> ProjectRunRecord:
+    async with st.sm() as s:
+        run = await project_repo.get_project_run(s, principal_id=p.id, run_id=run_id)
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "project run not found")
+    return run
+
+
+_PROJECT_TRANSITIONS: dict[ProjectStatus, frozenset[ProjectStatus]] = {
+    ProjectStatus.ACTIVE: frozenset({ProjectStatus.DRAFT, ProjectStatus.PAUSED}),
+    ProjectStatus.PAUSED: frozenset({ProjectStatus.ACTIVE}),
+    ProjectStatus.ARCHIVED: frozenset({ProjectStatus.DRAFT, ProjectStatus.ACTIVE, ProjectStatus.PAUSED}),
+}
+
+
+async def _project_lifecycle(
+    request: Request, project_id: UUID, p: Principal, target: ProjectStatus, verb: str
+) -> ProjectPlan:
+    st = _state(request)
+    current = await _owned_project(st, project_id, p)
+    if current.status is ProjectStatus.ARCHIVED or current.status not in _PROJECT_TRANSITIONS[target]:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"cannot {verb} a project that is {current.status.value}",
+        )
+
+    async def tx(s: AsyncSession) -> tuple[ProjectPlan | None, list[Event]]:
+        updated = await project_repo.set_plan_status(
+            s, principal_id=p.id, project_id=project_id, status=target
+        )
+        if updated is None:
+            return None, []
+        ev = await repo.append_event(
+            s,
+            EventType.PROJECT_UPDATED,
+            actor=p.id,
+            correlation_id=updated.id,
+            payload={"project_id": str(updated.id), "status": target.value},
+        )
+        return updated, [ev]
+
+    updated = await st.writer.write(tx)
+    if updated is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
+    await _audit(
+        st,
+        p.id,
+        Action.PROJECT_WRITE,
+        f"project:{updated.id}",
         PolicyDecisionKind.ALLOW,
         "ok",
         f"{verb}: {updated.name} v{updated.version} -> {target.value}",

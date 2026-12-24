@@ -51,6 +51,10 @@ class EventType(StrEnum):
     AGENT_UPDATED = "agent.updated"
     AGENT_RUN_STARTED = "agent.run.started"
     AGENT_RUN_FINISHED = "agent.run.finished"
+    PROJECT_UPDATED = "project.updated"
+    PROJECT_RUN_STARTED = "project.run.started"
+    PROJECT_NODE_UPDATED = "project.node.updated"
+    PROJECT_RUN_FINISHED = "project.run.finished"
 
 
 class ApprovalStatus(StrEnum):
@@ -263,3 +267,126 @@ class AgentRunRecord(Strict):
     created_at: datetime
     started_at: datetime | None = None
     ended_at: datetime | None = None
+
+
+class ProjectStatus(StrEnum):
+    DRAFT = "draft"
+    ACTIVE = "active"
+    PAUSED = "paused"
+    ARCHIVED = "archived"
+
+
+class NodeKind(StrEnum):
+    """Approved DAG node kinds (spec Phase 6). No arbitrary code execution."""
+
+    AGENT = "agent"
+    APPROVAL = "approval"
+    ARTIFACT = "artifact"
+    NOTIFY = "notify"
+
+
+class NodeStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    WAITING_APPROVAL = "waiting_approval"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+    @property
+    def terminal(self) -> bool:
+        return self in (NodeStatus.SUCCEEDED, NodeStatus.FAILED, NodeStatus.CANCELLED)
+
+
+class EffectStatus(StrEnum):
+    """Effect ledger states: uncertain external effects are NEVER auto-retried."""
+
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    UNCERTAIN = "uncertain"
+    FAILED = "failed"
+
+
+class ProjectNodeSpec(Strict):
+    id: str
+    kind: NodeKind
+    title: str
+    prompt: str = ""
+    agent_id: UUID | None = None
+    max_retries: int = 1
+    effect_key: str | None = None
+
+
+class ProjectEdgeSpec(Strict):
+    source: str
+    target: str
+
+
+class ProjectPlan(Strict):
+    id: UUID
+    principal_id: str
+    name: str
+    version: int
+    description: str
+    nodes: list[ProjectNodeSpec]
+    edges: list[ProjectEdgeSpec]
+    status: ProjectStatus
+    autostart: bool = False
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProjectNodeState(Strict):
+    node_id: str
+    kind: NodeKind
+    title: str
+    status: NodeStatus
+    attempts: int = 0
+    output_text: str | None = None
+    artifact_path: str | None = None
+    error: str | None = None
+    updated_at: datetime | None = None
+
+
+class EffectLedgerEntry(Strict):
+    id: UUID
+    project_run_id: UUID
+    node_id: str
+    idempotency_key: str
+    effect_kind: str
+    status: EffectStatus
+    summary: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProjectRunRecord(Strict):
+    id: UUID
+    project_id: UUID
+    project_version: int
+    principal_id: str
+    status: NodeStatus
+    lease_owner: str | None = None
+    lease_expires_at: datetime | None = None
+    node_states: list[ProjectNodeState]
+    effects: list[EffectLedgerEntry] = Field(default_factory=list)
+    artifacts: list[str] = Field(default_factory=list)
+    error: str | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+
+
+class ProjectSchedule(Strict):
+    id: UUID
+    project_id: UUID
+    principal_id: str
+    timezone: str
+    weekday: int
+    hour: int
+    minute: int
+    enabled: bool
+    next_run_at: datetime
+    last_run_id: UUID | None = None
+    created_at: datetime
+    updated_at: datetime

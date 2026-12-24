@@ -1,0 +1,73 @@
+"""Phase 6 unit tests: DAG validation, topological ordering, cycle detection, and DST-safe weekly scheduling."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+
+from void.domain.models import NodeKind, ProjectEdgeSpec, ProjectNodeSpec
+from void.projects.dag import ProjectPlanError, demo_report_plan, next_weekly_run, validate_dag
+
+
+def test_validate_dag_orders_topologically() -> None:
+    nodes = [
+        ProjectNodeSpec(id="c", kind=NodeKind.NOTIFY, title="Notify"),
+        ProjectNodeSpec(id="a", kind=NodeKind.AGENT, title="Research"),
+        ProjectNodeSpec(id="b", kind=NodeKind.ARTIFACT, title="Write"),
+    ]
+    edges = [
+        ProjectEdgeSpec(source="a", target="b"),
+        ProjectEdgeSpec(source="b", target="c"),
+    ]
+    ordered = validate_dag(nodes, edges)
+    assert [n.id for n in ordered] == ["a", "b", "c"]
+
+
+def test_validate_dag_rejects_cycles_and_invalid_plans() -> None:
+    a = ProjectNodeSpec(id="a", kind=NodeKind.AGENT, title="A")
+    b = ProjectNodeSpec(id="b", kind=NodeKind.AGENT, title="B")
+
+    with pytest.raises(ProjectPlanError, match="cycle"):
+        validate_dag(
+            [a, b], [ProjectEdgeSpec(source="a", target="b"), ProjectEdgeSpec(source="b", target="a")]
+        )
+
+    with pytest.raises(ProjectPlanError, match="self-loop"):
+        validate_dag([a], [ProjectEdgeSpec(source="a", target="a")])
+
+    with pytest.raises(ProjectPlanError, match="unknown"):
+        validate_dag([a], [ProjectEdgeSpec(source="a", target="missing")])
+
+    with pytest.raises(ProjectPlanError, match="passwords"):
+        validate_dag(
+            [ProjectNodeSpec(id="a", kind=NodeKind.AGENT, title="A", prompt="password = hunter2")], []
+        )
+
+    with pytest.raises(ProjectPlanError, match="at least one"):
+        validate_dag([], [])
+
+
+def test_demo_report_plan_is_valid_five_node_dag() -> None:
+    name, desc, nodes, edges = demo_report_plan("Indian renewable energy")
+    assert "Indian renewable energy" in name
+    assert desc
+    ordered = validate_dag(nodes, edges)
+    assert [n.id for n in ordered] == [
+        "research",
+        "review",
+        "approve_publish",
+        "write_artifact",
+        "notify_done",
+    ]
+
+
+def test_next_weekly_run_handles_dst_and_invalid_timezone() -> None:
+    # Just before US spring-forward DST (2026-03-08 02:00 America/New_York)
+    before_dst = datetime(2026, 3, 7, 15, 0, tzinfo=UTC)
+    nxt = next_weekly_run(timezone="America/New_York", weekday=6, hour=9, minute=0, after=before_dst)
+    # Sunday 2026-03-08 09:00 EDT is 13:00 UTC (UTC-4 after spring forward)
+    assert nxt == datetime(2026, 3, 8, 13, 0, tzinfo=UTC)
+
+    with pytest.raises(ProjectPlanError, match="timezone"):
+        next_weekly_run(timezone="Not/A_Zone", weekday=0, hour=9, minute=0)

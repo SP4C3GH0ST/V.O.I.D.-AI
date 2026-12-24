@@ -1,0 +1,541 @@
+"""Durable project worker and single scheduler (Phase 6).
+
+VOID owns cross-run project execution: PostgreSQL leases prevent two workers from running the same
+project run, per-node checkpoints let a restarted worker resume without re-running confirmed nodes,
+and the separate effect ledger prevents double sends and never auto-retries uncertain side effects.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from services.api.events import EventWriter
+from void.domain.models import (
+    EffectStatus,
+    Event,
+    EventType,
+    NodeKind,
+    NodeStatus,
+    ProjectNodeSpec,
+    ProjectPlan,
+    ProjectRunRecord,
+    ProjectStatus,
+    utcnow,
+)
+from void.persistence import project_repo, repo
+from void.projects.dag import dependencies_of, next_weekly_run, validate_dag
+from void.runtime.base import AgentRuntime, Completed, Delta, RuntimeError_, RuntimeUnavailable
+
+log = logging.getLogger("void.projects")
+
+ACTOR_VOID = "void"
+LEASE_SECONDS = 30
+SCHEDULER_POLL_S = 15.0
+MAX_NODE_TIMEOUT_S = 300
+
+
+class ProjectRunRejected(ValueError):
+    """The project run action broke a rule. Safe to show to the owner."""
+
+
+class ProjectService:
+    def __init__(
+        self,
+        writer: EventWriter,
+        runtime: AgentRuntime,
+        *,
+        default_model: str,
+        workspace_dir: Path,
+        worker_id: str | None = None,
+    ) -> None:
+        self._writer = writer
+        self._runtime = runtime
+        self._default_model = default_model
+        self._workspace_dir = workspace_dir
+        self._worker_id = worker_id or f"worker-{uuid4().hex[:8]}"
+        self._tasks: dict[UUID, asyncio.Task[None]] = {}
+        self._scheduler_task: asyncio.Task[None] | None = None
+
+    @property
+    def worker_id(self) -> str:
+        return self._worker_id
+
+    @property
+    def active(self) -> int:
+        return len(self._tasks)
+
+    def start_scheduler(self) -> None:
+        if self._scheduler_task is None or self._scheduler_task.done():
+            self._scheduler_task = asyncio.create_task(self._scheduler_loop(), name="project-scheduler")
+
+    async def shutdown(self) -> None:
+        if self._scheduler_task is not None:
+            self._scheduler_task.cancel()
+            await asyncio.gather(self._scheduler_task, return_exceptions=True)
+            self._scheduler_task = None
+        tasks = list(self._tasks.values())
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def cancel_all(self) -> list[UUID]:
+        tasks = dict(self._tasks)
+        for t in tasks.values():
+            t.cancel()
+        await asyncio.gather(*tasks.values(), return_exceptions=True)
+        return list(tasks)
+
+    def cancel(self, run_id: UUID) -> bool:
+        task = self._tasks.get(run_id)
+        if task is None or task.done():
+            return False
+        task.cancel()
+        return True
+
+    async def start_run(self, *, principal_id: str, plan: ProjectPlan) -> ProjectRunRecord:
+        if plan.status is not ProjectStatus.ACTIVE:
+            raise ProjectRunRejected(f"project {plan.name!r} is {plan.status.value}, not active")
+
+        async def tx(s: AsyncSession) -> tuple[ProjectRunRecord, list[Event]]:
+            run = await project_repo.create_project_run(s, principal_id=principal_id, plan=plan)
+            ev = await repo.append_event(
+                s,
+                EventType.PROJECT_RUN_STARTED,
+                actor=ACTOR_VOID,
+                correlation_id=run.id,
+                payload={
+                    "project_run_id": str(run.id),
+                    "project_id": str(plan.id),
+                    "project_name": plan.name,
+                    "status": run.status.value,
+                },
+            )
+            return run, [ev]
+
+        run = await self._writer.write(tx)
+        self._spawn(run.id, principal_id)
+        return run
+
+    async def resume_run(self, *, principal_id: str, run_id: UUID) -> ProjectRunRecord:
+        """Resume a queued/running/crashed run from its last confirmed checkpoint."""
+        async with self._writer.sm() as s:
+            run = await project_repo.get_project_run(s, principal_id=principal_id, run_id=run_id)
+        if run is None:
+            raise ProjectRunRejected("project run not found")
+        if run.status.terminal:
+            raise ProjectRunRejected(f"project run is already {run.status.value}")
+        if run.status is NodeStatus.WAITING_APPROVAL:
+            raise ProjectRunRejected("project run is waiting for owner approval on a node")
+        self._spawn(run.id, principal_id)
+        return run
+
+    async def approve_node(
+        self, *, principal_id: str, run_id: UUID, node_id: str, approve: bool
+    ) -> ProjectRunRecord:
+        """Decide an approval-interrupt node. Approving resumes the DAG; denying fails the run."""
+
+        async def tx(s: AsyncSession) -> tuple[ProjectRunRecord, list[Event]]:
+            run = await project_repo.get_project_run(s, principal_id=principal_id, run_id=run_id)
+            if run is None:
+                raise ProjectRunRejected("project run not found")
+            node = next((n for n in run.node_states if n.node_id == node_id), None)
+            if node is None:
+                raise ProjectRunRejected(f"node {node_id!r} not found in run")
+            if node.status is not NodeStatus.WAITING_APPROVAL:
+                raise ProjectRunRejected(f"node {node_id!r} is {node.status.value}, not waiting for approval")
+
+            events: list[Event] = []
+            if approve:
+                await project_repo.update_checkpoint(
+                    s,
+                    run_id=run_id,
+                    node_id=node_id,
+                    status=NodeStatus.SUCCEEDED,
+                    output_text="Approved by owner.",
+                )
+                await project_repo.set_run_status(s, run_id=run_id, status=NodeStatus.QUEUED)
+                events.append(
+                    await repo.append_event(
+                        s,
+                        EventType.PROJECT_NODE_UPDATED,
+                        actor=principal_id,
+                        correlation_id=run_id,
+                        payload={
+                            "project_run_id": str(run_id),
+                            "node_id": node_id,
+                            "status": NodeStatus.SUCCEEDED.value,
+                        },
+                    )
+                )
+            else:
+                reason = "Owner denied approval interrupt"
+                await project_repo.update_checkpoint(
+                    s,
+                    run_id=run_id,
+                    node_id=node_id,
+                    status=NodeStatus.FAILED,
+                    error=reason,
+                )
+                await project_repo.set_run_status(s, run_id=run_id, status=NodeStatus.FAILED, error=reason)
+                events.append(
+                    await repo.append_event(
+                        s,
+                        EventType.PROJECT_RUN_FINISHED,
+                        actor=principal_id,
+                        correlation_id=run_id,
+                        payload={
+                            "project_run_id": str(run_id),
+                            "status": NodeStatus.FAILED.value,
+                            "error": reason,
+                        },
+                    )
+                )
+            updated = await project_repo.get_project_run(s, principal_id=principal_id, run_id=run_id)
+            assert updated is not None
+            return updated, events
+
+        updated = await self._writer.write(tx)
+        if approve:
+            self._spawn(run_id, principal_id)
+        return updated
+
+    async def reclaim_on_startup(self) -> int:
+        """Resume any unfinished project runs whose worker lease expired (restart recovery)."""
+        async with self._writer.sm() as s:
+            reclaimable = await project_repo.list_reclaimable_runs(s)
+        for run in reclaimable:
+            self._spawn(run.id, run.principal_id)
+        return len(reclaimable)
+
+    async def tick_schedules(self, *, now: Any = None) -> list[UUID]:
+        """Single durable scheduler tick. Prevents overlapping runs of the same project."""
+        current = now or utcnow()
+        started: list[UUID] = []
+        async with self._writer.sm() as s:
+            due = await project_repo.due_schedules(s, now=current)
+
+        for sched in due:
+            next_at = next_weekly_run(
+                timezone=sched.timezone,
+                weekday=sched.weekday,
+                hour=sched.hour,
+                minute=sched.minute,
+                after=current,
+            )
+            async with self._writer.sm() as s:
+                plan = await project_repo.get_plan(
+                    s, principal_id=sched.principal_id, project_id=sched.project_id
+                )
+                overlapping = await project_repo.has_active_run(s, project_id=sched.project_id)
+
+            if plan is None or plan.status is not ProjectStatus.ACTIVE or overlapping:
+                async with self._writer.sm.begin() as s:
+                    await project_repo.advance_schedule(s, schedule_id=sched.id, next_run_at=next_at)
+                continue
+
+            run = await self.start_run(principal_id=sched.principal_id, plan=plan)
+            started.append(run.id)
+            async with self._writer.sm.begin() as s:
+                await project_repo.advance_schedule(
+                    s, schedule_id=sched.id, next_run_at=next_at, last_run_id=run.id
+                )
+        return started
+
+    async def _scheduler_loop(self) -> None:
+        while True:
+            try:
+                await asyncio.sleep(SCHEDULER_POLL_S)
+                await self.tick_schedules()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("project scheduler tick failed")
+
+    def _spawn(self, run_id: UUID, principal_id: str) -> None:
+        existing = self._tasks.get(run_id)
+        if existing is not None and not existing.done():
+            return
+        task = asyncio.create_task(self._execute(run_id, principal_id), name=f"project-run-{run_id}")
+        self._tasks[run_id] = task
+        task.add_done_callback(lambda _: self._tasks.pop(run_id, None))
+
+    async def _execute(self, run_id: UUID, principal_id: str) -> None:
+        # Acquire PostgreSQL worker lease
+        async with self._writer.sm.begin() as s:
+            leased = await project_repo.acquire_lease(
+                s, run_id=run_id, worker_id=self._worker_id, lease_seconds=LEASE_SECONDS
+            )
+        if not leased:
+            return
+
+        try:
+            async with self._writer.sm() as s:
+                run = await project_repo.get_project_run(s, principal_id=principal_id, run_id=run_id)
+                if run is None or run.status.terminal:
+                    return
+                plan = await project_repo.get_plan(s, principal_id=principal_id, project_id=run.project_id)
+                if plan is None:
+                    await self._finish_run(run_id, NodeStatus.FAILED, error="project plan missing")
+                    return
+
+            ordered = validate_dag(plan.nodes, plan.edges)
+            deps = dependencies_of(plan.edges)
+
+            async with self._writer.sm.begin() as s:
+                await project_repo.set_run_status(s, run_id=run_id, status=NodeStatus.RUNNING)
+
+            outputs: dict[str, str] = {
+                n.node_id: (n.output_text or "") for n in run.node_states if n.status is NodeStatus.SUCCEEDED
+            }
+            states = {n.node_id: n for n in run.node_states}
+
+            for node in ordered:
+                # Renew lease before each node
+                async with self._writer.sm.begin() as s:
+                    ok = await project_repo.acquire_lease(
+                        s, run_id=run_id, worker_id=self._worker_id, lease_seconds=LEASE_SECONDS
+                    )
+                if not ok:
+                    return
+
+                cp = states.get(node.id)
+                if cp is not None and cp.status is NodeStatus.SUCCEEDED:
+                    # Confirmed checkpoint: never re-run!
+                    continue
+
+                # Gather upstream outputs as context
+                upstream = "\n\n".join(
+                    f"[{dep}]\n{outputs.get(dep, '')}" for dep in deps.get(node.id, []) if outputs.get(dep)
+                )
+
+                if node.kind is NodeKind.APPROVAL:
+                    await self._pause_for_approval(run_id, node)
+                    return
+
+                result_text, artifact_path, err = await self._run_node(
+                    run_id=run_id,
+                    node=node,
+                    upstream_context=upstream,
+                    prior_attempts=cp.attempts if cp else 0,
+                )
+                if err is not None:
+                    await self._finish_run(run_id, NodeStatus.FAILED, error=f"node {node.id}: {err}")
+                    return
+
+                outputs[node.id] = result_text
+                if artifact_path:
+                    async with self._writer.sm.begin() as s:
+                        await project_repo.set_run_status(
+                            s, run_id=run_id, status=NodeStatus.RUNNING, add_artifact=artifact_path
+                        )
+
+            await self._finish_run(run_id, NodeStatus.SUCCEEDED)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._finish_run(run_id, NodeStatus.CANCELLED, error="cancelled"))
+            raise
+        except Exception:
+            log.exception("project run %s crashed", run_id)
+            await self._finish_run(run_id, NodeStatus.FAILED, error="internal error")
+        finally:
+            async with self._writer.sm.begin() as s:
+                await project_repo.release_lease(s, run_id=run_id, worker_id=self._worker_id)
+
+    async def _pause_for_approval(self, run_id: UUID, node: ProjectNodeSpec) -> None:
+        async def tx(s: AsyncSession) -> tuple[None, list[Event]]:
+            await project_repo.update_checkpoint(
+                s, run_id=run_id, node_id=node.id, status=NodeStatus.WAITING_APPROVAL
+            )
+            await project_repo.set_run_status(s, run_id=run_id, status=NodeStatus.WAITING_APPROVAL)
+            await project_repo.release_lease(s, run_id=run_id, worker_id=self._worker_id)
+            ev = await repo.append_event(
+                s,
+                EventType.PROJECT_NODE_UPDATED,
+                actor=ACTOR_VOID,
+                correlation_id=run_id,
+                payload={
+                    "project_run_id": str(run_id),
+                    "node_id": node.id,
+                    "status": NodeStatus.WAITING_APPROVAL.value,
+                },
+            )
+            return None, [ev]
+
+        await self._writer.write(tx)
+
+    async def _run_node(
+        self,
+        *,
+        run_id: UUID,
+        node: ProjectNodeSpec,
+        upstream_context: str,
+        prior_attempts: int,
+    ) -> tuple[str, str | None, str | None]:
+        """Execute one non-approval node with bounded retries and effect-ledger idempotency."""
+        if node.kind in (NodeKind.ARTIFACT, NodeKind.NOTIFY):
+            return await self._run_effect_node(run_id=run_id, node=node, upstream_context=upstream_context)
+
+        # AGENT node: bounded retries on transient failure
+        max_attempts = 1 + node.max_retries
+        last_err = "unknown error"
+        for attempt in range(prior_attempts + 1, max_attempts + 1):
+            await self._set_node(run_id, node.id, NodeStatus.RUNNING, attempts=attempt)
+            prompt = node.prompt if not upstream_context else f"{node.prompt}\n\n{upstream_context}"
+            try:
+                out_chunks: list[str] = []
+                async with asyncio.timeout(MAX_NODE_TIMEOUT_S):
+                    stream = self._runtime.stream(
+                        session_ref=f"project-run-{run_id}-{node.id}",
+                        model=self._default_model,
+                        text=prompt,
+                        reasoning=True,
+                        allowed_tools={"web_search", "news_search", "read_page"},
+                        extra_instruction=f"You are executing project step '{node.title}'.",
+                        max_steps=6,
+                    )
+                    async for chunk in stream:
+                        if isinstance(chunk, Delta):
+                            out_chunks.append(chunk.text)
+                        elif isinstance(chunk, Completed):
+                            text = chunk.text or "".join(out_chunks)
+                            await self._set_node(
+                                run_id, node.id, NodeStatus.SUCCEEDED, attempts=attempt, output_text=text
+                            )
+                            return text, None, None
+                last_err = "runtime finished without completion"
+            except (TimeoutError, RuntimeUnavailable, RuntimeError_) as e:
+                last_err = str(e)
+            await self._set_node(run_id, node.id, NodeStatus.FAILED, attempts=attempt, error=last_err)
+        return "", None, last_err
+
+    async def _run_effect_node(
+        self, *, run_id: UUID, node: ProjectNodeSpec, upstream_context: str
+    ) -> tuple[str, str | None, str | None]:
+        """Effect-ledger guarded node: idempotent on CONFIRMED, never auto-retried on UNCERTAIN."""
+        idem_key = f"{run_id}:{node.id}:{node.effect_key or node.kind.value}"
+        async with self._writer.sm() as s:
+            existing = await project_repo.get_effect_by_key(s, idem_key)
+
+        if existing is not None:
+            if existing.status is EffectStatus.CONFIRMED:
+                await self._set_node(run_id, node.id, NodeStatus.SUCCEEDED, output_text=existing.summary)
+                return existing.summary, None, None
+            if existing.status is EffectStatus.UNCERTAIN:
+                msg = (
+                    f"uncertain external side effect ({idem_key}); "
+                    "automatic retry is disabled to prevent double sends"
+                )
+                await self._set_node(run_id, node.id, NodeStatus.FAILED, error=msg)
+                return "", None, msg
+
+        await self._set_node(run_id, node.id, NodeStatus.RUNNING, attempts=1)
+        async with self._writer.sm.begin() as s:
+            await project_repo.record_effect(
+                s,
+                run_id=run_id,
+                node_id=node.id,
+                idempotency_key=idem_key,
+                effect_kind=node.kind.value,
+                status=EffectStatus.PENDING,
+                summary=f"starting {node.title}",
+            )
+
+        if node.kind is NodeKind.ARTIFACT:
+            slug = re.sub(r"[^a-z0-9_-]+", "-", node.id.lower()).strip("-") or "artifact"
+            rel = f"projects/{str(run_id)[:8]}-{slug}.md"
+            dest = self._workspace_dir / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            body = f"# {node.prompt or node.title}\n\n{upstream_context}\n"
+            dest.write_text(body, encoding="utf-8")
+            summary = f"Wrote artifact {rel} ({len(body)} chars)"
+            async with self._writer.sm.begin() as s:
+                await project_repo.record_effect(
+                    s,
+                    run_id=run_id,
+                    node_id=node.id,
+                    idempotency_key=idem_key,
+                    effect_kind="artifact",
+                    status=EffectStatus.CONFIRMED,
+                    summary=summary,
+                )
+            await self._set_node(
+                run_id, node.id, NodeStatus.SUCCEEDED, attempts=1, output_text=summary, artifact_path=rel
+            )
+            return summary, rel, None
+
+        # NOTIFY node
+        summary = node.prompt or f"Completed {node.title}"
+        async with self._writer.sm.begin() as s:
+            await project_repo.record_effect(
+                s,
+                run_id=run_id,
+                node_id=node.id,
+                idempotency_key=idem_key,
+                effect_kind="notify",
+                status=EffectStatus.CONFIRMED,
+                summary=summary,
+            )
+        await self._set_node(run_id, node.id, NodeStatus.SUCCEEDED, attempts=1, output_text=summary)
+        return summary, None, None
+
+    async def _set_node(
+        self,
+        run_id: UUID,
+        node_id: str,
+        status: NodeStatus,
+        *,
+        attempts: int | None = None,
+        output_text: str | None = None,
+        artifact_path: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        async def tx(s: AsyncSession) -> tuple[None, list[Event]]:
+            await project_repo.update_checkpoint(
+                s,
+                run_id=run_id,
+                node_id=node_id,
+                status=status,
+                attempts=attempts,
+                output_text=output_text,
+                artifact_path=artifact_path,
+                error=error,
+            )
+            ev = await repo.append_event(
+                s,
+                EventType.PROJECT_NODE_UPDATED,
+                actor=ACTOR_VOID,
+                correlation_id=run_id,
+                payload={
+                    "project_run_id": str(run_id),
+                    "node_id": node_id,
+                    "status": status.value,
+                },
+            )
+            return None, [ev]
+
+        await self._writer.write(tx)
+
+    async def _finish_run(self, run_id: UUID, status: NodeStatus, *, error: str | None = None) -> None:
+        async def tx(s: AsyncSession) -> tuple[None, list[Event]]:
+            changed = await project_repo.set_run_status(s, run_id=run_id, status=status, error=error)
+            if not changed:
+                return None, []
+            payload: dict[str, Any] = {"project_run_id": str(run_id), "status": status.value}
+            if error:
+                payload["error"] = error
+            ev = await repo.append_event(
+                s,
+                EventType.PROJECT_RUN_FINISHED,
+                actor=ACTOR_VOID,
+                correlation_id=run_id,
+                payload=payload,
+            )
+            return None, [ev]
+
+        await self._writer.write(tx)

@@ -40,6 +40,12 @@ export type AgentLifecycle = Schemas["AgentLifecycle"];
 export type AgentProposalIn = Schemas["AgentProposalIn"];
 export type AgentTrioIn = Schemas["AgentTrioIn"];
 export type AgentRunIn = Schemas["AgentRunIn"];
+export type ProjectPlan = Schemas["ProjectPlan"];
+export type ProjectRunRecord = Schemas["ProjectRunRecord"];
+export type ProjectNodeState = Schemas["ProjectNodeState"];
+export type EffectLedgerEntry = Schemas["EffectLedgerEntry"];
+export type ProjectSchedule = Schemas["ProjectSchedule"];
+export type ProjectScheduleIn = Schemas["ProjectScheduleIn"];
 
 /** Frames sent by `WS /v1/events`. Not part of OpenAPI, which does not describe WebSockets. */
 export type EventFrame =

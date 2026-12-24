@@ -17,6 +17,10 @@ import type {
   MemoryItem,
   MemoryPatchIn,
   ModelCatalogOut,
+  ProjectPlan,
+  ProjectRunRecord,
+  ProjectSchedule,
+  ProjectScheduleIn,
   Run,
   StopOut,
   SubmitOut,
@@ -126,6 +130,17 @@ export interface VoidBridge {
   createAgentRun(agentId: string, input: AgentRunIn): Promise<BridgeResult<AgentRunRecord>>;
   listAgentRuns(definitionId?: string): Promise<BridgeResult<AgentRunRecord[]>>;
   cancelAgentRun(runId: string): Promise<BridgeResult<AgentRunRecord>>;
+  listProjects(): Promise<BridgeResult<ProjectPlan[]>>;
+  createDemoProject(topic: string): Promise<BridgeResult<ProjectPlan>>;
+  projectLifecycle(projectId: string, action: "activate" | "pause" | "archive"): Promise<BridgeResult<ProjectPlan>>;
+  startProjectRun(projectId: string): Promise<BridgeResult<ProjectRunRecord>>;
+  listProjectRuns(projectId?: string): Promise<BridgeResult<ProjectRunRecord[]>>;
+  cancelProjectRun(runId: string): Promise<BridgeResult<ProjectRunRecord>>;
+  approveProjectNode(runId: string, nodeId: string, approve: boolean): Promise<BridgeResult<ProjectRunRecord>>;
+  resumeProjectRun(runId: string): Promise<BridgeResult<ProjectRunRecord>>;
+  listProjectSchedules(projectId: string): Promise<BridgeResult<ProjectSchedule[]>>;
+  createProjectSchedule(projectId: string, input: ProjectScheduleIn): Promise<BridgeResult<ProjectSchedule>>;
+  toggleProjectSchedule(scheduleId: string, enabled: boolean): Promise<BridgeResult<ProjectSchedule>>;
   reportFrames(report: FrameReport): Promise<BridgeResult<null>>;
   shellInfo(): Promise<BridgeResult<ShellInfo>>;
   setOrb(enabled: boolean): Promise<BridgeResult<boolean>>;
@@ -183,6 +198,17 @@ export const CHANNELS = {
   agentRunsCreate: "void:agent-runs:create",
   agentRunsList: "void:agent-runs:list",
   agentRunsCancel: "void:agent-runs:cancel",
+  projectsList: "void:projects:list",
+  projectsDemo: "void:projects:demo",
+  projectsLifecycle: "void:projects:lifecycle",
+  projectRunsStart: "void:project-runs:start",
+  projectRunsList: "void:project-runs:list",
+  projectRunsCancel: "void:project-runs:cancel",
+  projectRunsApprove: "void:project-runs:approve",
+  projectRunsResume: "void:project-runs:resume",
+  projectSchedulesList: "void:project-schedules:list",
+  projectSchedulesCreate: "void:project-schedules:create",
+  projectSchedulesToggle: "void:project-schedules:toggle",
   reportFrames: "void:telemetry:frames",
   shellInfo: "void:shell:info",
   setOrb: "void:orb:set",

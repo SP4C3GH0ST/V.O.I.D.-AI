@@ -69,6 +69,7 @@ async def sessionmaker(engine: AsyncEngine) -> AsyncIterator[async_sessionmaker[
         await conn.execute(
             text(
                 "TRUNCATE events, runs, conversations, approvals, audit_records, "
+                "project_schedules, effect_ledger, project_checkpoints, project_runs, project_plans, "
                 "agent_runs, agent_definitions, memory_grants, memories RESTART IDENTITY CASCADE"
             )
         )

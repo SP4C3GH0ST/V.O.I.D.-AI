@@ -28,6 +28,8 @@ import {
   InvalidInput,
   loopbackUrl,
   messageText,
+  nodeId,
+  projectAction,
   searchQuery,
   sendOptions,
   speakText,
@@ -194,6 +196,45 @@ function registerIpc(client: ApiClient): void {
   });
   handle(CHANNELS.agentRunsCancel, (id) =>
     client.request("POST", `/v1/agent-runs/${uuid(id, "agent run id")}/cancel`),
+  );
+  handle(CHANNELS.projectsList, () => client.request("GET", "/v1/projects?limit=200"));
+  handle(CHANNELS.projectsDemo, (topic) =>
+    client.request("POST", "/v1/projects/demo-report", { topic: trioTopic(topic) }),
+  );
+  handle(CHANNELS.projectsLifecycle, (id, action) =>
+    client.request("POST", `/v1/projects/${uuid(id, "project id")}/${projectAction(action)}`),
+  );
+  handle(CHANNELS.projectRunsStart, (id) =>
+    client.request("POST", `/v1/projects/${uuid(id, "project id")}/runs`),
+  );
+  handle(CHANNELS.projectRunsList, (projectId) => {
+    const params = new URLSearchParams({ limit: "200" });
+    if (projectId !== undefined && projectId !== null) {
+      params.set("project_id", uuid(projectId, "project id"));
+    }
+    return client.request("GET", `/v1/project-runs?${params.toString()}`);
+  });
+  handle(CHANNELS.projectRunsCancel, (id) =>
+    client.request("POST", `/v1/project-runs/${uuid(id, "project run id")}/cancel`),
+  );
+  handle(CHANNELS.projectRunsApprove, (id, nid, approve) =>
+    client.request("POST", `/v1/project-runs/${uuid(id, "project run id")}/approve/${nodeId(nid)}`, {
+      approve: bool(approve, "approve"),
+    }),
+  );
+  handle(CHANNELS.projectRunsResume, (id) =>
+    client.request("POST", `/v1/project-runs/${uuid(id, "project run id")}/resume`),
+  );
+  handle(CHANNELS.projectSchedulesList, (id) =>
+    client.request("GET", `/v1/projects/${uuid(id, "project id")}/schedules`),
+  );
+  handle(CHANNELS.projectSchedulesCreate, (id, input) =>
+    client.request("POST", `/v1/projects/${uuid(id, "project id")}/schedules`, input),
+  );
+  handle(CHANNELS.projectSchedulesToggle, (id, enabled) =>
+    client.request("POST", `/v1/project-schedules/${uuid(id, "schedule id")}/toggle`, {
+      enabled: bool(enabled, "enabled"),
+    }),
   );
   handle(CHANNELS.reportFrames, async (report) => {
     const r = frameReport(report);

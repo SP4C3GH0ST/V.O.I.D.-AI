@@ -1,5 +1,15 @@
 # Progress log
 
+## Phase 6: process factory and durable background projects (24 Dec 2026)
+
+**Status:** implemented and verified; owner review pending. Evidence: [`acceptance/phase6.md`](acceptance/phase6.md).
+
+- **Validated DAG plans (`void/projects/dag.py`):** project plans are validated acyclic graphs (`agent`, `approval`, `artifact`, `notify` nodes). Cycles, self-loops, unknown edges, excessive retries, and secret-bearing prompts are rejected before storage. Includes `demo_report_plan(topic)` (Research -> Review -> Owner Approval -> Workspace Artifact -> Notify) and DST-safe weekly schedule math (`next_weekly_run`).
+- **Durable persistence (migration `e6c2d9f5b318`):** `project_plans`, `project_runs` (with PostgreSQL worker leases `lease_owner`/`lease_expires_at`), `project_checkpoints` (per-node durable state), `effect_ledger` (unique idempotency keys), and `project_schedules`.
+- **Worker & single durable scheduler (`services/api/project_service.py`):** acquires/renews PostgreSQL leases, skips confirmed `SUCCEEDED` checkpoints on crash/restart recovery (`reclaim_on_startup()`), pauses at `APPROVAL` interrupts until owner decision, writes real workspace artifacts, and guards side effects with the effect ledger (`CONFIRMED` is idempotent; `UNCERTAIN` fails closed and never auto-retries). Scheduler checks active runs to prevent overlapping executions.
+- **Desktop Projects screen (`apps/desktop/src/screens/Projects.tsx`):** Process factory one-click cited report creation, Activate/Pause/Archive, Run now, Weekly schedule opt-in, live checkpoint progress with inline Approve/Deny for interrupts, artifacts, and effect ledger status.
+- **Verification:** ruff lint/format clean, mypy strict clean (80 files), pytest 181 passed / 1 skipped, desktop build/typecheck clean, vitest 40/40, Playwright `e2e/projects.spec.ts` passed with axe checks. Local Postgres DB password also rotated in Postgres and Windows Credential Manager.
+
 ## Phase 5: dynamic agent factory (24 Dec 2026)
 
 **Status:** implemented and gated; owner review pending. Evidence: [`acceptance/phase5.md`](acceptance/phase5.md).

@@ -159,3 +159,108 @@ class AgentRunRow(Base):
         Index("ix_agent_runs_principal_status", "principal_id", "status"),
         Index("ix_agent_runs_parent", "parent_run_id"),
     )
+
+
+class ProjectPlanRow(Base):
+    """Validated DAG project plan. Editable while draft; immutable once active."""
+
+    __tablename__ = "project_plans"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    principal_id: Mapped[str] = mapped_column(String(128))
+    name: Mapped[str] = mapped_column(String(120))
+    version: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(Text)
+    nodes: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    edges: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(16))
+    autostart: Mapped[bool]
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (
+        Index("ix_project_plans_principal", "principal_id", "name", "version", unique=True),
+        Index("ix_project_plans_status", "principal_id", "status"),
+    )
+
+
+class ProjectRunRow(Base):
+    """One durable execution of a project plan with a PostgreSQL worker lease."""
+
+    __tablename__ = "project_runs"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("project_plans.id", ondelete="CASCADE"))
+    project_version: Mapped[int] = mapped_column(Integer)
+    principal_id: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(32))
+    lease_owner: Mapped[str | None] = mapped_column(String(128))
+    lease_expires_at: Mapped[datetime | None]
+    artifacts: Mapped[list[str]]
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime]
+    started_at: Mapped[datetime | None]
+    ended_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        Index("ix_project_runs_project", "project_id"),
+        Index("ix_project_runs_status_lease", "status", "lease_expires_at"),
+    )
+
+
+class ProjectCheckpointRow(Base):
+    """Durable per-node checkpoint so a killed worker resumes without re-running confirmed nodes."""
+
+    __tablename__ = "project_checkpoints"
+
+    project_run_id: Mapped[UUID] = mapped_column(
+        ForeignKey("project_runs.id", ondelete="CASCADE"), primary_key=True
+    )
+    node_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(24))
+    title: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(32))
+    attempts: Mapped[int] = mapped_column(Integer)
+    output_text: Mapped[str | None] = mapped_column(Text)
+    artifact_path: Mapped[str | None] = mapped_column(String(400))
+    error: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime]
+
+
+class EffectLedgerRow(Base):
+    """Separate effect ledger: unique idempotency_key prevents double sends; uncertain effects never auto-retry."""
+
+    __tablename__ = "effect_ledger"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    project_run_id: Mapped[UUID] = mapped_column(ForeignKey("project_runs.id", ondelete="CASCADE"))
+    node_id: Mapped[str] = mapped_column(String(64))
+    idempotency_key: Mapped[str] = mapped_column(String(160), unique=True)
+    effect_kind: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(24))
+    summary: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (Index("ix_effect_ledger_run", "project_run_id"),)
+
+
+class ProjectScheduleRow(Base):
+    """Single durable scheduler table; overlap prevention checks active project_runs before firing."""
+
+    __tablename__ = "project_schedules"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("project_plans.id", ondelete="CASCADE"))
+    principal_id: Mapped[str] = mapped_column(String(128))
+    timezone: Mapped[str] = mapped_column(String(64))
+    weekday: Mapped[int] = mapped_column(Integer)
+    hour: Mapped[int] = mapped_column(Integer)
+    minute: Mapped[int] = mapped_column(Integer)
+    enabled: Mapped[bool]
+    next_run_at: Mapped[datetime]
+    last_run_id: Mapped[UUID | None] = mapped_column(ForeignKey("project_runs.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (Index("ix_project_schedules_due", "enabled", "next_run_at"),)

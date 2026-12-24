@@ -1,0 +1,185 @@
+# ruff: noqa: F811  (the imported `api` fixture intentionally shares its name with test parameters)
+"""Phase 6 gates over real HTTP against PostgreSQL: T08-T10, T19, T21, T24.
+
+Verifies:
+- Multi-agent cited report DAG with owner approval interrupt -> real workspace artifact + effect ledger
+- Kill/restart recovery: expired worker lease is reclaimed and resumed from last confirmed checkpoint
+  without re-running completed nodes or double-sending effects
+- Uncertain external side effects are NEVER auto-retried
+- Single durable scheduler prevents overlapping runs
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from datetime import timedelta
+from typing import Any, cast
+from uuid import UUID
+
+import pytest
+from sqlalchemy import update
+
+from tests.integration.test_api import Api, api  # noqa: F401
+from void.domain.models import EffectStatus, NodeStatus, utcnow
+from void.persistence import project_repo
+from void.persistence.tables import ProjectCheckpointRow, ProjectRunRow
+
+pytestmark = pytest.mark.integration
+
+
+async def _wait_status(
+    api: Api, run_id: str, targets: tuple[str, ...], timeout_s: float = 15.0
+) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        r = await api.http.get(f"/v1/project-runs/{run_id}")
+        assert r.status_code == 200, r.text
+        run = cast(dict[str, Any], r.json())
+        if run["status"] in targets:
+            return run
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"project run {run_id} did not reach {targets}")
+
+
+async def test_demo_report_approval_interrupt_artifact_and_effect_ledger(api: Api) -> None:
+    r = await api.http.post("/v1/projects/demo-report", json={"topic": "solar policy"})
+    assert r.status_code == 201, r.text
+    plan = cast(dict[str, Any], r.json())
+    assert plan["status"] == "draft"
+
+    # Draft cannot run
+    blocked = await api.http.post(f"/v1/projects/{plan['id']}/runs")
+    assert blocked.status_code == 409
+
+    # Activate and run
+    act = await api.http.post(f"/v1/projects/{plan['id']}/activate")
+    assert act.status_code == 200 and act.json()["status"] == "active"
+
+    started = await api.http.post(f"/v1/projects/{plan['id']}/runs")
+    assert started.status_code == 201, started.text
+    run_id = str(started.json()["id"])
+
+    # Should pause at the owner approval interrupt after research + review succeed
+    paused = await _wait_status(api, run_id, ("waiting_approval",))
+    by_node = {n["node_id"]: n for n in paused["node_states"]}
+    assert by_node["research"]["status"] == "succeeded"
+    assert by_node["review"]["status"] == "succeeded"
+    assert by_node["approve_publish"]["status"] == "waiting_approval"
+    assert by_node["write_artifact"]["status"] == "queued"
+
+    # Owner approves -> writes real artifact + records confirmed effects
+    dec = await api.http.post(f"/v1/project-runs/{run_id}/approve/approve_publish", json={"approve": True})
+    assert dec.status_code == 200, dec.text
+
+    done = await _wait_status(api, run_id, ("succeeded",))
+    assert len(done["artifacts"]) == 1
+    assert done["artifacts"][0].startswith("projects/")
+    assert len(done["effects"]) == 2
+    assert all(e["status"] == "confirmed" for e in done["effects"])
+
+
+async def test_crash_recovery_resumes_from_checkpoint_without_rerun_or_double_send(api: Api) -> None:
+    """Simulate a worker dying mid-project with an expired lease; reclaim resumes from checkpoint."""
+    r = await api.http.post("/v1/projects/demo-report", json={"topic": "wind energy"})
+    assert r.status_code == 201
+    plan_id = str(r.json()["id"])
+    assert (await api.http.post(f"/v1/projects/{plan_id}/activate")).status_code == 200
+
+    # Create a run directly in DB as if a worker ran `research` (succeeded, attempts=1),
+    # then died mid-`review` leaving an expired lease.
+    st = api.app.state.void
+    async with st.sm.begin() as s:
+        plan = await project_repo.get_plan(s, principal_id="owner", project_id=UUID(plan_id))
+        assert plan is not None
+        run = await project_repo.create_project_run(s, principal_id="owner", plan=plan)
+        await s.execute(
+            update(ProjectRunRow)
+            .where(ProjectRunRow.id == run.id)
+            .values(
+                status=NodeStatus.RUNNING.value,
+                lease_owner="dead-worker-99",
+                lease_expires_at=utcnow() - timedelta(seconds=60),
+            )
+        )
+        await s.execute(
+            update(ProjectCheckpointRow)
+            .where(
+                ProjectCheckpointRow.project_run_id == run.id,
+                ProjectCheckpointRow.node_id == "research",
+            )
+            .values(status=NodeStatus.SUCCEEDED.value, attempts=1, output_text="saved research checkpoint")
+        )
+
+    # Startup reclaim picks up the expired-lease run and resumes from `review`
+    reclaimed = await st.projects.reclaim_on_startup()
+    assert reclaimed >= 1
+
+    paused = await _wait_status(api, str(run.id), ("waiting_approval",))
+    by_node = {n["node_id"]: n for n in paused["node_states"]}
+    # Confirmed checkpoint was NOT re-executed (attempts stayed 1, output preserved)
+    assert by_node["research"]["attempts"] == 1
+    assert by_node["research"]["output_text"] == "saved research checkpoint"
+    assert by_node["review"]["status"] == "succeeded"
+
+
+async def test_uncertain_effect_never_auto_retries(api: Api) -> None:
+    """If an external side effect is recorded UNCERTAIN, resume must fail closed and never retry."""
+    r = await api.http.post("/v1/projects/demo-report", json={"topic": "grid storage"})
+    assert r.status_code == 201
+    plan_id = str(r.json()["id"])
+    assert (await api.http.post(f"/v1/projects/{plan_id}/activate")).status_code == 200
+
+    st = api.app.state.void
+    async with st.sm.begin() as s:
+        plan = await project_repo.get_plan(s, principal_id="owner", project_id=UUID(plan_id))
+        assert plan is not None
+        run = await project_repo.create_project_run(s, principal_id="owner", plan=plan)
+        for nid in ("research", "review", "approve_publish"):
+            await project_repo.update_checkpoint(
+                s, run_id=run.id, node_id=nid, status=NodeStatus.SUCCEEDED, output_text="ok"
+            )
+        await project_repo.record_effect(
+            s,
+            run_id=run.id,
+            node_id="write_artifact",
+            idempotency_key=f"{run.id}:write_artifact:write_report",
+            effect_kind="artifact",
+            status=EffectStatus.UNCERTAIN,
+            summary="network drop before confirmation",
+        )
+
+    res = await api.http.post(f"/v1/project-runs/{run.id}/resume")
+    assert res.status_code == 200
+    failed = await _wait_status(api, str(run.id), ("failed",))
+    assert "uncertain" in (failed["error"] or "").lower()
+    assert failed["artifacts"] == []
+
+
+async def test_scheduler_prevents_overlapping_runs(api: Api) -> None:
+    r = await api.http.post("/v1/projects/demo-report", json={"topic": "weekly grid"})
+    assert r.status_code == 201
+    plan_id = str(r.json()["id"])
+    assert (await api.http.post(f"/v1/projects/{plan_id}/activate")).status_code == 200
+
+    s_res = await api.http.post(
+        f"/v1/projects/{plan_id}/schedules",
+        json={"timezone": "UTC", "weekday": 0, "hour": 9, "minute": 0, "enabled": True},
+    )
+    assert s_res.status_code == 201
+    sched_id = UUID(str(s_res.json()["id"]))
+
+    st = api.app.state.void
+    # Force schedule due now and tick twice while the first run is paused at waiting_approval
+    future_now = utcnow() + timedelta(days=8)
+    started1 = await st.projects.tick_schedules(now=future_now)
+    assert len(started1) == 1
+    await _wait_status(api, str(started1[0]), ("waiting_approval",))
+
+    # Even if the schedule is due again, overlap prevention must NOT start a second run
+    async with st.sm.begin() as s:
+        await project_repo.advance_schedule(
+            s, schedule_id=sched_id, next_run_at=utcnow() - timedelta(minutes=1)
+        )
+    started2 = await st.projects.tick_schedules(now=utcnow())
+    assert started2 == []

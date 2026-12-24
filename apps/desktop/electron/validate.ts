@@ -160,6 +160,20 @@ export function trioTopic(value: unknown): string {
   return boundedText(value, "topic", 120);
 }
 
+export function projectAction(value: unknown): "activate" | "pause" | "archive" {
+  if (value !== "activate" && value !== "pause" && value !== "archive") {
+    throw new InvalidInput("project action invalid");
+  }
+  return value;
+}
+
+export function nodeId(value: unknown): string {
+  if (typeof value !== "string" || !/^[a-z][a-z0-9_-]{0,47}$/.test(value)) {
+    throw new InvalidInput("node id invalid");
+  }
+  return value;
+}
+
 export function agentAction(value: unknown): "activate" | "pause" | "retire" {
   if (value !== "activate" && value !== "pause" && value !== "retire") {
     throw new InvalidInput("agent action invalid");

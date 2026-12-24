@@ -14,6 +14,7 @@ import { useCallback, useEffect, useState } from "react";
 import { STATUS_LABEL } from "./core/state";
 import { Activity } from "./screens/Activity";
 import { Agents } from "./screens/Agents";
+import { Projects } from "./screens/Projects";
 import { Approvals } from "./screens/Approvals";
 import { Home } from "./screens/Home";
 import { Memory } from "./screens/Memory";
@@ -36,7 +37,7 @@ const SCREENS = [
 ] as const;
 
 type ScreenId = (typeof SCREENS)[number]["id"];
-const LIVE: ReadonlySet<ScreenId> = new Set(["home", "tools", "approvals", "agents", "activity", "settings"]);
+const LIVE: ReadonlySet<ScreenId> = new Set(["home", "projects", "tools", "approvals", "agents", "activity", "settings"]);
 
 export function App() {
   const state = useVoid();
@@ -158,7 +159,8 @@ export function App() {
             />
           )}
           {screen === "memory" && <Memory />}
-          {(screen === "projects" || screen === "workflows") && (
+          {screen === "projects" && <Projects state={state} />}
+          {screen === "workflows" && (
             <PlannedScreenView screen={PLANNED[screen]} />
           )}
         </main>
