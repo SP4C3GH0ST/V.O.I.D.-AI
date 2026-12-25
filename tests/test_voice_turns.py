@@ -11,12 +11,18 @@ from void.voice.asr import TARGET_RATE, asr_available, believable, resample_to_1
 from void.voice.barge import interruption, unfinished, without_echo
 from void.voice.echo import BLOCK, RATE, EchoPath
 from void.voice.mouth import MOUTH_FPS, mouth_track
-from void.voice.tts import speak_to_wav, split_ready, spoken_parts
+from void.voice.tts import pause_after, speak_to_wav, split_ready, spoken_parts
 
 
 def test_only_sentences_are_spoken() -> None:
     text = "## News\n- **One** thing. See [the site](https://a.example/x).\n```py\nprint(1)\n```\nhttps://b.example\nEnd"
     assert spoken_parts(text) == ["News", "One thing.", "See the site.", "End"]
+
+
+def test_natural_pauses_follow_punctuation() -> None:
+    assert pause_after("Ready?") > pause_after("Ready.")
+    assert pause_after("Ready.") > pause_after("Ready,")
+    assert pause_after("Ready,") > 0
 
 
 def test_speech_starts_before_the_reply_is_finished() -> None:
@@ -164,7 +170,10 @@ def test_listening_ends_after_speech_and_a_pause(tmp_path: Path) -> None:
         speech = resample_to_16k(pcm, wav.getframerate())
     clip = Clip(np.concatenate([speech, np.zeros(30 * TARGET_RATE, dtype=np.float32)]))
     assert wait_for_turn(clip, threading.Event(), poll_s=0) is True
-    assert len(speech) * 0.7 < clip.at < len(speech) + 3 * TARGET_RATE
+    from void.voice.asr import END_SILENCE_S
+
+    # Ends after speech plus the configured end-silence (not mid-utterance, not after 30s).
+    assert len(speech) * 0.7 < clip.at < len(speech) + int((END_SILENCE_S + 2.0) * TARGET_RATE)
 
 
 @needs_asr
@@ -175,3 +184,17 @@ def test_silence_and_cancel_end_without_speech() -> None:
     cancelled = threading.Event()
     cancelled.set()
     assert wait_for_turn(quiet, cancelled) is False
+
+
+@needs_asr
+def test_barge_in_seed_hears_speech_already_in_the_buffer(tmp_path: Path) -> None:
+    """After a cut-in, speech sits in the buffer with trailing silence — must commit, not hang."""
+    speak_to_wav("Stop and look at the folder instead.", tmp_path / "cut.wav")
+    with wave.open(str(tmp_path / "cut.wav")) as wav:
+        pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+        speech = resample_to_16k(pcm, wav.getframerate())
+    # Speech finished before listen resumed: only silence in the recent window.
+    buf = np.concatenate([speech, np.zeros(int(2.5 * TARGET_RATE), dtype=np.float32)])
+    clip = Clip(buf)
+    assert wait_for_turn(clip, threading.Event(), seed_heard=True, end_silence_s=0.8, poll_s=0) is True
+    assert clip.at < len(speech) + int(2.2 * TARGET_RATE)

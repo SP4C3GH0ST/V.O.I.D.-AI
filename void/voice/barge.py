@@ -70,13 +70,53 @@ def without_echo(text: str, said: str) -> str:
         if matched >= 3 and matched * 4 >= end * 3:
             best = max(best, end)
     if best < len(words):
-        # Misheard all through: still an echo when most words are there, in order.
+        # Misheard all through: still an echo when almost every word matches and little is left.
         same = sum(m.size for m in SequenceMatcher(None, words, spoken, autojunk=False).get_matching_blocks())
-        if same >= 4 and same * 10 >= len(words) * 7:
+        leftover = len(words) - same
+        if same >= 4 and same * 10 >= len(words) * 7 and leftover <= 1:
             return ""
     if not best:
+        # Paraphrased / mangled echo of the TTS line (e.g. "Leave a block check" for "Leave a comment").
+        if len(words) >= 3:
+            tail = spoken[-len(words) :] if len(spoken) >= len(words) else spoken
+            if SequenceMatcher(None, words, tail).ratio() >= 0.7:
+                return ""
+            if SequenceMatcher(None, words, spoken).ratio() >= 0.75:
+                return ""
+        # Short courtesy echoes: "thank you" after VOID said welcome / thank / pleasure.
+        if len(words) <= 3 and words[0] in {"thank", "thanks"} and any(
+            s in {"thank", "thanks", "welcome", "pleasure", "service", "sir"} for s in spoken
+        ):
+            return ""
+        # One or few mangled content words from the reply ("Microcomputing" from "computers" / "computing").
+        if _content_echo(words, spoken):
+            return ""
         return text
     return text[pieces[best - 1][1] :].lstrip(" .,;:!?-\u2026") if best < len(words) else ""
+
+
+def _content_echo(words: list[str], spoken: list[str]) -> bool:
+    """True when a short transcript is just mangled pieces of what VOID just said."""
+    if not words or len(words) > 4:
+        return False
+    content = [s for s in spoken if len(s) >= 5]
+    if not content:
+        return False
+    long_words = [w for w in words if len(w) >= 4]
+    if not long_words:
+        return False
+    # Exact single-word reuse ("continue" after "Shall I continue?") is the owner answering.
+    if len(long_words) == 1 and long_words[0] in content:
+        return False
+    hits = 0
+    for w in long_words:
+        if any(
+            _matches(w, s)
+            or (len(w) >= 6 and len(s) >= 5 and (w[:5] in s or s[:5] in w or w in s or s in w))
+            for s in content
+        ):
+            hits += 1
+    return hits >= len(long_words)
 
 
 _OPEN_END = re.compile(
@@ -108,6 +148,9 @@ def interruption(heard: list[Word], said: str) -> tuple[float, bool] | None:
     # A single clear "stop" sometimes arrives alone.
     if len(new) == 1 and new[0][0] in _COMMANDS:
         return new[0][1], True
-    if (len(new) >= 3 and len(new) * 2 >= len(words)) or (len(new) == 2 and len(words) == 2):
+    # Any clear non-echo speech is a barge-in — including short talk-overs while VOID is speaking.
+    if len(new) >= 2 and len(new) * 2 >= len(words):
+        return new[0][1], False
+    if len(new) == 1 and len(words) == 1 and len(new[0][0]) >= 3:
         return new[0][1], False
     return None

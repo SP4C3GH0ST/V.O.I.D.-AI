@@ -19,12 +19,13 @@ from ddgs.exceptions import DDGSException
 log = logging.getLogger("void.search")
 
 # Yahoo is tried twice: it was the only one that answered from this PC, and it sometimes refuses once.
-PROVIDERS = ("yahoo", "yahoo", "duckduckgo", "brave", "mojeek")
+PROVIDERS = ("yahoo", "yahoo", "duckduckgo", "brave", "mojeek", "duckduckgo")
 MAX_QUERY_CHARS = 300
-MAX_RESULTS = 6
-MAX_NEWS = 8
+MAX_RESULTS = 8
+MAX_NEWS = 12
 MAX_SNIPPET_CHARS = 500
-TIMEOUT_S = 10
+TIMEOUT_S = 18
+_TODAY = re.compile(r"\b(today|tonight|this morning|this afternoon|this evening)\b", re.I)
 
 
 MAX_ARTICLE_CHARS = 9_000
@@ -65,14 +66,18 @@ def _query(query: str) -> str:
     return query
 
 
-def news_search(query: str) -> dict[str, Any]:
+def news_search(query: str, *, limit: int | None = None) -> dict[str, Any]:
     """Individual articles with dates. A general search for "news" returns site front pages, not stories."""
     query = _query(query)
+    want = max(1, min(int(limit or MAX_NEWS), 20))
+    # "Today" → day window; otherwise the past week so there is enough material for a long list.
+    window = "d" if _TODAY.search(query) else "w"
     try:
-        hits = DDGS(timeout=TIMEOUT_S).news(query, max_results=MAX_NEWS * 2, timelimit="w")
+        hits = DDGS(timeout=TIMEOUT_S).news(query, max_results=max(want * 3, 24), timelimit=window)
     except DDGSException as e:
         raise SearchError("news search is not answering right now") from e
     articles = []
+    seen: set[str] = set()
     for hit in hits:
         parts = urlsplit(str(hit.get("url") or ""))
         # A bare domain or section page is not an article, and a press release is an advert.
@@ -80,16 +85,20 @@ def news_search(query: str) -> dict[str, Any]:
             continue
         if "press-release" in parts.path.lower() or "prnewswire" in parts.hostname:
             continue
+        url = parts.geturl()
+        if url in seen:
+            continue
+        seen.add(url)
         articles.append(
             {
                 "title": " ".join(str(hit.get("title") or "").split())[:300],
-                "url": parts.geturl(),
+                "url": url,
                 "snippet": " ".join(str(hit.get("body") or "").split())[:MAX_SNIPPET_CHARS],
                 "source": str(hit.get("source") or parts.hostname)[:80],
                 "date": str(hit.get("date") or "")[:10],
             }
         )
-    articles = [a for a in articles if a["title"]][:MAX_NEWS]
+    articles = [a for a in articles if a["title"]][:want]
     if not articles:
         raise SearchError("no news articles were found for that search")
     return {"query": query, "results": articles}
@@ -98,15 +107,19 @@ def news_search(query: str) -> dict[str, Any]:
 def web_search(query: str) -> dict[str, Any]:
     query = _query(query)
     failures: list[str] = []
-    for provider in PROVIDERS:
-        try:
-            hits = DDGS(timeout=TIMEOUT_S).text(query, max_results=MAX_RESULTS, backend=provider)
-        except DDGSException as e:
-            failures.append(f"{provider}: {type(e).__name__}")
-            continue
-        if results := _clean(hits):
-            return {"query": query, "provider": provider, "results": results}
-        failures.append(f"{provider}: no usable results")
+    # Two full passes: providers flap under load; one refuse used to abort the whole Deep turn.
+    for round_i in range(2):
+        for provider in PROVIDERS:
+            try:
+                hits = DDGS(timeout=TIMEOUT_S).text(query, max_results=MAX_RESULTS, backend=provider)
+            except DDGSException as e:
+                failures.append(f"{provider}: {type(e).__name__}")
+                continue
+            if results := _clean(hits):
+                return {"query": query, "provider": provider, "results": results}
+            failures.append(f"{provider}: no usable results")
+        if round_i == 0:
+            time.sleep(0.6)
     log.warning("web search failed (%s)", "; ".join(failures))
     raise SearchError("web search is not answering right now")
 

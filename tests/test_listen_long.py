@@ -5,11 +5,11 @@ from void.voice.asr import END_SILENCE_S, MAX_RECORD_S, TARGET_RATE, needed_sile
 
 def test_long_turns_wait_for_a_real_pause() -> None:
     assert MAX_RECORD_S >= 120
-    assert END_SILENCE_S >= 1.2
+    assert END_SILENCE_S >= 2.0
     assert needed_silence_s(3 * TARGET_RATE) == END_SILENCE_S
-    assert needed_silence_s(10 * TARGET_RATE) >= 1.5
-    assert needed_silence_s(25 * TARGET_RATE) >= 1.8
-    assert needed_silence_s(50 * TARGET_RATE) >= 2.0
+    assert needed_silence_s(10 * TARGET_RATE) >= 2.4
+    assert needed_silence_s(25 * TARGET_RATE) >= 2.6
+    assert needed_silence_s(50 * TARGET_RATE) >= 3.0
 
 
 def test_unfinished_research_requests_are_waited_for() -> None:

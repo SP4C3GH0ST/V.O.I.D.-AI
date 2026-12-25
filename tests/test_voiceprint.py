@@ -17,8 +17,11 @@ pytestmark = pytest.mark.skipif(
 )
 
 READ = (
-    "Good evening. Most days I ask about films and the news. No, wait, that is not what I meant. Open the last file, "
-    "tell me the time, and remind me what we decided yesterday. When I say stop, I mean stop. Then we go on again."
+    "Good evening. I am going to talk for a short while in my normal voice so you learn my pitch and volume. "
+    "Most days I ask about films and the news. No, wait, that is not what I meant. Open the last file, "
+    "tell me the time, and remind me what we decided yesterday. When I say stop, I mean stop. "
+    "A little quieter now: ignore your own speaker and listen only to me. Then clearer: research properly and answer "
+    "in full sentences. That is enough. Thank you."
 )
 TALK = (
     "The lighthouse stood on the last rock before the open sea, and its keeper had counted every storm for thirty "

@@ -14,7 +14,9 @@ from pydantic import BaseModel, Field, ValidationError
 MAX_ARTICLES = 10
 MAX_SEARCHES = 3
 READ_CHARS = 72_000
-"""For everything looked up in one turn together."""
+"""For everything looked up in one turn together (trimmed further to fit the model context)."""
+# Leave headroom for system + history + a full spoken answer inside an 8–12k context.
+CONTEXT_BUDGET_CHARS = 12_000
 
 Length = Literal["short", "medium", "long"]
 
@@ -67,8 +69,9 @@ articles: exact names of encyclopedia articles, for films, books, games, people,
   say the Avengers films), then the others that matter most. Do not also search the web for these.
 searches: web searches for what changes: versions, products, prices, software, schedules, results.
 news: topics for news of the last days. For the news in general use "world" and "top stories".
-length: short for a remark, a single fact or a choice (which, who, when, how many); long only when my own
-  words ask for something long, full, proper or detailed, or for the story of several works; otherwise medium."""
+length: short for a remark, a single fact or a choice (which, who, when, how many); long when my own words
+  ask for something long, full, proper or detailed, for the story of several works, or for a comparison /
+  versus / research briefing; otherwise medium."""
 
 _HEARD = """ I said this aloud, so a word may
   have been misheard. If a word makes no sense here, put back what I must have said, for example the title or name
@@ -76,8 +79,20 @@ _HEARD = """ I said this aloud, so a word may
 
 LENGTHS: dict[Length, str] = {
     "short": "Answer in one to three sentences, the answer itself first.",
-    "medium": "Answer completely, without padding: usually 100 to 300 words.",
-    "long": "Give the long version: 900 to 1500 words, with the specific names, events and outcomes in order.",
+    "medium": "Answer completely, without padding: usually 150 to 400 words.",
+    "long": "Give the long version: 600 to 1200 words, with the specific names, events and outcomes in order.",
+}
+
+_SPOKEN_LENGTHS: dict[Length, str] = {
+    "short": "Say it in one to three spoken sentences, the answer itself first.",
+    "medium": (
+        "Speak a complete briefing the owner can follow aloud: usually two to five short paragraphs "
+        "(about 200 to 450 words). Cover the main points with concrete facts — not a one-liner."
+    ),
+    "long": (
+        "Speak a full briefing: about 500 to 900 words in flowing sentences, with the specific names, "
+        "figures and outcomes in order. Keep it spoken — no lists."
+    ),
 }
 
 
@@ -110,12 +125,15 @@ def best_page(sources: list[dict[str, str]], taken: set[str]) -> str | None:
     return next((s["url"] for s in sources if s["url"] not in taken), None)
 
 
-def brief(plan: Plan, researched: bool) -> str:
+def brief(plan: Plan, researched: bool, *, spoken: bool = False) -> str:
     """Added to the owner's message when the model finally answers."""
-    parts = [f"What I am asking for: {plan.request}" if plan.request else "", LENGTHS[plan.length]]
+    lengths = _SPOKEN_LENGTHS if spoken else LENGTHS
+    parts = [f"What I am asking for: {plan.request}" if plan.request else "", lengths[plan.length]]
     if researched:
         parts.append(
             "Answer from the material you looked up. Where it says nothing, leave it out or say so; never fill a gap "
             "from memory."
         )
+    if spoken:
+        parts.append("Deliver the full answer in spoken sentences now — do not wait to be asked to continue.")
     return "(" + " ".join(p for p in parts if p) + ")"
