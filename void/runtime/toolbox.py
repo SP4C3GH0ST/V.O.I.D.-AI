@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from void.control import activity, apps, documents, notices, search, web
 from void.control.windows import (
@@ -34,7 +35,9 @@ _WANTS_SCREENSHOT = re.compile(
 )
 _WANTS_OPEN = re.compile(
     r"\b(open|launch|start|run|play|show|go to|bring up|pull up|switch to|browse|navigate|"
-    r"youtube|chrome|google\s+search|search\s+on|search\s+for|youtube\s+music)\b",
+    r"youtube|chrome|google\s+search|search\s+on|search\s+for|youtube\s+music|"
+    r"video|videos|don'?t\s+see|do\s+not\s+see|no\s+video|not\s+playing|where\s+is\s+the\s+video|"
+    r"any\s+video|in\s+chrome)\b",
     re.IGNORECASE,
 )
 _WANTS_REVEAL = re.compile(
@@ -160,12 +163,12 @@ SPECS: dict[str, dict[str, Any]] = {
     ),
     "open_website": _spec(
         "open_website",
-        "Open a real https page in the default browser (or Chrome if they named Chrome). This is the tool "
-        "for YouTube/Google. Use a FULL URL with path and query — never a bare homepage when they asked to "
-        "search or play. Examples: https://www.youtube.com/results?search_query=quantum+physics ; "
-        "https://www.youtube.com/watch?v=VIDEO_ID from web_search ; "
+        "Open a real https page in Chrome when this is a YouTube/browser task (or the default browser). "
+        "For play/watch: open a youtube.com/watch?v=... URL from web_search — a /results page is NOT playback. "
+        "Examples: https://www.youtube.com/watch?v=VIDEO_ID ; "
+        "https://www.youtube.com/results?search_query=... only when no watch URL exists; "
         "https://music.youtube.com/search?q=... ; https://www.google.com/search?q=... . "
-        "Say only what this tool verified.",
+        "Never claim the video is playing — only report what this tool verified (URL opened + window seen).",
         {"url": _TEXT},
         ["url"],
     ),
@@ -438,8 +441,7 @@ class Toolbox:
                 case "open_app" if self._open_asked:
                     result = self._open_app(args)
                 case "open_website" if self._open_asked:
-                    url = apps.open_website(_str(args, "url", 2_000), self._owner_text, self._readable)
-                    result = ToolResult(f"Opened {url}", True, f"Done. {url} was opened in the browser.")
+                    result = self._open_website(args)
                 case "running_apps":
                     result = self._running()
                 case "list_windows" if self._windows_asked or self._open_asked:
@@ -529,8 +531,59 @@ class Toolbox:
             return ToolResult(f"{name}: opened", True, f"Done. {name} is open.")
         return ToolResult(
             f"{name}: started, but no window was seen",
-            True,
-            f"{name} was started, but no window was seen yet.",
+            False,
+            f"FAILED: {name} was started, but no window was seen.",
+        )
+
+    def _open_website(self, args: dict[str, Any]) -> ToolResult:
+        raw = _str(args, "url", 2_000)
+        # Play/watch asks need a watch URL — upgrade /results or homepage using this turn's finds.
+        play = bool(
+            re.search(
+                r"\b(play|watch|show\s+me\s+a\s+video|any\s+video|don'?t\s+see|no\s+video|not\s+playing)\b",
+                self._owner_text,
+                re.IGNORECASE,
+            )
+        )
+        target = raw
+        if play:
+            watch = apps.first_youtube_watch([raw, *self._readable])
+            if watch:
+                target = watch
+                self._readable.add(watch)
+            else:
+                parts = urlsplit(raw if "://" in raw else f"https://{raw}")
+                host = (parts.hostname or "").lower()
+                if host.endswith("youtube.com") and not (parts.path or "/").startswith("/watch"):
+                    # Prefer a watch URL from prior search; else keep the given deep link / search page.
+                    from_search = apps.first_youtube_watch(self._readable)
+                    if from_search:
+                        target = from_search
+        url, seen, detail = apps.open_website(target, self._owner_text, self._readable)
+        self._readable.add(url)
+        watch_url = apps.first_youtube_watch([url])
+        if seen and watch_url:
+            return ToolResult(
+                f"Opened watch URL in browser",
+                True,
+                f"Done. Opened {url} in the browser ({detail}). Do not claim the video is playing — "
+                "only that this watch page was opened and a browser window was seen.",
+            )
+        if seen:
+            return ToolResult(
+                f"Opened {url}",
+                True,
+                f"Done. Opened {url} in the browser ({detail}). "
+                + (
+                    "This is a search/results page, not a playing video."
+                    if "/results" in url or "/search" in url
+                    else "Report only that the page was opened."
+                ),
+            )
+        return ToolResult(
+            f"Failed to open {url}",
+            False,
+            f"FAILED: tried to open {url} but no browser window was seen ({detail}).",
         )
 
     def _running(self) -> ToolResult:

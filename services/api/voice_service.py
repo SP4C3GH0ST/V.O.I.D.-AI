@@ -54,11 +54,11 @@ RATE = 16_000
 WATCH_EVERY_S = 0.04
 WATCH_WINDOW_S = 3.5
 # Clear owner voiceprint looks before cutting the reply (~160ms at WATCH_EVERY_S).
-OWNER_CUT_LOOKS = 4
+OWNER_CUT_LOOKS = 3
 # Energy barge-in is disabled while speaking; residual echo was cutting mid-sentence.
 ENERGY_CUT_LOOKS = 40
-# Settle so VOID's own echo does not cut, but the owner can still talk over after a beat.
-SPEECH_GRACE_S = 2.5
+# Brief AEC settle only — owner STOP must work near the start of a reply.
+SPEECH_GRACE_S = 0.50
 # If the window that runs a conversation is gone, its microphone does not stay open.
 ABANDONED_S = 10.0
 # A turn that ends this soon after a reply may be the end of that reply, heard late.
@@ -72,17 +72,17 @@ TAIL_S = 1.0
 # Extra beat after TAIL before the next listen, so Whisper never eats the last syllable.
 ROOM_DECAY_S = 0.45
 # The newest part of a window is what decides who is talking now.
-WHO_WINDOW_S = 2.0
+WHO_WINDOW_S = 1.6
 # Below this a sound is certainly V.O.I.D. itself; between here and 0 it is not certain enough to act on.
 CLEARLY_NOT_OWNER = -0.12
-# Owner voiceprint must clear this before a voiceprint cut is allowed.
-OWNER_CUT_MARGIN = 0.20
+# Voiceprint talk-over cut: any positive owner margin (profile threshold already applied).
+OWNER_CUT_MARGIN = 0.0
 # After a question of V.O.I.D.'s own (e.g. "Shall I read it?"), wait this long for a reply.
 ANSWER_S = 10.0
 # Keep this much of the mic buffer when starting the next turn (instant barge-in).
 KEEP_LISTEN_S = 4.0
 # How often to run Whisper during a reply when looking for a stop-word (seconds).
-ASR_BARGE_S = 0.7
+ASR_BARGE_S = 0.35
 # How often to fold confirmed TTS echo into the live VOID voice map.
 OWN_MAP_EVERY_S = 0.25
 # Setup: longer read so pitch + volume range is captured; wait up to two minutes.
@@ -516,56 +516,59 @@ class VoiceService:
                 )
                 if self._profile is not None and voice:
                     margin = await asyncio.to_thread(self._profile.margin, recent)
-                # Always grow VOID's live signature from room echo (never from owner talk-over).
+                # Grow VOID's live signature from confirmed echo only — never during grace (owner STOP).
                 if (
                     voice
                     and now - last_own >= OWN_MAP_EVERY_S
                     and not residual
-                    and (in_grace or (margin is not None and margin <= CLEARLY_NOT_OWNER) or self_hit is True)
+                    and not in_grace
+                    and (margin is not None and margin <= CLEARLY_NOT_OWNER or self_hit is True)
                 ):
                     last_own = now
                     await asyncio.to_thread(self._own.note_echo, recent)
-                # Hard gates: grace, own voice, VOID-like margin, or AEC saying "that's just echo".
-                if in_grace or self_hit is True or not residual:
-                    owner_looks = 0
-                    self._speaker.duck(False)
-                    continue
-                if self._profile is not None and voice:
-                    if margin is not None and margin <= CLEARLY_NOT_OWNER:
-                        owner_looks = 0
-                        self._speaker.duck(False)
-                        continue
-                    owner = margin is not None and margin > OWNER_CUT_MARGIN
-                elif self._profile is None:
-                    # No enrolled voice: never cut on Whisper ghosts — finish the sentence.
-                    owner_looks = 0
-                    self._speaker.duck(False)
-                    continue
-                if owner and self_hit is not True:
-                    owner_looks += 1
-                    if owner_looks >= OWNER_CUT_LOOKS:
-                        found = (max(0.0, len(audio) / RATE - WHO_WINDOW_S), False)
-                else:
-                    owner_looks = 0
-                # Whisper only for an explicit stop-word, and only when the voiceprint already says owner.
-                if found is None and owner and voice and now - last_asr >= ASR_BARGE_S:
+                # Stop-words must work even without a strong voiceprint / residual (short "STOP").
+                if found is None and voice and not in_grace and now - last_asr >= ASR_BARGE_S:
                     last_asr = now
                     heard = await asyncio.to_thread(
                         transcribe_words,
                         recent,
                         settings.asr_root,
                         self._asr_name,
-                        profile=self._profile,
+                        profile=None,  # do not wipe a short STOP clip
                     )
                     hit = interruption(heard, self._speaker.aloud(12))
-                    if hit is not None and hit[1] is True and self_hit is not True:
+                    # Reject only when it is clearly VOID echo and not talk-over.
+                    echo_only = self_hit is True and not residual and (
+                        margin is None or margin <= CLEARLY_NOT_OWNER
+                    )
+                    if hit is not None and hit[1] is True and not echo_only:
                         found = hit
+                if in_grace:
+                    owner_looks = 0
+                    self._speaker.duck(False)
+                    if found is None:
+                        continue
+                elif self._profile is not None and voice:
+                    if margin is not None and margin <= CLEARLY_NOT_OWNER:
+                        owner_looks = 0
+                    else:
+                        owner = margin is not None and margin > OWNER_CUT_MARGIN
+                        # Residual supports talk-over; do not hard-veto when residual is low (loud speaker).
+                        if owner and self_hit is not True:
+                            owner_looks += 1
+                            if found is None and owner_looks >= OWNER_CUT_LOOKS and (residual or owner_looks >= OWNER_CUT_LOOKS + 2):
+                                found = (max(0.0, len(audio) / RATE - WHO_WINDOW_S), False)
+                        else:
+                            owner_looks = 0
+                else:
+                    # No profile: stop-words above still work; no voiceprint cut.
+                    owner_looks = 0
                 loud = owner or (found is not None)
                 ducked = DUCK_LOOKS if loud else max(0, ducked - 1)
                 self._speaker.duck(ducked > 0)
             except Exception:
                 log.exception("could not listen for an interruption")
-                return
+                continue
             if found is None:
                 continue
             start, order = found

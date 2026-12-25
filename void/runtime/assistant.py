@@ -308,9 +308,13 @@ class AssistantRuntime:
             lookup = None
         # `text` can carry VOID's own notes; what a turn may do depends only on the owner's words.
         asked = text if owner_text is None else owner_text
+        from void.runtime.app_intent import requested_app_name
         from void.runtime.file_intent import default_args, requested_file_tools
+        from void.runtime.intent import needs_browser_open, tool_nudge
 
         needed_files = requested_file_tools(asked) if allowed_tools is None else []
+        needed_app = requested_app_name(asked) if allowed_tools is None else None
+        need_browser = bool(allowed_tools is None and needs_browser_open(asked) and not needed_app)
         toolbox = Toolbox(self._workspace, asked, allowed_tools, ops=self._ops)
         step_cap = MAX_STEPS if max_steps is None else max(1, min(int(max_steps), HARD_MAX_STEPS))
         system = system_prompt(datetime.now())
@@ -328,7 +332,17 @@ class AssistantRuntime:
                 "inline previews, full drive paths, and download links in Artifacts. Never claim a file "
                 "exists until the tool succeeds. Never say you cannot preview files in chat.]"
             )
-        from void.runtime.intent import tool_nudge
+        if need_browser:
+            user_text += (
+                "\n\n[VOID: You MUST call `open_website` this turn with a real https URL. For YouTube play/"
+                "watch, open a youtube.com/watch?v=... link (from web_search if needed). Never claim a "
+                "video is open or playing until open_website verifies a browser window.]"
+            )
+        if needed_app:
+            user_text += (
+                f"\n\n[VOID: You MUST call `open_app` with name={needed_app!r} this turn. Never claim the "
+                "app is open until that tool verifies a window was seen.]"
+            )
 
         if nudge := tool_nudge(asked, has_ops=self._ops is not None):
             user_text += nudge
@@ -345,9 +359,14 @@ class AssistantRuntime:
         used_tools: list[str] = []
         arg_retries = 0
         file_nudge = 0
+        browser_nudge = 0
+        app_nudge = 0
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
         planner = lookup or model
         if allowed_tools is None and (plan := await self._plan(planner, messages, toolbox, asked, spoken)):
+            # Open/play YouTube or open an app is a PC task — do not substitute research for launching.
+            if need_browser or needed_app:
+                plan = plan.model_copy(update={"searches": [], "articles": [], "news": []})
             looked_up: list[Message] = []
             async for event in self._look_up(plan, toolbox, looked_up):
                 yield event
@@ -355,13 +374,20 @@ class AssistantRuntime:
             messages.extend(looked_up)
         for step in range(step_cap + 1):
             missing_files = [t for t in needed_files if t not in used_tools]
-            # The last step gets no tools, so a turn always ends in an answer — unless we must still make a file.
-            hold_tools = step < step_cap or (missing_files and file_nudge < 2)
+            missing_browser = need_browser and "open_website" not in used_tools
+            missing_app = bool(needed_app) and "open_app" not in used_tools
+            # The last step gets no tools, so a turn always ends in an answer — unless we must still act.
+            hold_tools = (
+                step < step_cap
+                or (missing_files and file_nudge < 2)
+                or (missing_browser and browser_nudge < 2)
+                or (missing_app and app_nudge < 2)
+            )
             tools = toolbox.specs() if hold_tools else []
             content: list[str] = []
             calls: list[dict[str, Any]] = []
-            # Do not speak fake "I created the file" lines before a required tool has run.
-            hold_speech = bool(missing_files)
+            # Do not speak fake "I opened it" lines before required tools run.
+            hold_speech = bool(missing_files) or bool(missing_browser) or bool(missing_app)
             try:
                 async for part in self._chat(model, messages, tools, reasoning):
                     message = part.get("message") or {}
@@ -393,6 +419,8 @@ class AssistantRuntime:
                 raise
             if not calls:
                 missing_files = [t for t in needed_files if t not in used_tools]
+                missing_browser = need_browser and "open_website" not in used_tools
+                missing_app = bool(needed_app) and "open_app" not in used_tools
                 if missing_files and file_nudge < 1:
                     file_nudge += 1
                     listed = ", ".join(f"`{t}`" for t in missing_files)
@@ -406,6 +434,45 @@ class AssistantRuntime:
                         }
                     )
                     continue
+                if missing_app and app_nudge < 1:
+                    app_nudge += 1
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                f"Call `open_app` now with name={needed_app!r}. Do not describe opening — "
+                                "call the tool."
+                            ),
+                        }
+                    )
+                    continue
+                if missing_browser and browser_nudge < 1:
+                    browser_nudge += 1
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "Call `open_website` now with a real https URL. For YouTube play/watch use a "
+                                "youtube.com/watch?v=... link (web_search first if you need one). Do not "
+                                "describe opening — call the tool."
+                            ),
+                        }
+                    )
+                    continue
+                if missing_app and needed_app:
+                    call_id = uuid4().hex
+                    yield ToolStarted(call_id, "open_app", LABELS.get("open_app", "Opening an app"))
+                    result = await asyncio.to_thread(toolbox.run, "open_app", {"name": needed_app})
+                    yield ToolFinished(call_id, "open_app", result.summary, result.verified, result.detail)
+                    done.append(result.summary)
+                    used_tools.append("open_app")
+                    if result.verified:
+                        line = f"{needed_app} is open."
+                    else:
+                        line = f"Could not open {needed_app} ({result.summary})."
+                    said = [line]
+                    yield Delta(line)
+                    break
                 if missing_files:
                     # Model refused: VOID creates each required file so the owner still gets artifacts.
                     from void.runtime.tool_args import parse_tool_args
@@ -433,6 +500,41 @@ class AssistantRuntime:
                         )
                     said = lines
                     yield Delta("\n".join(lines))
+                    break
+                if missing_browser:
+                    # Model refused: VOID opens a watch URL (or YouTube search) itself.
+                    from void.control import apps as apps_mod
+                    from void.control import search as search_mod
+
+                    query = apps_mod.play_query(asked)
+                    watch = apps_mod.first_youtube_watch(toolbox._readable)
+                    if watch is None:
+                        try:
+                            found = await asyncio.to_thread(
+                                search_mod.web_search, f"{query} site:youtube.com"
+                            )
+                            urls = [
+                                r["url"]
+                                for r in (found.get("results") or [])
+                                if isinstance(r, dict) and r.get("url")
+                            ]
+                            toolbox._readable.update(urls)
+                            watch = apps_mod.first_youtube_watch(urls)
+                        except Exception:
+                            watch = None
+                    target = watch or apps_mod.youtube_search_url(query)
+                    call_id = uuid4().hex
+                    yield ToolStarted(call_id, "open_website", LABELS.get("open_website", "Opening a website"))
+                    result = await asyncio.to_thread(toolbox.run, "open_website", {"url": target})
+                    yield ToolFinished(call_id, "open_website", result.summary, result.verified, result.detail)
+                    done.append(result.summary)
+                    used_tools.append("open_website")
+                    if result.verified:
+                        line = f"Opened {target} in the browser."
+                    else:
+                        line = f"Could not open the browser for that video ({result.summary})."
+                    said = [line]
+                    yield Delta(line)
                     break
                 if hold_speech and content:
                     # No file was required after all path — release held prose.

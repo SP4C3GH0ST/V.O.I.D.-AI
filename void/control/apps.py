@@ -28,7 +28,8 @@ _BROWSER_APPS = {"chrome", "edge", "firefox", "brave", "opera", "browser"}
 # Owner asked for a site/video — Chrome may open even if they did not say "Chrome".
 _BROWSER_TASK = re.compile(
     r"\b(youtube|youtu\.?be|google|browser|website|web\s*page|https?://|www\.|"
-    r"search\s+for|play\s+(a\s+)?(video|song|music)|show\s+me\s+a\s+video)\b",
+    r"search\s+for|play\s+(a\s+)?(video|song|music)|show\s+me\s+a\s+video|"
+    r"any\s+video|don'?t\s+see|do\s+not\s+see|no\s+video|not\s+playing|where\s+is\s+the\s+video)\b",
     re.IGNORECASE,
 )
 # Owner asked to search / play / watch — keep path+query instead of stripping to the homepage.
@@ -109,9 +110,26 @@ def match(wanted: str, names: list[str]) -> str:
 
 
 def _shell_open(target: str) -> None:
+    """Open a shell:AppsFolder id, file, or URL with a normal user environment.
+
+    A stripped env + explorer.exe from the background API process often launches nothing
+    visible. ShellExecute / startfile with the full inherited env is what actually works.
+    """
+    import ctypes
+
+    try:
+        rc = int(ctypes.windll.shell32.ShellExecuteW(None, "open", target, None, None, 1))
+        if rc > 32:
+            return
+    except Exception:
+        pass
+    try:
+        os.startfile(target)  # type: ignore[attr-defined]
+        return
+    except (AttributeError, OSError):
+        pass
     subprocess.Popen(  # noqa: S603
         [_system("explorer.exe"), target],
-        env=_env(),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -139,21 +157,85 @@ def _chrome_exe() -> str | None:
     return None
 
 
-def _open_url(url: str, owner_text: str) -> None:
-    """Default browser, or Chrome when the owner named Chrome."""
+def _want_chrome(owner_text: str) -> bool:
     spoken = words(owner_text)
-    if "chrome" in spoken:
+    return "chrome" in spoken or bool(_BROWSER_TASK.search(owner_text))
+
+
+def _open_url(url: str, owner_text: str) -> str:
+    """Launch a URL. Returns 'chrome' or 'default'. Chrome for named Chrome or browser/video tasks."""
+    if _want_chrome(owner_text):
         chrome = _chrome_exe()
+        if chrome is None and "chrome" in words(owner_text):
+            raise CannotOpen("Google Chrome is not installed")
         if chrome:
+            # Full user env — Chrome needs USERNAME / LOCALAPPDATA / etc.
             subprocess.Popen(  # noqa: S603
                 [chrome, url],
-                env=_env(),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            return
-    _shell_open(url)
+            return "chrome"
+    try:
+        os.startfile(url)  # type: ignore[attr-defined]
+    except (AttributeError, OSError):
+        _shell_open(url)
+    return "default"
+
+
+_BROWSER_PROCS = frozenset({"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe"})
+
+
+def _browser_window_seen(timeout_s: float = 8.0) -> bool:
+    """True when a browser (or YouTube-titled) window is visible."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        for w in list_visible_windows():
+            proc = str(w.get("process") or "").lower()
+            title = str(w.get("title") or "").casefold()
+            if proc in _BROWSER_PROCS or "youtube" in title:
+                return True
+        time.sleep(0.3)
+    return False
+
+
+def first_youtube_watch(urls: list[str] | set[str] | tuple[str, ...]) -> str | None:
+    """First YouTube watch / youtu.be / shorts URL, or None."""
+    for raw in urls:
+        parts = urlsplit(raw.strip())
+        host = (parts.hostname or "").lower()
+        if host in ("youtu.be", "www.youtu.be") and (parts.path or "/").strip("/"):
+            vid = (parts.path or "/").strip("/").split("/")[0]
+            if vid:
+                return f"https://www.youtube.com/watch?v={vid}"
+        if host.endswith("youtube.com"):
+            path = parts.path or "/"
+            if path.startswith("/watch"):
+                return parts.geturl() if parts.scheme == "https" else f"https://www.youtube.com{path}?{parts.query}"
+            if path.startswith("/shorts/"):
+                vid = path.split("/")[2] if len(path.split("/")) > 2 else ""
+                if vid:
+                    return f"https://www.youtube.com/watch?v={vid}"
+            q = parts.query or ""
+            m = re.search(r"(?:^|&)v=([A-Za-z0-9_-]{6,})", q)
+            if m:
+                return f"https://www.youtube.com/watch?v={m.group(1)}"
+    return None
+
+
+def play_query(owner_text: str) -> str:
+    """Search text for a YouTube play ask, with filler stripped."""
+    q = re.sub(
+        r"\b(open|play|watch|show|launch|please|for me|on youtube|in chrome|the browser|"
+        r"a video|any video|the video|videos?|youtube|chrome|google|"
+        r"that you want|i want you to|can you|could you|create a video of)\b",
+        " ",
+        owner_text,
+        flags=re.IGNORECASE,
+    )
+    q = " ".join(q.split())
+    return q or "nature documentary"
 
 
 def _windows() -> set[tuple[str, str]]:
@@ -163,17 +245,27 @@ def _windows() -> set[tuple[str, str]]:
 def _seen(before: set[tuple[str, str]], name: str, timeout_s: float) -> bool:
     """A window that is new, or one that already belonged to the app."""
     core = words(name) - _FILLER or words(name)
+    # Steam → steam / steamwebhelper; Chrome → chrome.
+    proc_bits = {w for w in core if len(w) >= 3}
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         now = _windows()
-        if now - before or any(core <= words(title) for title, _ in now):
+        if now - before:
             return True
+        for title, proc in now:
+            if core <= words(title):
+                return True
+            proc_l = proc.casefold().removesuffix(".exe")
+            if proc_bits and any(bit in proc_l or bit in title.casefold() for bit in proc_bits):
+                return True
         time.sleep(0.3)
     return False
 
 
 def open_app(wanted: str, owner_text: str, timeout_s: float = 12.0) -> tuple[str, bool]:
-    """Start the app. Returns its name, and whether a window of it was seen."""
+    """Start the app. Returns its name, and whether a window of it was seen (and focused)."""
+    from void.control.windows import focus_process, focus_window
+
     apps = installed()
     name = match(wanted, list(apps))
     core = words(name) - _FILLER or words(name)
@@ -183,15 +275,46 @@ def open_app(wanted: str, owner_text: str, timeout_s: float = 12.0) -> tuple[str
         raise CannotOpen(f"{name} was not named in the message, so it was not opened")
     before = _windows()
     _shell_open(f"shell:AppsFolder\\{apps[name]}")
-    return name, _seen(before, name, timeout_s)
+    seen = _seen(before, name, timeout_s)
+    if seen:
+        # Prefer process focus (Steam's title is short; Chrome titles are long).
+        proc_guesses = {
+            "steam": ("steam.exe", "steamwebhelper.exe"),
+            "google chrome": ("chrome.exe",),
+            "chrome": ("chrome.exe",),
+            "spotify": ("spotify.exe",),
+            "discord": ("discord.exe",),
+            "notepad": ("notepad.exe",),
+        }.get(name.casefold(), ())
+        focused = False
+        for proc in proc_guesses:
+            try:
+                focus_process(proc)
+                focused = True
+                break
+            except Exception:
+                continue
+        if not focused:
+            try:
+                focus_window(name.split()[0])
+            except Exception:
+                try:
+                    focus_window(name)
+                except Exception:
+                    pass
+    return name, seen
 
 
 def _host_named(host: str, owner_text: str) -> bool:
     labels = [p for p in host.split(".")[:-1] if p not in ("www", "co", "com", "music")]
     # music.youtube.com → also accept "youtube" + "music" from the owner.
     if host.endswith("youtube.com") or host == "youtu.be":
-        return "youtube" in "".join(_WORD.findall(owner_text.lower())) or "youtu" in "".join(
-            _WORD.findall(owner_text.lower())
+        spoken = "".join(_WORD.findall(owner_text.lower()))
+        return (
+            "youtube" in spoken
+            or "youtu" in spoken
+            or bool(_BROWSER_TASK.search(owner_text))
+            or bool(re.search(r"\b(video|videos)\b", owner_text, re.IGNORECASE))
         )
     if host.endswith("google.com"):
         return "google" in "".join(_WORD.findall(owner_text.lower()))
@@ -213,13 +336,17 @@ def _keep_deep_link(url: str, owner_text: str, known: set[str]) -> bool:
     return False
 
 
-def open_website(url: str, owner_text: str, known: set[str]) -> str:
+def open_website(url: str, owner_text: str, known: set[str]) -> tuple[str, bool, str]:
     """Show a page in the owner's browser.
 
     Full search / watch / music URLs stay intact when the owner asked to search or play, or when the
     URL came from this turn's tools. Otherwise only the site front page opens (so page text cannot
     smuggle a path). The host must be named by the owner or already known this turn.
+
+    Returns (url, window_seen, detail). window_seen is True only when a browser window appeared.
     """
+    from void.control.windows import focus_process
+
     raw = url.strip()
     parts = urlsplit(raw if "://" in raw else f"https://{raw}")
     host = (parts.hostname or "").lower()
@@ -233,8 +360,31 @@ def open_website(url: str, owner_text: str, known: set[str]) -> str:
         target = parts.geturl()
     else:
         target = f"https://{host}/"
-    _open_url(target, owner_text)
-    return target
+    browser = _open_url(target, owner_text)
+    seen = _browser_window_seen(8.0)
+    focused = False
+    if seen:
+        try:
+            if browser == "chrome":
+                focus_process("chrome.exe")
+            else:
+                for proc in ("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe"):
+                    try:
+                        focus_process(proc)
+                        break
+                    except Exception:
+                        continue
+            focused = True
+        except Exception:
+            focused = False
+    detail = f"{target} via {browser}"
+    if not seen:
+        detail += "; no browser window was seen"
+    elif not focused:
+        detail += "; window seen but could not focus"
+    else:
+        detail += "; window focused"
+    return target, seen, detail
 
 
 def youtube_search_url(query: str) -> str:

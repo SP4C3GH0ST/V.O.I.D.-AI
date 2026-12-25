@@ -61,8 +61,8 @@ _ASK = """\
 Do not answer yet. First fill in this form as JSON. Today is {today}.
 request: what I want, in one sentence, and the form or length only if my own words ask for one.{heard}
 articles, searches, news: what to look up so that the answer is correct and current. Leave all three empty for small
-  talk, feelings, creative writing, maths, a task on this PC, or something already answered above. Anything about the
-  real world needs at least one.
+  talk, feelings, creative writing, maths, a task on this PC (including open/play YouTube, open Chrome, open a
+  website), or something already answered above. Anything about the real world needs at least one.
 articles: exact names of encyclopedia articles, for films, books, games, people, places and established subjects. When
   the answer covers several works, name every one of them, in order, each film with its year, for example "Iron Man
   2008 film". At most {articles}: the works I name or whose series I name come first (all four Avengers films, when I

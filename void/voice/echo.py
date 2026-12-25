@@ -28,10 +28,10 @@ _MAX_LATE_S = 1.2
 _SURE = 9.0
 # What is left of an echo is much quieter than what came in. The owner's voice is not.
 # Leftover below this fraction of input while TTS is playing is treated as echo and zeroed.
-_LEFTOVER = 0.10
+_LEFTOVER = 0.08
 # After AEC, residual above this fraction of the mic input means someone else is talking (the owner).
-# Higher = fewer false cuts on leftover echo during long TTS / tool work.
-_OWNER_RESIDUAL = 0.58
+# Tuned near the AEC unit test (~0.30 kept for owner); 0.58 blocked real talk-over with a loud speaker.
+_OWNER_RESIDUAL = 0.28
 
 
 def lateness(near: np.ndarray, far: np.ndarray) -> float | None:
@@ -146,10 +146,13 @@ class EchoPath:
         """True when the mic still has strong speech after echo removal — that is the owner, not TTS.
 
         Works without a voice profile. Pure echo collapses under `_LEFTOVER`; the owner's voice does not.
+        When no playback reference was registered (e.g. SAPI fallback), do not hard-block barge-in.
         """
         with self._lock:
-            if not self._played or self._loud_in < 1e-8:
+            if self._loud_in < 1e-8:
                 return False
+            if not self._played:
+                return True
             return self._loud_out >= _OWNER_RESIDUAL * self._loud_in
 
     def report(self) -> str | None:

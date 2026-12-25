@@ -32,6 +32,6 @@ def test_a_clear_allowed_voice_needs_several_looks_to_cut() -> None:
     assert not should_cut(OWNER_CUT_LOOKS - 1)
     assert should_cut(OWNER_CUT_LOOKS)
     assert OWNER_CUT_LOOKS >= 2
-    assert SPEECH_GRACE_S >= 1.5
-    assert SPEECH_GRACE_S <= 6.0
+    assert SPEECH_GRACE_S >= 0.35
+    assert SPEECH_GRACE_S <= 1.5
     assert OWNER_CUT_LOOKS >= 3

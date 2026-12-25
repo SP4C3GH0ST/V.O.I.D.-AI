@@ -114,7 +114,20 @@ h1, h2, h3 {
 
 .topbar {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  height: 44px; flex: none; padding: 0 16px 0 18px; border-bottom: 1px solid #111; background: #000;
+  flex: none; border-bottom: 1px solid #111; background: #000;
+  /* Align with Electron titleBarOverlay so caption buttons sit on the same black strip. */
+  height: env(titlebar-area-height, 44px);
+  padding: 0 16px 0 env(titlebar-area-x, 18px);
+  width: env(titlebar-area-width, 100%);
+  box-sizing: border-box;
+  -webkit-app-region: drag;
+}
+.topbar .status,
+.topbar button,
+.topbar a,
+.topbar input,
+.topbar select {
+  -webkit-app-region: no-drag;
 }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .brand-icon {

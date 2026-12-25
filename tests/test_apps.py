@@ -25,6 +25,13 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(apps, "installed", lambda: START)
     monkeypatch.setattr(apps, "_shell_open", done.append)
     monkeypatch.setattr(apps, "_seen", lambda *_a: True)
+    monkeypatch.setattr(apps, "_chrome_exe", lambda: None)
+    monkeypatch.setattr(apps, "_browser_window_seen", lambda *_a, **_k: True)
+    monkeypatch.setattr(
+        apps,
+        "_open_url",
+        lambda url, _owner: done.append(url) or "default",
+    )
     return done
 
 
@@ -74,6 +81,24 @@ def test_a_site_opens_only_when_named_and_deep_links_need_search_intent(
 
 def test_agents_cannot_open_anything() -> None:
     assert not {"open_app", "open_website"} & KNOWN_TOOLS
+
+
+def test_play_ask_keeps_watch_url_and_retry_offers_open(tmp_path: Path, opened: list[str]) -> None:
+    watch = "https://www.youtube.com/watch?v=Aw6GkiCvcWs"
+    play = Toolbox(tmp_path, "Play a video on YouTube of elephants from National Geographic")
+    assert play.run("open_website", {"url": watch}).verified
+    assert opened[-1] == watch
+    # Results page is allowed but play prefers a known watch URL from this turn.
+    results = "https://www.youtube.com/results?search_query=elephants"
+    box = Toolbox(tmp_path, "Play any video on YouTube")
+    box._readable.add(watch)
+    assert box.run("open_website", {"url": results}).verified
+    assert opened[-1] == watch
+    # "I don't see any video" still authorizes open_website / focus.
+    retry = Toolbox(tmp_path, "I don't see any video. I don't see any video.")
+    names = {s["function"]["name"] for s in retry.specs()}
+    assert "open_website" in names and "focus_window" in names
+    assert apps.first_youtube_watch([results, watch]) == watch
 
 
 def test_the_start_menu_is_really_read() -> None:

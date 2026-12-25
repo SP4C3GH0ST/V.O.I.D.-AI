@@ -56,9 +56,15 @@ _PC = re.compile(
 )
 _BROWSER = re.compile(
     r"\b(chrome|youtube|youtu\.?be|google\s+search|search\s+(on|for)|play\s+(a\s+)?(video|song|music|track)|"
-    r"youtube\s+music|open\s+(the\s+)?(browser|site|page|link))\b",
+    r"youtube\s+music|open\s+(the\s+)?(browser|site|page|link)|any\s+video|"
+    r"don'?t\s+see|do\s+not\s+see|no\s+video|not\s+playing|where\s+is\s+the\s+video|in\s+chrome)\b",
     re.I,
 )
+
+
+def needs_browser_open(text: str) -> bool:
+    """True when this turn must call open_website (play/open YouTube, Chrome, retry 'no video')."""
+    return bool(_BROWSER.search(text))
 
 
 def run_now(text: str) -> bool:
@@ -127,13 +133,15 @@ def tool_nudge(text: str, *, has_ops: bool) -> str | None:
         )
     if _BROWSER.search(text):
         notes.append(
-            "Browser work is mandatory this turn. Prefer `open_website` with a FULL https URL first — "
-            "YouTube: https://www.youtube.com/results?search_query=... then a youtube.com/watch?v=... link "
-            "from `web_search` results; Music: https://music.youtube.com/search?q=... ; "
+            "Browser work is mandatory this turn: you MUST call `open_website` before answering. "
+            "For play/watch on YouTube: `web_search` for the topic, then `open_website` with a "
+            "https://www.youtube.com/watch?v=... URL from those results (Chrome opens automatically). "
+            "A /results page is not playback. Music: https://music.youtube.com/search?q=... ; "
             "Google: https://www.google.com/search?q=... . Do NOT call `open_app` for Chrome unless they "
-            "said Chrome (default browser is fine). Never retry a refused open_app — switch to open_website. "
-            "Never say the video is playing unless open_website verified that exact URL. If approval is "
-            "required, wait for Allow in chat."
+            "said Chrome. Never retry a refused open_app — switch to open_website. "
+            "Never say a video is playing — only that open_website verified the URL and a browser window. "
+            "If they say they do not see the video, call open_website again and focus_window/Chrome. "
+            "If approval is required, wait for Allow in chat."
         )
     if not notes:
         return None

@@ -103,6 +103,21 @@ def save_screenshot(path: Path) -> tuple[int, int, int]:
     return width, height, path.stat().st_size
 
 
+def _bring_hwnd_forward(hwnd: int) -> bool:
+    """Restore if minimized and try SetForegroundWindow. Returns whether it became foreground."""
+    user32 = ctypes.windll.user32
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    if not user32.SetForegroundWindow(hwnd):
+        foreground = user32.GetForegroundWindow()
+        remote = user32.GetWindowThreadProcessId(foreground, None)
+        current = ctypes.windll.kernel32.GetCurrentThreadId()
+        user32.AttachThreadInput(current, remote, True)
+        user32.SetForegroundWindow(hwnd)
+        user32.AttachThreadInput(current, remote, False)
+    return int(user32.GetForegroundWindow()) == int(hwnd)
+
+
 def focus_window(title_fragment: str) -> str:
     """Bring a visible top-level window whose title contains `title_fragment` to the foreground.
 
@@ -146,17 +161,48 @@ def focus_window(title_fragment: str) -> str:
     user32.EnumWindows(callback_type(visit), 0)
     if hwnd is None:
         raise WindowsToolError(f"could not locate window handle for {target_title!r}")
-    # Restore if minimized, then set foreground.
-    if user32.IsIconic(hwnd):
-        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-    if not user32.SetForegroundWindow(hwnd):
-        # Fallback: attach thread input then retry.
-        foreground = user32.GetForegroundWindow()
-        remote = user32.GetWindowThreadProcessId(foreground, None)
-        current = ctypes.windll.kernel32.GetCurrentThreadId()
-        user32.AttachThreadInput(current, remote, True)
-        user32.SetForegroundWindow(hwnd)
-        user32.AttachThreadInput(current, remote, False)
+    _bring_hwnd_forward(hwnd)
+    return target_title
+
+
+def focus_process(image_name: str) -> str:
+    """Bring a visible window owned by `image_name` (e.g. chrome.exe) to the foreground.
+
+    Prefers a title containing YouTube when several windows match. Returns the matched title.
+    """
+    wanted = image_name.strip().casefold()
+    if not wanted.endswith(".exe"):
+        wanted = f"{wanted}.exe"
+    matches = [w for w in list_visible_windows() if str(w.get("process") or "").casefold() == wanted]
+    if not matches:
+        raise WindowsToolError(f"no open window for process {image_name!r}")
+    matches.sort(key=lambda w: (0 if "youtube" in str(w["title"]).casefold() else 1, len(str(w["title"]))))
+    target_title = str(matches[0]["title"])
+    target_pid = int(matches[0]["pid"])
+    hwnd = None
+    user32 = ctypes.windll.user32
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def visit(handle: int, _lparam: int) -> bool:
+        nonlocal hwnd
+        if not user32.IsWindowVisible(handle):
+            return True
+        length = user32.GetWindowTextLengthW(handle)
+        if length <= 0:
+            return True
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(handle, buffer, length + 1)
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+        if pid.value == target_pid and buffer.value == target_title:
+            hwnd = handle
+            return False
+        return True
+
+    user32.EnumWindows(callback_type(visit), 0)
+    if hwnd is None:
+        raise WindowsToolError(f"could not locate window handle for {target_title!r}")
+    _bring_hwnd_forward(hwnd)
     return target_title
 
 

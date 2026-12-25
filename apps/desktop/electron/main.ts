@@ -5,6 +5,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   screen,
   session,
   shell,
@@ -49,6 +50,8 @@ import {
 if (process.platform === "win32") {
   app.setAppUserModelId("VOID.Desktop");
 }
+// Keep the OS caption / title bar on the same pure black as the app shell.
+nativeTheme.themeSource = "dark";
 app.setName("V.O.I.D.");
 
 // The token arrives from scripts/dev.ps1 and is removed from the environment so no child process inherits it.
@@ -430,10 +433,21 @@ function createWindow(): BrowserWindow {
     height: 860,
     minWidth: 900,
     minHeight: 600,
-    backgroundColor: "#05070a",
+    backgroundColor: "#000000",
     title: "V.O.I.D.",
     icon: path.join(assets, process.platform === "win32" ? "void.ico" : "icon.png"),
     show: false,
+    // Hide the default chrome strip; Windows draws black min/max/close over the app topbar.
+    titleBarStyle: "hidden",
+    ...(process.platform === "win32"
+      ? {
+          titleBarOverlay: {
+            color: "#000000",
+            symbolColor: "#ececec",
+            height: 44,
+          },
+        }
+      : {}),
     webPreferences: WEB_PREFERENCES,
   });
   window.once("ready-to-show", () => window.show());

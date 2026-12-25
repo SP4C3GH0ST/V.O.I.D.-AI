@@ -13,8 +13,8 @@ import numpy as np
 from void.voice.voiceprint import MIN_VOICE_S, RATE, speech_only, voiceprint
 
 _LONGEST_S = 4.0
-# How close to the live VOID print counts as "that's me" (looser = fewer self-cuts).
-_SELF_SIM = 0.36
+# How close to the live VOID print counts as "that's me" (stricter = fewer owner STOPs vetoed).
+_SELF_SIM = 0.50
 # Prefer VOID over owner by at least this much when both prints exist.
 _SELF_MARGIN = 0.03
 
@@ -72,10 +72,11 @@ class OwnMap:
         to_own = float(found @ self._print)
         if owner is not None:
             to_owner = float(found @ owner)
+            # Owner wins ties — never treat the enrolled voice as VOID.
+            if to_owner >= to_own:
+                return False
             if to_own - to_owner >= _SELF_MARGIN:
                 return True
-            if to_owner - to_own >= _SELF_MARGIN:
-                return False
         if to_own >= _SELF_SIM:
             return True
         return False

@@ -78,10 +78,13 @@ def keep_owner(audio: np.ndarray, profile: Any) -> np.ndarray:
         try:
             margin = profile.margin(chunk)
         except Exception:
-            # Ambiguous short chunks stay out — better silence than another self-reply.
+            # Too short to score (e.g. "Stop") — keep; whole-turn ID still applies.
+            kept.append(chunk)
             continue
         # Positive margin only: soft-negative was VOID echo leaking through as "yeah" / "sorry".
-        if margin is not None and margin > 0.0:
+        if margin is None:
+            kept.append(chunk)
+        elif margin > 0.0:
             kept.append(chunk)
     if not kept:
         return np.zeros(0, dtype=np.float32)
