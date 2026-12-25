@@ -2,11 +2,10 @@ import { AudioLines, Ear, Mic, PhoneOff } from "lucide-react";
 import type { TalkPhase } from "./useTalk";
 
 const TEXT: Record<Exclude<TalkPhase, "off">, { title: string; hint: string }> = {
-  listening: { title: "Listening", hint: "Just talk. I answer when you pause." },
-  working: { title: "Thinking", hint: "Microphone on. Keep talking to add something." },
-  speaking: { title: "Speaking", hint: "Microphone on. Talk over me to interrupt." },
+  listening: { title: "LISTENING", hint: "Speak freely. I answer when you pause." },
+  working: { title: "PROCESSING", hint: "Mic live. Keep talking to add more." },
+  speaking: { title: "TRANSMITTING", hint: "Mic live. Talk over me to interrupt." },
 };
-const ONE_WAY = "Not listening while I talk. Voice setup in Settings changes that.";
 const CAPTION_CHARS = 170;
 
 /** The end of a long text, from the start of a word. */
@@ -20,8 +19,8 @@ interface Props {
   phase: TalkPhase;
   /** Why a conversation cannot start now, if it cannot. */
   blocked: string | null;
-  /** V.O.I.D. knows the owner's voice, so it can be interrupted by talking. */
-  duplex: boolean;
+  /** Kept for callers; interrupt-by-talk always works via echo residual now. */
+  duplex?: boolean;
   said: string;
   reply: string;
   onStart: () => void;
@@ -29,13 +28,13 @@ interface Props {
   onEnd: () => void;
 }
 
-/** One-to-one voice conversation, over the 3D view. Everything said is also in the chat. */
-export function TalkPanel({ phase, blocked, duplex, said, reply, onStart, onInterrupt, onEnd }: Props) {
+/** One-to-one voice conversation over the 3D view — cyberpunk captions + controls. */
+export function TalkPanel({ phase, blocked, said, reply, onStart, onInterrupt, onEnd }: Props) {
   if (phase === "off") {
     return (
       <div className="talk-panel">
         <button type="button" className="talk-start" aria-label="Start voice conversation" disabled={blocked !== null} onClick={onStart}>
-          <Mic size={18} aria-hidden /> Start conversation
+          <Mic size={18} aria-hidden /> Initiate link
         </button>
         {blocked && <span className="muted">{blocked}</span>}
       </div>
@@ -43,18 +42,28 @@ export function TalkPanel({ phase, blocked, duplex, said, reply, onStart, onInte
   }
   const Icon = phase === "speaking" ? AudioLines : phase === "working" ? Ear : Mic;
   return (
-    <div className={`talk-panel on ${phase}`} data-testid="talk-panel" data-phase={phase}>
+    <div className={`talk-panel on cyber ${phase}`} data-testid="talk-panel" data-phase={phase}>
       <div className="talk-captions">
-        {said && <p className="said">{tail(said)}</p>}
-        {reply && <p className="reply">{tail(reply)}</p>}
+        {said && (
+          <div className="talk-caption said">
+            <span className="talk-tag">YOU // IN</span>
+            <p>{tail(said)}</p>
+          </div>
+        )}
+        {reply && (
+          <div className="talk-caption reply">
+            <span className="talk-tag">VOID // OUT</span>
+            <p>{tail(reply)}</p>
+          </div>
+        )}
       </div>
       <div className="talk-row">
-        <span className="talk-icon">
-          <Icon size={18} aria-hidden />
+        <span className="talk-icon" aria-hidden>
+          <Icon size={18} />
         </span>
         <div className="talk-text" role="status">
           <strong>{TEXT[phase].title}</strong>
-          <span className="muted">{phase === "speaking" && !duplex ? ONE_WAY : TEXT[phase].hint}</span>
+          <span className="muted">{TEXT[phase].hint}</span>
         </div>
         {phase !== "listening" && (
           <button type="button" className="ghost small" onClick={onInterrupt}>

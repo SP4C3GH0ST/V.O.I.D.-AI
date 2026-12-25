@@ -1,16 +1,18 @@
 import { Check, Loader, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ToolStep } from "../chat";
-import { ArtifactCard, OpenButton } from "./Artifact";
+import { OpenButton } from "./Artifact";
 
 export { OpenButton };
 
-/** What V.O.I.D. did for this reply: live progress, the files it made, screenshots and web sources. */
+/** Live worker log in the message. File artifacts live in the Artifacts tile — never auto-opened. */
 export function ToolSteps({ steps, active }: { steps: readonly ToolStep[]; active: boolean }) {
   const sources = new Map(steps.flatMap((s) => s.sources.map((x) => [x.url, x.title] as const)));
+  const shots = steps.filter((s) => s.file && s.image);
   return (
     <div className="steps">
-      <ul className="step-list" aria-label="Steps">
+      <p className="steps-label muted">Worker log</p>
+      <ul className="step-list" aria-label="Worker log">
         {steps.map((s) => {
           const running = s.state === "running" && active;
           return (
@@ -21,11 +23,9 @@ export function ToolSteps({ steps, active }: { steps: readonly ToolStep[]; activ
           );
         })}
       </ul>
-      {steps.map((s) =>
-        s.file && (s.image ? <Shot key={s.id} step={s} /> : (
-          <ArtifactCard key={s.id} path={s.file.path} location={s.file.location} name={s.file.name} expanded />
-        )),
-      )}
+      {shots.map((s) => (
+        <Shot key={s.id} step={s} />
+      ))}
       {sources.size > 0 && !active && (
         <details className="sources">
           <summary>

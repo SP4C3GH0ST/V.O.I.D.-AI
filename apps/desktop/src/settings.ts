@@ -18,11 +18,11 @@ export const DEFAULT_APPEARANCE: Appearance = {
   motion: "system",
   fps: 30,
   lowPowerDuringRuns: true,
-  palette: "cyan",
+  palette: "amber",
   intensity: 0.8,
 };
 
-const KEY = "void.appearance.v1";
+const KEY = "void.appearance.v2";
 
 export function parseAppearance(raw: string | null): Appearance {
   if (!raw) return DEFAULT_APPEARANCE;

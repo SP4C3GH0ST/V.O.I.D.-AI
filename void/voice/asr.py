@@ -27,24 +27,32 @@ if TYPE_CHECKING:
 
 TARGET_RATE = 16_000
 # Long requests (research, dictation) need more than a minute; 60s was cutting people off.
-MAX_RECORD_S = 180
+MAX_RECORD_S = 300
 # Natural mid-sentence pauses in long paragraphs need a real gap.
-END_SILENCE_S = 1.8
-NO_SPEECH_S = 20.0
-_POLL_S = 0.05
-_WINDOW_S = 10
+# Long enough that a mid-sentence breath does not end the turn.
+END_SILENCE_S = 3.8
+NO_SPEECH_S = 30.0
+_POLL_S = 0.04
 # If sound is still in the last this many seconds, the turn is not over.
-_STILL_TALKING_S = 0.55
-_STILL_RMS = 0.004
+_STILL_TALKING_S = 0.95
+_STILL_RMS = 0.0025
 # Given noise, Whisper writes a stock phrase such as "Thank you." It hardly believes the first word itself (3%,
 # against 85% for a real one, measured 2026-12-24), so a short text with such a word was never said.
 _SHORT_WORDS = 4
-_UNBELIEVED = 0.08
-_PROMPT = (
-    "Void assistant voice commands and dictation in English. "
-    "Stop. Wait. Enough. Quiet. Pause. Cancel. Hold on. "
-    "Please research, create a file, write a report, open the project."
+_UNBELIEVED = 0.1
+_BASE_PROMPT = (
+    "Hey VOID. Clear conversational English for a desktop assistant named VOID. "
+    "Hi. How are you? I like you. Thank you. Stop. Wait. Enough. Cancel. Hold on. "
+    "Open Microsoft Word. Write about computers and PCs. Create a project. Propose agents. "
+    "Make a spreadsheet. Show it in the folder. Research Formula 1 and MotoGP. "
+    "Remember that. Search the news. Run the next step."
 )
+
+
+def _prompt() -> str:
+    from void.voice.lexicon import prompt_addon
+
+    return _BASE_PROMPT + prompt_addon()
 
 Heard = tuple[str, float, float, float]
 """Word, start and end in seconds, and how sure the recognizer is of it."""
@@ -120,26 +128,28 @@ def resample_to_16k(samples: np.ndarray, sample_rate: int) -> np.ndarray:
 
 
 def _transcribe(root: Path, name: str, audio: np.ndarray, beam_size: int) -> tuple[list[Heard], str]:
+    # Long dictation keeps sentence context; short clips stay independent so echo does not poison them.
+    long = len(audio) >= 10 * TARGET_RATE
     segments, _info = _load_model(root, name).transcribe(
         audio,
         beam_size=beam_size,
         best_of=beam_size,
-        temperature=(0.0, 0.2, 0.4),
+        temperature=(0.0, 0.2, 0.4) if long else (0.0, 0.2),
         vad_filter=True,
         vad_parameters={
-            "min_silence_duration_ms": 280,
-            "min_speech_duration_ms": 80,
-            "speech_pad_ms": 400,
-            "threshold": 0.35,
+            "min_silence_duration_ms": 240,
+            "min_speech_duration_ms": 50,
+            "speech_pad_ms": 720,
+            "threshold": 0.2,
         },
         word_timestamps=True,
         language="en",
-        initial_prompt=_PROMPT,
-        condition_on_previous_text=False,
-        # Quiet / low-pitch speech was dropped as "no speech" at 0.45+.
-        no_speech_threshold=0.28,
-        compression_ratio_threshold=2.8,
-        log_prob_threshold=-1.2,
+        initial_prompt=_prompt(),
+        condition_on_previous_text=long,
+        # Quiet / low / high pitch was dropped as "no speech" at higher thresholds.
+        no_speech_threshold=0.12,
+        compression_ratio_threshold=2.45,
+        log_prob_threshold=-1.25,
     )
     kept = list(segments)
     words = [
@@ -170,7 +180,8 @@ def transcribe_samples(
         return ""
 
     def run() -> str:
-        words, text = _transcribe(root, name, audio, beam_size=8)
+        # Stronger beam for final turns — catch every word of a long dictation.
+        words, text = _transcribe(root, name, audio, beam_size=12)
         return text if believable(words) else ""
 
     return _worker.submit(run).result()
@@ -187,7 +198,7 @@ def transcribe_words(
         return []
 
     def run() -> list[tuple[str, float, float]]:
-        words, _text = _transcribe(root, name, cleaned, beam_size=5)
+        words, _text = _transcribe(root, name, cleaned, beam_size=8)
         return [(w, start, end) for w, start, end, _p in words] if believable(words) else []
 
     return _worker.submit(run).result()
@@ -207,22 +218,39 @@ def voice_in(audio: np.ndarray) -> bool:
     if float(np.sqrt(np.mean(np.asarray(audio, dtype=np.float32) ** 2))) >= _STILL_RMS:
         return True
     return bool(
-        get_speech_timestamps(audio, VadOptions(min_speech_duration_ms=40, speech_pad_ms=0, threshold=0.25))
+        get_speech_timestamps(audio, VadOptions(min_speech_duration_ms=40, speech_pad_ms=0, threshold=0.22))
     )
 
 
 def needed_silence_s(audio_len: int, base: float = END_SILENCE_S) -> float:
     """Longer utterances get a longer pause before the turn ends, so thinking time is not cut short."""
     secs = audio_len / TARGET_RATE
-    if secs >= 60:
-        return max(base, 2.6)
-    if secs >= 30:
-        return max(base, 2.3)
-    if secs >= 12:
-        return max(base, 2.0)
-    if secs >= 5:
-        return max(base, 1.9)
+    if secs >= 90:
+        return max(base, 4.6)
+    if secs >= 45:
+        return max(base, 4.2)
+    if secs >= 20:
+        return max(base, 4.0)
+    if secs >= 8:
+        return max(base, 3.8)
     return base
+
+
+def _buffer_has_speech(audio: np.ndarray, *, lookback_s: float = 4.0) -> bool:
+    """Whether the mic buffer already holds speech (e.g. a barge-in before listen resumed)."""
+    if len(audio) < TARGET_RATE // 4:
+        return False
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    window = audio[-int(lookback_s * TARGET_RATE) :]
+    if voice_in(window[-int(_STILL_TALKING_S * TARGET_RATE) :]) if len(window) >= TARGET_RATE // 10 else False:
+        return True
+    if len(window) < TARGET_RATE // 2:
+        return False
+    options = VadOptions(
+        min_speech_duration_ms=40, min_silence_duration_ms=160, speech_pad_ms=200, threshold=0.2
+    )
+    return bool(get_speech_timestamps(window, options))
 
 
 def wait_for_turn(
@@ -232,27 +260,47 @@ def wait_for_turn(
     no_speech_s: float = NO_SPEECH_S,
     end_silence_s: float = END_SILENCE_S,
     poll_s: float = _POLL_S,
+    seed_heard: bool = False,
 ) -> bool:
-    """Wait until the owner has spoken and then paused. False when cancelled or nothing was said."""
+    """Wait until the owner has spoken and then paused. False when cancelled or nothing was said.
+
+    Silence is counted in wall-clock (or audio growth when poll_s is 0 in tests). Relying only on VAD
+    end-timestamps ended long turns early whenever Whisper's VAD briefly missed quiet speech.
+
+    `seed_heard` is for barge-in: speech is already in the buffer, so do not wait for a fresh utterance —
+    only for the owner to finish and pause.
+    """
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
     options = VadOptions(
-        min_speech_duration_ms=50, min_silence_duration_ms=200, speech_pad_ms=120, threshold=0.25
+        min_speech_duration_ms=40, min_silence_duration_ms=160, speech_pad_ms=200, threshold=0.2
     )
-    heard = False
+    # Seed from the existing buffer so a cut-in that already ended is not treated as "nothing said".
+    opening = snapshot()
+    heard = seed_heard or _buffer_has_speech(opening)
+    silence_s = 0.0
+    prev_len = len(opening)
+    # Only the recent second decides "still talking". A long window would keep old speech
+    # visible to VAD and never start the end-of-turn silence clock.
+    recent_s = 1.2
     while not cancel.wait(poll_s):
         audio = snapshot()
-        window = audio[-_WINDOW_S * TARGET_RATE :]
-        speech = get_speech_timestamps(window, options) if len(window) >= TARGET_RATE // 2 else []
-        # Quiet speech may miss VAD; energy in the live window still counts as hearing someone.
-        energy = float(np.sqrt(np.mean(window.astype(np.float32) ** 2))) if len(window) else 0.0
-        if speech or energy >= _STILL_RMS:
-            heard = True
-        quiet = len(window) - (speech[-1]["end"] if speech else 0)
-        need = needed_silence_s(len(audio), end_silence_s)
+        grew = max(0, len(audio) - prev_len) / TARGET_RATE
+        prev_len = len(audio)
+        step = poll_s if poll_s > 0 else max(grew, 0.04)
+        recent = audio[-int(recent_s * TARGET_RATE) :]
+        speech = get_speech_timestamps(recent, options) if len(recent) >= TARGET_RATE // 2 else []
+        energy = float(np.sqrt(np.mean(recent.astype(np.float32) ** 2))) if len(recent) else 0.0
         tail = audio[-int(_STILL_TALKING_S * TARGET_RATE) :]
         still = voice_in(tail) if len(tail) >= TARGET_RATE // 10 else False
-        if heard and not still and quiet >= need * TARGET_RATE:
+        active = bool(speech) or still or energy >= _STILL_RMS
+        if active:
+            heard = True
+            silence_s = 0.0
+        elif heard:
+            silence_s += step
+        need = needed_silence_s(len(audio), end_silence_s)
+        if heard and silence_s >= need:
             return True
         if len(audio) >= (MAX_RECORD_S if heard else no_speech_s) * TARGET_RATE:
             return heard

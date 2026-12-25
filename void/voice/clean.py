@@ -11,12 +11,12 @@ import numpy as np
 
 from void.voice.voiceprint import RATE, speech_only
 
-# Soft speech / low pitch often sits under the old 0.005 floor and was zeroed.
-_GATE = 0.0015
-_HP_HZ = 70.0
+# Soft / low-pitch speech sits under higher floors and was zeroed — keep deep voices.
+_GATE = 0.0009
+_HP_HZ = 50.0
 # Bring quiet talk up to a usable level without clipping loud talk.
-_TARGET_RMS = 0.12
-_MAX_GAIN = 24.0
+_TARGET_RMS = 0.14
+_MAX_GAIN = 28.0
 
 
 def high_pass(audio: np.ndarray) -> np.ndarray:
@@ -63,16 +63,54 @@ def level(audio: np.ndarray) -> np.ndarray:
     return x
 
 
+def keep_owner(audio: np.ndarray, profile: Any) -> np.ndarray:
+    """Keep only spans that sound like an allowed person. VOID's own TTS must never reach Whisper."""
+    from void.voice.voiceprint import speech_spans
+
+    if profile is None or len(audio) == 0:
+        return audio
+    spans = speech_spans(audio)
+    if not spans:
+        return audio
+    kept: list[np.ndarray] = []
+    for start, end in spans:
+        chunk = audio[start:end]
+        try:
+            margin = profile.margin(chunk)
+        except Exception:
+            # Ambiguous short chunks stay out — better silence than another self-reply.
+            continue
+        # Positive margin only: soft-negative was VOID echo leaking through as "yeah" / "sorry".
+        if margin is not None and margin > 0.0:
+            kept.append(chunk)
+    if not kept:
+        return np.zeros(0, dtype=np.float32)
+    return np.concatenate(kept)
+
+
 def prepare(audio: np.ndarray, profile: Any = None) -> np.ndarray:
-    """Speech cleaned for recognition. Soft voices that VAD misses still get a boosted pass."""
-    del profile
+    """Speech cleaned for recognition. Soft / low / high pitch all get a boosted pass."""
     if len(audio) == 0:
         return audio.astype(np.float32, copy=False)
-    speech = speech_only(audio)
+    raw = np.asarray(audio, dtype=np.float32)
+    # With a profile: never fall back to raw echo. Empty means "that was VOID / noise — ignore".
+    if profile is not None:
+        source = keep_owner(raw, profile)
+        if len(source) < RATE // 4:
+            return np.zeros(0, dtype=np.float32)
+    else:
+        source = raw
+    speech = speech_only(source)
     if len(speech) < RATE // 5:
-        # Quiet / low-pitch talk often fails Silero; keep the whole clip and boost it.
-        speech = np.asarray(audio, dtype=np.float32)
+        # Quiet / low-pitch talk often fails Silero; keep the whole clip and boost it —
+        # but not pure hiss that was never speech.
+        if float(np.sqrt(np.mean(np.asarray(source, dtype=np.float32) ** 2))) < _GATE:
+            return np.zeros(0, dtype=np.float32)
+        speech = np.asarray(source, dtype=np.float32)
     cleaned = level(gate(high_pass(speech)))
     if float(np.sqrt(np.mean(cleaned * cleaned))) < _GATE:
-        return np.zeros(0, dtype=np.float32)
+        # Last resort: level the raw clip without gating (deep quiet voices).
+        cleaned = level(high_pass(source))
+        if float(np.sqrt(np.mean(cleaned * cleaned))) < _GATE:
+            return np.zeros(0, dtype=np.float32)
     return cleaned

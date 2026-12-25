@@ -4,27 +4,27 @@ A personal assistant that runs on one Windows PC: chat and voice, a 3D brain or 
 
 ## Where the project stands
 
-**Phases 0 to 6 are pushed. Phase 7 is next.** Last updated 24 December 2026.
+**Phases 0 to 7 are pushed. Phase 8 is next.** Last updated 25 December 2026.
 
 | Phase | What it adds | Status |
 |---|---|---|
 | 0 | Research, compatibility tests, first decisions | Done, approved |
 | 1 | Desktop chat with a local model, API, database, permissions | Done, approved |
 | 2 | 3D brain, main screens, orb | Done, approved |
-| 3 | Voice, web, files, screenshots, approvals | Done, approved; extended since |
+| 3 | Voice, web, files, screenshots, approvals | Done, approved; extended (owner voice, browser URLs, honesty) |
 | 4 | Memory and model routing | Built and pushed; owner review open |
 | 5 | Specialist agents | Built and pushed; owner review open |
 | 6 | Background projects and schedules | Built and pushed; **gate not fully passed**, owner review open |
-| 7 | New tools made and tested in a sandbox, learned skills | **Not started; next** |
-| 8 | Phone access, installer, hardening | Not started |
+| 7 | Tool factory, Docker sandbox, learned skills, evaluator | Built and pushed; owner review open |
+| 8 | Phone access, installer, hardening | **Not started; next** |
 | 9 | Polished avatar (optional) | Not started as a phase; an early talking face exists |
 
-What each gate requires, and which tests passed, are partial or were not run: [`docs/ROADMAP.md`](docs/ROADMAP.md). What changed and when: [`docs/PROGRESS.md`](docs/PROGRESS.md).
+What each gate requires, and which tests passed, are partial or were not run: [`docs/ROADMAP.md`](docs/ROADMAP.md). What changed and when: [`docs/PROGRESS.md`](docs/PROGRESS.md). Hardening on 25 Dec 2026: [`docs/acceptance/hardening-2026-12-25.md`](docs/acceptance/hardening-2026-12-25.md).
 
 ## What it does today
 
-- **Talk or type.** Conversations with an open microphone. V.O.I.D. does not listen while it speaks, until you teach it your voice (Settings, "Know my voice"); after that you can interrupt by talking.
-- **Do things.** Makes spreadsheets, documents and notes and opens them, takes screenshots, opens installed apps and websites the owner named, lists what is running.
+- **Talk or type.** Conversations with an open microphone. Teach your voice in Settings ("Know my voice") so only you are heard; you can interrupt with a clear talk-over or by saying stop.
+- **Do things.** Makes spreadsheets, documents and notes and opens them, takes screenshots, opens installed apps and **full** website URLs (YouTube search/watch, Google, Music) when you ask, lists what is running. It must not claim success without a verified tool result.
 - **Look things up.** Reads Wikipedia, news and web pages before answering factual questions, and shows its sources.
 - **Step aside.** While a game or editor needs the graphics card, the large model leaves it and `qwen3:8b` answers when spoken to.
 - **Keep notifications private.** Says which app has a message. Who it is from and what it says is read only after a yes.

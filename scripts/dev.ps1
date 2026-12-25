@@ -28,7 +28,7 @@ if (Test-Path $pidFile) {
             Stop-Process -Id $p -Force -ErrorAction SilentlyContinue
         }
     }
-    Remove-Item $pidFile
+    Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
 }
 if (Test-PortListening 8765) { throw 'Port 8765 is in use. Is V.O.I.D. already running?' }
 
@@ -39,6 +39,7 @@ if (-not $Fixture) {
     Write-Step 'Ollama'
     if (-not (Start-OllamaIfNeeded)) { throw 'Ollama is not reachable on 127.0.0.1:11434.' }
     Write-Ok 'ollama reachable on 127.0.0.1:11434'
+    # Kick Gemma off before migrations so USB load overlaps with schema work.
     Start-ModelWarmup
 }
 $env:VOID_DB_PASSWORD = Get-VoidSecret 'db-password'
@@ -74,9 +75,9 @@ try {
     Write-Ok "listening on $apiUrl (pid $($api.Id))"
 
     Write-Step 'Desktop'
-    $electron = Join-Path $script:Root 'node_modules\electron\dist\electron.exe'
+    $voidExe = Get-VoidDesktopExe
     $env:VOID_API_URL = $apiUrl
-    $desktop = Start-Process -PassThru -FilePath $electron -ArgumentList "`"$(Join-Path $script:Root 'apps\desktop')`""
+    $desktop = Start-Process -PassThru -FilePath $voidExe -ArgumentList "`"$(Join-Path $script:Root 'apps\desktop')`""
     Remove-Item Env:VOID_API_TOKEN, Env:VOID_API_URL
     @{ api = $api.Id; desktop = $desktop.Id; started = (Get-Date).ToString('o') } | ConvertTo-Json | Set-Content $pidFile
     Write-Ok "window open (pid $($desktop.Id)). Close it to stop V.O.I.D."

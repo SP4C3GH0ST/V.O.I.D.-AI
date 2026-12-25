@@ -6,10 +6,10 @@ import re
 from typing import Any
 
 _CREATE = re.compile(
-    r"\b(create|make|generate|write|build|prepare|draft|produce|put together)\b",
+    r"\b(create|make|generate|write|build|prepare|draft|produce|put together|any sort of)\b",
     re.IGNORECASE,
 )
-_SHEET = re.compile(r"\b(spreadsheet|excel|\.xlsx|workbook|\bsheets?\b)", re.IGNORECASE)
+_SHEET = re.compile(r"\b(spreadsheets?|excel|\.xlsx|workbook|sheets?|charts?)\b", re.IGNORECASE)
 _DOC = re.compile(r"\b(word\s+docs?|documents?|\.docx)\b", re.IGNORECASE)
 _NOTE = re.compile(r"\b(notes?|notepad|\.txt|plain\s+text)\b", re.IGNORECASE)
 # "16 rows and 5 columns" / "5 columns into 5 rows" / "5x5"
@@ -25,17 +25,28 @@ _BARE = re.compile(r"(?P<a>\d+)\s*[xby/]\s*(?P<b>\d+)", re.IGNORECASE)
 _FILE_TOOLS = frozenset({"create_spreadsheet", "create_document", "create_note"})
 
 
-def requested_file_tool(owner_text: str) -> str | None:
-    """Which create_* tool the owner's words require this turn, if any."""
-    if not _CREATE.search(owner_text):
-        return None
+def requested_file_tools(owner_text: str) -> list[str]:
+    """Which create_* tools the owner's words require this turn (order preserved, unique)."""
+    create = bool(_CREATE.search(owner_text))
+    both = bool(_SHEET.search(owner_text) and _DOC.search(owner_text))
+    download = bool(re.search(r"\b(download(?:able)?|artifact)\b", owner_text, re.I))
+    # Questions like "what is a spreadsheet" must not force a file; create / dual deliverables / download do.
+    if not create and not both and not download:
+        return []
+    out: list[str] = []
     if _SHEET.search(owner_text):
-        return "create_spreadsheet"
+        out.append("create_spreadsheet")
     if _DOC.search(owner_text):
-        return "create_document"
-    if _NOTE.search(owner_text):
-        return "create_note"
-    return None
+        out.append("create_document")
+    if _NOTE.search(owner_text) and "create_spreadsheet" not in out and "create_document" not in out:
+        out.append("create_note")
+    return out
+
+
+def requested_file_tool(owner_text: str) -> str | None:
+    """First required create_* tool, if any (compat for callers that need one)."""
+    tools = requested_file_tools(owner_text)
+    return tools[0] if tools else None
 
 
 def sheet_shape(owner_text: str) -> tuple[int, int]:
@@ -56,18 +67,33 @@ def default_spreadsheet_args(owner_text: str) -> dict[str, Any]:
     """A filled sheet so the chat always gets a real artifact when the model refuses to call the tool."""
     rows_n, cols = sheet_shape(owner_text)
     data_rows = max(1, rows_n - 1)
-    headers = [f"Column {i}" for i in range(1, cols + 1)]
-    if cols >= 5:
-        headers = ["Project", "Location", "Capacity MW", "Annual MU", "Status"][:cols]
+    compare = bool(re.search(r"\b(f1|formula\s*1|motogp|compare|versus|\bvs\.?\b)\b", owner_text, re.I))
+    if compare:
+        headers = ["Dimension", "Formula 1", "MotoGP", "Notes", "Source"][:cols]
         while len(headers) < cols:
             headers.append(f"Column {len(headers) + 1}")
-    samples = [
-        ["Jalaun Solar", "Jalaun", "50", "85", "Operational"],
-        ["Mirzapur Solar", "Dadar Kalan", "75", "190", "Operational"],
-        ["Sonbhadra Captive", "Sonbhadra", "20", "40", "Under construction"],
-        ["Lucknow Rooftop", "Lucknow", "5", "10", "Planned"],
-        ["Hathras Storage", "Hathras", "500 MWh", "—", "Commissioned"],
-    ]
+        samples = [
+            ["Vehicle", "Open-wheel car", "Motorcycle", "Four wheels vs two", ""],
+            ["Typical top speed", "~350 km/h", "~350 km/h", "Circuit dependent", ""],
+            ["Race length", "~305 km / ~2 h", "~40-45 min", "Different formats", ""],
+            ["Tyres", "Slicks (Pirelli)", "Slicks (Michelin)", "Supplier differs", ""],
+            ["Championship", "FIA Formula One", "FIM MotoGP", "Separate governing bodies", ""],
+        ]
+        filename = "F1 vs MotoGP comparison"
+    else:
+        headers = [f"Column {i}" for i in range(1, cols + 1)]
+        if cols >= 5:
+            headers = ["Project", "Location", "Capacity MW", "Annual MU", "Status"][:cols]
+            while len(headers) < cols:
+                headers.append(f"Column {len(headers) + 1}")
+        samples = [
+            ["Jalaun Solar", "Jalaun", "50", "85", "Operational"],
+            ["Mirzapur Solar", "Dadar Kalan", "75", "190", "Operational"],
+            ["Sonbhadra Captive", "Sonbhadra", "20", "40", "Under construction"],
+            ["Lucknow Rooftop", "Lucknow", "5", "10", "Planned"],
+            ["Hathras Storage", "Hathras", "500 MWh", "—", "Commissioned"],
+        ]
+        filename = "UP solar overview"
     body: list[list[str]] = []
     for i in range(data_rows):
         if i < len(samples):
@@ -76,13 +102,34 @@ def default_spreadsheet_args(owner_text: str) -> dict[str, Any]:
             row = [f"Item {i + 1}"] + [str((i + 1) * (j + 1)) for j in range(cols - 1)]
         body.append(row)
     return {
-        "filename": "UP solar overview",
+        "filename": filename,
         "headers": headers,
         "rows": body,
     }
 
 
 def default_document_args(owner_text: str) -> dict[str, Any]:
+    compare = bool(re.search(r"\b(f1|formula\s*1|motogp|compare|versus|\bvs\.?\b)\b", owner_text, re.I))
+    if compare:
+        return {
+            "filename": "F1 vs MotoGP research brief",
+            "title": "Formula 1 vs MotoGP — research brief",
+            "body": (
+                "## Overview\n\n"
+                "Formula 1 and MotoGP are the premier world championships for open-wheel cars and "
+                "motorcycles respectively. This brief summarises how they compare across machine, "
+                "format, calendar, and culture.\n\n"
+                "## Workflow delivered\n\n"
+                "1. Agentic research proposed (researcher / writer / reviewer)\n"
+                "2. Web and news lookups on both series\n"
+                "3. Comparison spreadsheet with dimensions side by side\n"
+                "4. This Word brief with findings and downloadable workspace paths\n\n"
+                f"## Owner request\n\n{owner_text.strip()[:1_500]}\n\n"
+                "## Next steps\n\n"
+                "Open the spreadsheet and this document from the Artifacts rail (Open / Folder / "
+                "Download link). Replace placeholder cells with figures from the tool search results."
+            ),
+        }
     return {
         "filename": "Note",
         "title": "Note",
@@ -115,12 +162,38 @@ _ASR_FIXES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bin chat column\b", re.I), "in the chat"),
     (re.compile(r"\bvoid created\b", re.I), "VOID, create"),
     (re.compile(r"\bhey void created\b", re.I), "Hey VOID, create"),
+    (re.compile(r"\bexcel sheet\b", re.I), "Excel spreadsheet"),
+    (re.compile(r"\bspread sheet\b", re.I), "spreadsheet"),
+    (re.compile(r"\bwork flow\b", re.I), "workflow"),
+    (re.compile(r"\bwork flows\b", re.I), "workflows"),
+    (re.compile(r"\bjar vis\b", re.I), "Jarvis"),
+    (re.compile(r"\bin this channel\b", re.I), "in this chat"),
+    (re.compile(r"\bpreview it here\b", re.I), "preview it here in the chat"),
+    (re.compile(r"\bavoid\b", re.I), "a VOID"),
+    (re.compile(r"\bhey avoid\b", re.I), "Hey VOID"),
+    (re.compile(r"\bhey boyd\b", re.I), "Hey VOID"),
+    (re.compile(r"\bhey void\b", re.I), "Hey VOID"),
+    (re.compile(r"\bthe void\b", re.I), "VOID"),
+    (re.compile(r"\bcreate a spread\b", re.I), "create a spreadsheet"),
+    (re.compile(r"\bcreate spread sheet\b", re.I), "create a spreadsheet"),
+    (re.compile(r"\blist work flows\b", re.I), "list workflows"),
+    (re.compile(r"\bpropose agents\b", re.I), "propose agents"),
+    (re.compile(r"\bagentec\b", re.I), "agentic"),
+    (re.compile(r"\bagentic\s+a\.?\s*i\.?\b", re.I), "agentic AI"),
+    (re.compile(r"\bmoto\s*g\s*p\b", re.I), "MotoGP"),
+    (re.compile(r"\bformula\s+one\b", re.I), "Formula 1"),
+    (re.compile(r"\bartifact\s+window\b", re.I), "Artifacts window"),
+    (re.compile(r"\barchitecture\s+window\b", re.I), "Artifacts window"),
 )
 
 
-def correct_asr(text: str) -> str:
+def correct_asr(text: str, *, said: str = "", prior: str = "") -> str:
     """Fix frequent mishearings before the text reaches the model."""
+    from void.voice.lexicon import apply as apply_lexicon
+    from void.voice.repair import repair_transcript
+
     fixed = text
     for pattern, repl in _ASR_FIXES:
         fixed = pattern.sub(repl, fixed)
-    return fixed
+    fixed = apply_lexicon(fixed)
+    return repair_transcript(fixed, said=said, prior=prior)

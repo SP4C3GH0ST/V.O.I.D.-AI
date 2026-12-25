@@ -1,6 +1,7 @@
 import { ArrowUp, Brain, Gauge, Mic, Square, Volume2, VolumeX, Zap } from "lucide-react";
 import { useLayoutEffect, type KeyboardEvent, type RefObject } from "react";
 import { MAX_MESSAGE_CHARS } from "../../electron/bridge";
+import { ModelPick } from "./ModelPick";
 import type { Mode, ModeId } from "./modes";
 
 const ICONS: Record<ModeId, typeof Zap> = { quick: Zap, balanced: Gauge, deep: Brain };
@@ -67,20 +68,7 @@ export function Composer(p: Props) {
         rows={1}
       />
       <div className="composer-bar">
-        <label className="model-pick">
-          <span className="sr-only">Model</span>
-          <select
-            aria-label="Model"
-            value={p.model}
-            onChange={(e) => p.setModel(e.target.value)}
-          >
-            {p.models.map((m) => (
-              <option key={m} value={m}>
-                {m.replace(/^ollama\//, "")}
-              </option>
-            ))}
-          </select>
-        </label>
+        <ModelPick models={p.models} value={p.model} onChange={p.setModel} />
         <fieldset className="modes">
           <legend className="sr-only">Reply mode</legend>
           {p.modes.map((m) => {

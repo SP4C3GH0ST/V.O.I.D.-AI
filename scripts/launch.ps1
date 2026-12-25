@@ -9,7 +9,7 @@ param()
 . "$PSScriptRoot\lib.ps1"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $app = Join-Path $script:Root 'apps\desktop'
-$electron = Join-Path $script:Root 'node_modules\electron\dist\electron.exe'
+$voidExe = Get-VoidDesktopExe
 $pidFile = Join-Path $script:RunDir 'dev.json'
 $log = Join-Path $script:LogDir 'launch.log'
 
@@ -19,7 +19,7 @@ function Show-Problem([string]$Text) {
 
 if (Test-PortListening 8765) {
     # The single-instance lock hands over to the open window, then this second process exits.
-    Start-Process -FilePath $electron -ArgumentList "`"$app`""
+    Start-Process -FilePath $voidExe -ArgumentList "`"$app`""
     exit 0
 }
 New-Item -ItemType Directory -Force $script:RunDir, $script:LogDir | Out-Null

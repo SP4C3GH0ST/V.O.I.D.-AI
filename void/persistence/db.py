@@ -18,8 +18,14 @@ def database_url(settings: Settings, password: str, database: str | None = None)
 
 
 def make_engine(settings: Settings, password: str, database: str | None = None) -> AsyncEngine:
-    return create_async_engine(database_url(settings, password, database), pool_pre_ping=True, pool_size=5)
+    return create_async_engine(
+        database_url(settings, password, database),
+        pool_pre_ping=True,
+        pool_size=5,
+        # ChatOps runs on a worker thread with asyncio.run(); always clear leftover tx state.
+        pool_reset_on_return="rollback",
+    )
 
 
 def make_sessionmaker(engine: AsyncEngine) -> async_sessionmaker:  # type: ignore[type-arg]
-    return async_sessionmaker(engine, expire_on_commit=False)
+    return async_sessionmaker(engine, expire_on_commit=False, autoflush=False)

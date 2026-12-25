@@ -1,9 +1,8 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { attention } from "./attention";
 import { shapeWeights, type Mood } from "./expression";
-import { gaze } from "./gaze";
 import { MouthTrack, REST } from "./mouth";
 import { CoreErrorBoundary, type CoreProps } from "./NeuralCore";
 import { usePacedFrames } from "./pacing";
@@ -11,24 +10,28 @@ import { makePerson, type Person } from "./person";
 import type { CoreStatus } from "./state";
 import { summarizeFrames, visualTarget } from "./visual";
 
+/** Maximized — original close-up framing. */
 export const PERSON_VIEW = { yaw: 0, pitch: 0, zoom: 1 } as const;
+/** Minimized tile — whole head fits, slightly closer than the old pullback. */
+export const PERSON_VIEW_FIT = { yaw: 0, pitch: 0.02, zoom: 0.9 } as const;
 
 const STATS_WINDOW_MS = 10_000;
-const KEY = new THREE.Vector3(-1.5, 1.9, 3.2);
-const RIM_A = new THREE.Vector3(2.3, 1.2, -3);
-const RIM_B = new THREE.Vector3(-2.4, 0.9, -2.9);
+const KEY = new THREE.Vector3(-1.2, 1.6, 3.4);
+const RIM_A = new THREE.Vector3(2.4, 1.0, -2.6);
+const RIM_B = new THREE.Vector3(-2.2, 0.6, -2.8);
+const EYE_NEON = new THREE.Color(0xc4a010);
 const { clamp } = THREE.MathUtils;
 
-/** V.O.I.D. as a person: a head from scanned human anatomy whose mouth follows the speech being played. */
+/** VOID Persona: pure gold wire mesh (no shaded skin), lipsync + lids + gaze. */
 export function PersonCore(props: CoreProps) {
+  const fit = props.fit || props.compact;
   return (
     <CoreErrorBoundary>
       <Canvas
         className="core-canvas"
         frameloop="demand"
-        shadows="percentage"
-        dpr={props.compact ? [1, 1.5] : [1, 2]}
-        camera={{ position: [0, 0.4, 6.1], fov: 23.5 }}
+        dpr={fit ? [1, 1.5] : [1, 2]}
+        camera={{ position: [0, 0.35, fit ? 6.45 : 6.1], fov: fit ? 30 : 23.5 }}
         gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
         onCreated={({ gl }) => {
           gl.setClearColor(0x000000, 0);
@@ -46,29 +49,29 @@ export function PersonCore(props: CoreProps) {
 
 interface Pose extends Mood {
   lids: number;
-  /** How much it moves by itself. */
   alive: number;
   light: number;
+  lean: number;
 }
 
 function pose(status: CoreStatus): Pose {
   switch (status) {
     case "listening":
-      return { lids: 0, brow: 0.45, smile: 0.12, squint: 0, alive: 1, light: 1 };
+      return { lids: 0, brow: 0.5, smile: 0.1, squint: 0.04, alive: 1.15, light: 1, lean: -0.04 };
     case "speaking":
-      return { lids: 0, brow: 0.12, smile: 0.1, squint: 0.05, alive: 1.2, light: 1 };
+      return { lids: 0, brow: 0.18, smile: 0.16, squint: 0.05, alive: 1.3, light: 1.08, lean: 0 };
     case "planning":
     case "executing":
-      return { lids: 0.05, brow: -0.35, smile: 0, squint: 0.2, alive: 0.8, light: 0.95 };
+      return { lids: 0.04, brow: -0.3, smile: 0.02, squint: 0.2, alive: 0.9, light: 1, lean: -0.05 };
     case "approval":
-      return { lids: 0, brow: 0.8, smile: 0.05, squint: 0, alive: 0.7, light: 1 };
+      return { lids: 0, brow: 0.72, smile: 0.14, squint: 0, alive: 0.85, light: 1.05, lean: 0.02 };
     case "error":
-      return { lids: 0.12, brow: -0.7, smile: 0, squint: 0.15, alive: 0.6, light: 0.8 };
+      return { lids: 0.1, brow: -0.72, smile: 0, squint: 0.18, alive: 0.55, light: 0.75, lean: 0.02 };
     case "stopped":
     case "disconnected":
-      return { lids: 1, brow: 0, smile: 0, squint: 0, alive: 0, light: 0.42 };
+      return { lids: 0.9, brow: -0.12, smile: 0, squint: 0, alive: 0.12, light: 0.4, lean: 0 };
     default:
-      return { lids: 0.02, brow: 0, smile: 0.12, squint: 0, alive: 1, light: 0.95 };
+      return { lids: 0.02, brow: 0.08, smile: 0.14, squint: 0.02, alive: 1, light: 0.95, lean: 0 };
   }
 }
 
@@ -91,13 +94,18 @@ function usePerson(compact: boolean): Person | null {
   return person;
 }
 
-function Scene({ status, settings, subscribe, view, compact = false, onStats }: CoreProps) {
-  const { invalidate, gl, scene } = useThree();
+function Scene({ status, settings, subscribe, view, compact = false, fit = false, onStats }: CoreProps) {
+  const { invalidate, scene, camera } = useThree();
   const person = usePerson(compact);
-  const lights = { key: useRef<THREE.DirectionalLight>(null), a: useRef<THREE.DirectionalLight>(null), b: useRef<THREE.DirectionalLight>(null) };
+  const lightDir = useMemo(() => new THREE.Vector3(), []);
+  const lights = {
+    key: useRef<THREE.DirectionalLight>(null),
+    a: useRef<THREE.DirectionalLight>(null),
+    b: useRef<THREE.DirectionalLight>(null),
+  };
   const colors = useMemo(() => {
     const t = visualTarget(status, settings.palette, 1);
-    return { cool: new THREE.Color(...t.hot), warm: new THREE.Color(...t.colorB) };
+    return { cool: new THREE.Color(...t.hot), warm: new THREE.Color(1, 0.88, 0.08) };
   }, [status, settings.palette]);
   const [mouth] = useState(() => new MouthTrack());
   const [now] = useState(() => ({
@@ -106,23 +114,13 @@ function Scene({ status, settings, subscribe, view, compact = false, onStats }: 
     lids: 0,
     light: 0,
     eye: { x: 0, y: 0 },
-    head: { x: 0, y: 0 },
+    head: { x: 0, y: 0, z: 0 },
     dart: { x: 0, y: 0, next: 0 },
     blinkAt: 2,
     beat: 0,
+    lean: 0,
   }));
   const frames = useRef({ intervals: [] as number[], last: 0, lastStats: 0 });
-
-  useEffect(() => {
-    const pmrem = new THREE.PMREMGenerator(gl);
-    const map = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = map.texture;
-    return () => {
-      scene.environment = null;
-      map.dispose();
-      pmrem.dispose();
-    };
-  }, [gl, scene]);
 
   useEffect(() => {
     view.redraw = invalidate;
@@ -132,14 +130,12 @@ function Scene({ status, settings, subscribe, view, compact = false, onStats }: 
   }, [view, invalidate]);
 
   useEffect(() => subscribe((e) => mouth.accept(e)), [subscribe, mouth]);
-  useEffect(() => (compact ? undefined : gaze.follow(gl.domElement)), [gl, compact]);
   useEffect(() => invalidate(), [person, colors, settings.intensity, invalidate]);
-  // Lips need every frame.
   usePacedFrames(status === "speaking" ? 60 : settings.fps, settings.reducedMotion, invalidate, () => {
     frames.current.last = 0;
   });
 
-  useFrame(({ camera }, delta) => {
+  useFrame((_state, delta) => {
     if (!person) return;
     const dt = Math.min(delta, 0.1);
     const ms = performance.now();
@@ -150,55 +146,84 @@ function Scene({ status, settings, subscribe, view, compact = false, onStats }: 
     const ease = (rate: number) => (still ? 1 : 1 - Math.exp(-dt * rate));
 
     const shape = still ? REST : mouth.shapeAt(Date.now());
-    for (const k of ["open", "wide", "closed", "teeth"] as const) now.mouth[k] += (shape[k] - now.mouth[k]) * ease(k === "closed" ? 45 : 28);
-    // Brows and head stress what is being said.
-    now.beat += (shape.open - now.beat) * ease(4);
-    now.mood.brow += (p.brow + life * 0.35 * now.beat * Math.sin(t * 1.7) - now.mood.brow) * ease(5);
-    now.mood.smile += (p.smile - now.mood.smile) * ease(3);
-    now.mood.squint += (p.squint - now.mood.squint) * ease(5);
+    for (const k of ["open", "wide", "closed", "teeth"] as const) {
+      now.mouth[k] += (shape[k] - now.mouth[k]) * ease(k === "closed" ? 45 : 28);
+    }
+    now.beat += (shape.open - now.beat) * ease(5);
+    const talkLift = life * (0.25 + 0.55 * now.beat);
+    now.mood.brow += (p.brow + talkLift * 0.4 * Math.sin(t * 2.1) - now.mood.brow) * ease(5);
+    now.mood.smile += (p.smile + life * 0.08 * now.beat - now.mood.smile) * ease(3.2);
+    now.mood.squint += (p.squint + (status === "speaking" ? 0.05 * now.beat : 0) - now.mood.squint) * ease(5);
     now.lids += (p.lids - now.lids) * ease(5);
     now.light += (p.light * (0.55 + 0.45 * settings.intensity) - now.light) * ease(4);
+    now.lean += (p.lean - now.lean) * ease(2.2);
 
-    // Eyes go to the pointer first; the head follows part of the way.
-    const [x, y] = life === 0 ? [0, 0] : gaze.angles();
+    const look = life === 0 ? { x: 0, y: -0.08, focus: "down" as const } : attention(status, t, now.mouth.open);
     if (life > 0 && t > now.dart.next) {
-      now.dart = { x: (Math.random() - 0.5) * 0.045, y: (Math.random() - 0.5) * 0.03, next: t + 0.5 + Math.random() * 2 };
+      now.dart = {
+        x: (Math.random() - 0.5) * 0.04,
+        y: (Math.random() - 0.5) * 0.028,
+        next: t + 0.6 + Math.random() * 2.4,
+      };
     }
-    const headX = x * 0.5 + life * (0.03 * Math.sin(t * 0.41) + 0.015 * Math.sin(t * 1.13));
-    const headY = y * 0.42 + life * (0.018 * Math.sin(t * 0.53) - 0.05 * now.beat * Math.sin(t * 2.3));
-    now.head.x += (headX - now.head.x) * ease(3.5);
-    now.head.y += (headY - now.head.y) * ease(3.5);
-    now.eye.x += (clamp(x - now.head.x - view.yaw + now.dart.x * life, -0.5, 0.5) - now.eye.x) * ease(22);
-    now.eye.y += (clamp(y - now.head.y + view.pitch + now.dart.y * life, -0.36, 0.32) - now.eye.y) * ease(22);
+    const breath = life * (0.012 * Math.sin(t * 0.9) + 0.006 * Math.sin(t * 1.7));
+    const nod = status === "speaking" ? life * 0.03 * now.beat * Math.sin(t * 2.6) : life * 0.01 * Math.sin(t * 0.55);
+    const headX = look.x * 0.72 + life * 0.02 * Math.sin(t * 0.37) + now.lean;
+    const headY = look.y * 0.65 + breath + nod;
+    now.head.x += (headX - now.head.x) * ease(2.8);
+    now.head.y += (headY - now.head.y) * ease(2.8);
+    now.head.z += (life * 0.015 * Math.sin(t * 0.29) - now.head.z) * ease(2);
+    now.eye.x += (clamp(look.x - now.head.x * 0.55 + now.dart.x * life, -0.48, 0.48) - now.eye.x) * ease(14);
+    now.eye.y += (clamp(look.y - now.head.y * 0.5 + now.dart.y * life, -0.34, 0.3) - now.eye.y) * ease(14);
     for (const eye of person.eyes) eye.rotation.set(-now.eye.y, now.eye.x, 0, "YXZ");
 
-    if (life > 0 && t > now.blinkAt + 0.2) now.blinkAt = t + (Math.random() < 0.15 ? 0.12 : 1.8 + Math.random() * 3.6);
+    if (life > 0 && t > now.blinkAt + 0.2) {
+      const faster = status === "speaking" || status === "listening";
+      now.blinkAt = t + (Math.random() < 0.12 ? 0.14 : faster ? 1.4 + Math.random() * 2.8 : 2.2 + Math.random() * 4);
+    }
     const since = t - now.blinkAt;
     const blink = life === 0 || since < 0 ? 0 : since < 0.07 ? since / 0.07 : Math.max(0, 1 - (since - 0.07) / 0.13);
-    person.setShapes(shapeWeights(now.mouth, now.mood, Math.max(now.lids, blink), now.eye.y, now.eye.x));
+    const lidClosed = Math.max(now.lids, blink);
+    person.setShapes(shapeWeights(now.mouth, now.mood, lidClosed, now.eye.y, now.eye.x));
+    person.setLids(lidClosed);
 
+    const settle = compact || fit ? 4.2 : 2.4;
+    const home = compact || fit ? PERSON_VIEW_FIT : PERSON_VIEW;
     if (!still && !view.held && ms > view.resumeAt) {
-      view.yaw += (PERSON_VIEW.yaw - view.yaw) * dt;
-      view.pitch += (PERSON_VIEW.pitch - view.pitch) * dt;
+      const k = 1 - Math.exp(-dt * settle);
+      view.yaw += (home.yaw - view.yaw) * k;
+      view.pitch += (home.pitch - view.pitch) * k;
+      if (view.zoom > home.zoom) view.zoom += (home.zoom - view.zoom) * k;
+      else if (!compact && !fit) view.zoom += (home.zoom - view.zoom) * k * 0.35;
     }
-    person.group.rotation.set(view.pitch - now.head.y, view.yaw + now.head.x, life * 0.02 * Math.sin(t * 0.37), "YXZ");
+    person.group.rotation.set(view.pitch - now.head.y, view.yaw + now.head.x, now.head.z, "YXZ");
     person.group.scale.setScalar(view.zoom);
     person.group.position.y = 0.4 - 0.4 * view.zoom + life * 0.004 * Math.sin(t * 1.5);
 
     const l = person.light;
-    for (const [u, from] of [[l.uKey, KEY], [l.uRimA, RIM_A], [l.uRimB, RIM_B]] as const) {
-      u.value.copy(from).transformDirection(camera.matrixWorldInverse);
-    }
+    // View-space light dirs (match normalMatrix) so shade sculpts features as the head turns.
+    const toView = (from: THREE.Vector3, into: THREE.Vector3) => {
+      lightDir.copy(from).normalize().transformDirection(camera.matrixWorldInverse);
+      into.copy(lightDir);
+    };
+    toView(KEY, l.uKey.value);
+    toView(RIM_A, l.uRimA.value);
+    toView(RIM_B, l.uRimB.value);
     l.uRimAColor.value.lerp(colors.cool, ease(4));
     l.uRimBColor.value.lerp(colors.warm, ease(4));
     l.uLight.value = now.light;
-    person.glow.value.copy(l.uRimAColor.value).multiplyScalar(0.1 * now.light);
-    if (lights.key.current) lights.key.current.intensity = 3.1 * now.light;
-    for (const [light, color, power] of [[lights.a.current, l.uRimAColor.value, 3.2], [lights.b.current, l.uRimBColor.value, 2.4]] as const) {
+    person.glow.value.copy(EYE_NEON);
+    person.eyeMat.color.copy(EYE_NEON);
+    person.eyeMat.opacity = 0.85 + 0.1 * now.light;
+    if (lights.key.current) lights.key.current.intensity = 0.35 * now.light;
+    for (const [light, color, power] of [
+      [lights.a.current, l.uRimAColor.value, 0.22],
+      [lights.b.current, l.uRimBColor.value, 0.28],
+    ] as const) {
       light?.color.copy(color);
       if (light) light.intensity = power * now.light;
     }
-    scene.environmentIntensity = 0.3 * now.light;
+    scene.environmentIntensity = 0;
 
     const f = frames.current;
     if (f.last > 0 && !still) f.intervals.push(ms - f.last);
@@ -213,24 +238,10 @@ function Scene({ status, settings, subscribe, view, compact = false, onStats }: 
 
   return (
     <>
-      <directionalLight
-        ref={lights.key}
-        position={KEY}
-        color="#fff0e2"
-        castShadow
-        shadow-mapSize={[2048, 2048]}
-        shadow-bias={-0.0006}
-        shadow-normalBias={0.012}
-        shadow-radius={5}
-      >
-        <orthographicCamera attach="shadow-camera" args={[-1.6, 1.6, 1.6, -1.6, 1, 7]} />
-      </directionalLight>
-      <directionalLight ref={lights.a} position={RIM_A} castShadow shadow-mapSize={[1024, 1024]} shadow-bias={-0.001} shadow-normalBias={0.02} shadow-radius={4}>
-        <orthographicCamera attach="shadow-camera" args={[-1.6, 1.6, 1.6, -1.6, 1, 7]} />
-      </directionalLight>
-      <directionalLight ref={lights.b} position={RIM_B} castShadow shadow-mapSize={[1024, 1024]} shadow-bias={-0.001} shadow-normalBias={0.02} shadow-radius={4}>
-        <orthographicCamera attach="shadow-camera" args={[-1.6, 1.6, 1.6, -1.6, 1, 7]} />
-      </directionalLight>
+      <ambientLight intensity={0.28} color="#12141a" />
+      <directionalLight ref={lights.key} position={KEY} color="#f0ebe0" />
+      <directionalLight ref={lights.a} position={RIM_A} color="#6a8098" />
+      <directionalLight ref={lights.b} position={RIM_B} color="#ffe014" />
       {person && <primitive object={person.group} dispose={null} />}
     </>
   );

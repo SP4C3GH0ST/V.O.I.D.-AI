@@ -1,4 +1,4 @@
-# Shared helpers for the V.O.I.D. PowerShell scripts. Dot-source: . "$PSScriptRoot\lib.ps1"
+﻿# Shared helpers for the V.O.I.D. PowerShell scripts. Dot-source: . "$PSScriptRoot\lib.ps1"
 $ErrorActionPreference = 'Stop'
 # Native tools write progress to stderr; that must not abort the script.
 $PSNativeCommandUseErrorActionPreference = $false
@@ -65,6 +65,8 @@ function Test-Ollama {
 
 function Start-OllamaIfNeeded {
     if (Test-Ollama) { return $true }
+    # Prefer keeping models resident — VOID also passes keep_alive=24h on every warm/chat.
+    $env:OLLAMA_KEEP_ALIVE = '24h'
     $ollamaApp = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama app.exe'
     if (Test-Path $ollamaApp) {
         Start-Process -FilePath $ollamaApp -WindowStyle Minimized
@@ -86,11 +88,28 @@ function Get-PreferredModel([string]$Fallback = 'gemma4:12b') {
     return $Fallback
 }
 
+# Same folder as electron.exe (needs electron.asar / resources). Renamed so the taskbar says V.O.I.D.
+function Get-VoidDesktopExe {
+    $dist = Join-Path $script:Root 'node_modules\electron\dist'
+    $electron = Join-Path $dist 'electron.exe'
+    $voidExe = Join-Path $dist 'VOID.exe'
+    if (-not (Test-Path -LiteralPath $electron)) { throw "Electron is missing at $electron" }
+    $needCopy = -not (Test-Path -LiteralPath $voidExe)
+    if (-not $needCopy) {
+        $needCopy = (Get-Item -LiteralPath $electron).LastWriteTimeUtc -gt (Get-Item -LiteralPath $voidExe).LastWriteTimeUtc
+    }
+    if ($needCopy) {
+        Copy-Item -LiteralPath $electron -Destination $voidExe -Force
+    }
+    return $voidExe
+}
+
 function Start-ModelWarmup([string]$Model = '') {
     if (-not (Test-Ollama)) { return }
     if (-not $Model) { $Model = Get-PreferredModel }
     New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null
-    $payload = '{"model":"' + $Model + '","keep_alive":"30m","prompt":"","stream":false,"options":{"num_ctx":512}}'
+    # Same ctx as void.runtime.assistant.CONTEXT_TOKENS (12k) — mismatched ctx forces a full reload.
+    $payload = '{"model":"' + $Model + '","keep_alive":"24h","prompt":"","stream":false,"options":{"num_ctx":12288}}'
     $tmp = Join-Path $env:TEMP ('void-warm-' + [guid]::NewGuid().ToString('n') + '.json')
     Set-Content -Path $tmp -Value $payload -Encoding ASCII
     $log = Join-Path $script:LogDir 'model-warm.log'
@@ -98,8 +117,8 @@ function Start-ModelWarmup([string]$Model = '') {
         '-sS', '-X', 'POST', 'http://127.0.0.1:11434/api/generate',
         '-H', 'Content-Type: application/json',
         '--data-binary', "@$tmp",
-        '--max-time', '300',
+        '--max-time', '600',
         '-o', $log
     ) | Out-Null
-    Write-Ok "loading $Model in the background"
+    Write-Ok "loading $Model in the background (12k ctx, keep 24h)"
 }

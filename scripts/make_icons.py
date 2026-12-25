@@ -1,6 +1,7 @@
-"""Generate VOID's original brain icons: the desktop .ico and the animated taskbar, tray and splash frames.
+"""Generate VOID brain icons (legacy procedural path — DO NOT use for the app mark).
 
-The shape is the app's own procedural brain (see apps/desktop/src/core/brain.ts), seen from the side.
+The shipping favicon is the wireframe mesh brain from scripts/make_mesh_icon.py.
+This script only rebuilds splash/frames for the old organic gold brain.
 
 Usage: uv run python scripts/make_icons.py
 """
@@ -75,8 +76,8 @@ def _smoothstep(a: float, b: float, x: Array) -> Array:
 def _surface(coarse: bool) -> tuple[Array, Array, Array, Array]:
     """Mask, light, folds and position of the brain facing the viewer. `coarse` has fewer, bolder folds."""
     axis = (np.arange(RENDER) + 0.5) / RENDER * 2 - 1
-    # The forehead points left, as in the app.
-    px, py = np.meshgrid(-axis * 1.2, -axis * 1.2 - 0.12)
+    # Tighter crop so the brain fills the icon (readable on dark taskbars).
+    px, py = np.meshgrid(-axis * 0.98, -axis * 0.98 - 0.08)
     depth = np.full(px.shape, 1.3)
     part = np.zeros(px.shape, dtype=int)
     for _ in range(70):
@@ -133,11 +134,17 @@ def main() -> None:
     fine, bold = _surface(coarse=False), _surface(coarse=True)
     still = 0.42
     large, small = _frame(fine, still), _frame(bold, still)
-    _resize(large, 256).save(OUT / "icon.png")
-    _resize(small, 32).save(OUT / "tray.png")
+    # 512 window/favicon mark; 48 tray so the shape stays clear when scaled down.
+    _resize(large, 512).save(OUT / "icon.png")
+    _resize(small, 48).save(OUT / "tray.png")
     sizes = [256, 128, 64, 48, 32, 24, 16]
     images = [_resize(large if s > 48 else small, s) for s in sizes]
     images[0].save(OUT / "void.ico", sizes=[(s, s) for s in sizes], append_images=images[1:])
+    # Browser tab favicon (index.html links public/favicon.ico via Vite publicDir).
+    public = OUT.parent / "public"
+    public.mkdir(parents=True, exist_ok=True)
+    images[0].save(public / "favicon.ico", sizes=[(s, s) for s in sizes], append_images=images[1:])
+    _resize(large, 512).save(OUT.parent / "public" / "icon.png")
 
     # One strip per use; the desktop shell cuts it into square frames.
     strip = Image.new("RGBA", (48 * FRAMES, 48))

@@ -3,8 +3,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import type { Appearance } from "../settings";
 import type { VoidState } from "../useVoid";
 import { CoreStage } from "./CoreStage";
-import { HOME_VIEW, newBrainView } from "./NeuralCore";
-import { PERSON_VIEW } from "./PersonCore";
+import { HOME_VIEW, HOME_VIEW_FIT, newBrainView } from "./NeuralCore";
+import { PERSON_VIEW, PERSON_VIEW_FIT } from "./PersonCore";
 import { elapsed, HUBS, hubStates, type HubId } from "./routes";
 import { satelliteColor } from "./visual";
 
@@ -22,18 +22,55 @@ interface Props {
   children: ReactNode;
 }
 
+/** True only when the window is clearly not maximized — maximized keeps original close-up zoom. */
+function useSmallFrame(): boolean {
+  const measure = () => {
+    if (typeof window === "undefined") return false;
+    const maxed =
+      window.outerWidth >= screen.availWidth - 24 && window.outerHeight >= screen.availHeight - 24;
+    if (maxed) return false;
+    return window.innerHeight < 860 || window.innerWidth < 1280;
+  };
+  const [small, setSmall] = useState(measure);
+  useEffect(() => {
+    const check = () => setSmall(measure());
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, []);
+  return small;
+}
+
 /** The right half: the brain or the person, the voice conversation, and what is running. */
 export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen, onStop, children }: Props) {
   const face = appearance.display === "face";
-  const home = face ? PERSON_VIEW : HOME_VIEW;
+  const fit = useSmallFrame();
+  const home = face ? (fit ? PERSON_VIEW_FIT : PERSON_VIEW) : fit ? HOME_VIEW_FIT : HOME_VIEW;
   const [view] = useState(newBrainView);
   const [labels] = useState(() => new Map<HubId, HTMLElement>());
   const [hovered, setHovered] = useState<HubId | null>(null);
+  const [tip, setTip] = useState<HubId | null>(null);
   const [picked, setPicked] = useState<HubId | null>(null);
   const [rate, setRate] = useState(0);
   const drag = useRef<{ x: number; y: number } | null>(null);
+  const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const runs = state.core.runs;
   const shown = hovered ?? picked;
+
+  const flashTip = (id: HubId) => {
+    if (tipTimer.current) clearTimeout(tipTimer.current);
+    setTip(id);
+    tipTimer.current = setTimeout(() => {
+      setTip((cur) => (cur === id ? null : cur));
+      tipTimer.current = null;
+    }, 2800);
+  };
+  useEffect(
+    () => () => {
+      if (tipTimer.current) clearTimeout(tipTimer.current);
+    },
+    [],
+  );
 
   // Reply updates per second, counted from events that actually arrived.
   useEffect(() => {
@@ -75,7 +112,7 @@ export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen,
     touch();
   };
   const zoom = (factor: number) => {
-    view.zoom = Math.min(2.4, Math.max(0.7, view.zoom * factor));
+    view.zoom = Math.min(2.4, Math.max(0.26, view.zoom * factor));
     touch();
   };
   const reset = () => {
@@ -118,13 +155,14 @@ export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen,
     move();
   };
 
-  const about = HUBS.find((h) => h.id === shown);
+  const tipHub = HUBS.find((h) => h.id === tip);
+  const detailHub = HUBS.find((h) => h.id === picked);
   return (
-    <aside className="brain-panel" aria-label="System activity">
+    <aside className={`brain-panel${fit ? " fit" : ""}`} aria-label="System activity">
       <div
         className="brain-tile"
         role="group"
-        aria-label={`3D ${face ? "person" : "brain"}. Arrow keys turn it, plus and minus zoom.`}
+        aria-label={`3D ${face ? "VOID Persona" : "brain"}. Arrow keys turn it, plus and minus zoom.`}
         tabIndex={appearance.enable3d ? 0 : -1}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -134,39 +172,93 @@ export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen,
         onWheel={(e) => zoom(Math.exp(-e.deltaY * 0.001))}
         onKeyDown={onKeyDown}
       >
-        <CoreStage state={state} appearance={appearance} view={view} selected={shown} labels={labels}>
+        <CoreStage state={state} appearance={appearance} view={view} selected={shown} labels={labels} fit={fit}>
           {appearance.enable3d && (
             <>
-              {!face && HUBS.map((h) => (
+              {!face &&
+                HUBS.map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    ref={(el) => {
+                      if (el) labels.set(h.id, el);
+                      else labels.delete(h.id);
+                    }}
+                    className={`hub ${hubs[h.id].level} ${shown === h.id ? "shown" : ""}`}
+                    aria-label={`${h.label}: ${hubs[h.id].detail}`}
+                    aria-pressed={picked === h.id}
+                    title={`${h.label} — ${hubs[h.id].detail}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPicked((p) => (p === h.id ? null : h.id));
+                      setTip(null);
+                      if (tipTimer.current) {
+                        clearTimeout(tipTimer.current);
+                        tipTimer.current = null;
+                      }
+                    }}
+                    onPointerEnter={(e) => {
+                      e.stopPropagation();
+                      setHovered(h.id);
+                      if (picked !== h.id) flashTip(h.id);
+                    }}
+                    onPointerLeave={() => setHovered(null)}
+                  >
+                    <i aria-hidden />
+                    <span className="hub-tag">{h.label}</span>
+                  </button>
+                ))}
+              {!face && tipHub && !picked && (
+                <div className="hub-tip hub-tip-brief" role="status" onPointerDown={(e) => e.stopPropagation()}>
+                  <span className={`hub-card-dot ${hubs[tipHub.id].level}`} aria-hidden />
+                  <strong>{tipHub.label}</strong>
+                  <span>{hubs[tipHub.id].detail}</span>
+                </div>
+              )}
+              {!face && detailHub && (
+                <div className="hub-tip hub-tip-detail" role="status" onPointerDown={(e) => e.stopPropagation()}>
+                  <span className={`hub-card-dot ${hubs[detailHub.id].level}`} aria-hidden />
+                  <strong>{detailHub.label}</strong>
+                  <span>{hubs[detailHub.id].detail}</span>
+                  <em>{detailHub.about}</em>
+                  <em className="hub-tip-brief-line">{detailHub.brief}</em>
+                  <em className="hub-tip-links">Links: {detailHub.links}</em>
+                  <button
+                    type="button"
+                    className="ghost small"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPicked(null);
+                    }}
+                  >
+                    Close
+                  </button>
+                </div>
+              )}
+              <div
+                className="view-switch"
+                role="group"
+                aria-label="3D view"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+              >
                 <button
-                  key={h.id}
                   type="button"
-                  ref={(el) => {
-                    if (el) labels.set(h.id, el);
-                    else labels.delete(h.id);
-                  }}
-                  className={`hub ${hubs[h.id].level} ${shown === h.id ? "shown" : ""}`}
-                  aria-pressed={picked === h.id}
-                  onClick={() => setPicked((p) => (p === h.id ? null : h.id))}
-                  onPointerEnter={() => {
-                    setHovered(h.id);
-                    view.held = true;
-                  }}
-                  onPointerLeave={() => {
-                    setHovered(null);
-                    view.held = false;
-                  }}
+                  aria-label="Show the brain"
+                  aria-pressed={!face}
+                  onClick={() => setAppearance({ display: "brain" })}
                 >
-                  <i aria-hidden />
-                  {h.label}
+                  <BrainCircuit size={fit ? 13 : 15} aria-hidden />
+                  {!fit && " Brain"}
                 </button>
-              ))}
-              <div className="view-switch" role="group" aria-label="3D view">
-                <button type="button" aria-label="Show the brain" aria-pressed={!face} onClick={() => setAppearance({ display: "brain" })}>
-                  <BrainCircuit size={15} aria-hidden /> Brain
-                </button>
-                <button type="button" aria-label="Show the person" aria-pressed={face} onClick={() => setAppearance({ display: "face" })}>
-                  <UserRound size={15} aria-hidden /> Person
+                <button
+                  type="button"
+                  aria-label="Show VOID Persona"
+                  aria-pressed={face}
+                  onClick={() => setAppearance({ display: "face" })}
+                >
+                  <UserRound size={fit ? 13 : 15} aria-hidden />
+                  {!fit && " VOID Persona"}
                 </button>
               </div>
               <div className="brain-tools">
@@ -176,7 +268,7 @@ export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen,
                 <button type="button" className="icon-btn" aria-label="Zoom out" title="Zoom out" onClick={() => zoom(1 / 1.2)}>
                   <ZoomOut size={15} aria-hidden />
                 </button>
-                <button type="button" className="icon-btn" aria-label={`Reset ${face ? "person" : "brain"} view`} title="Reset view (double-click)" onClick={reset}>
+                <button type="button" className="icon-btn" aria-label={`Reset ${face ? "VOID Persona" : "brain"} view`} title="Reset view (double-click)" onClick={reset}>
                   <RotateCcw size={14} aria-hidden />
                 </button>
               </div>
@@ -227,7 +319,6 @@ export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen,
             </li>
           ))}
         </ul>
-        {about && <p className="hub-about">{about.about}</p>}
         </section>
       </div>
     </aside>

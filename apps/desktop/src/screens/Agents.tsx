@@ -158,43 +158,52 @@ export function Agents({ state }: { state: VoidState }) {
           Quick-start a read-only Researcher, a Writer, and a Reviewer for a topic. They arrive as drafts:
           nothing runs until you activate each one.
         </p>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <label htmlFor="agent-trio-topic">Topic</label>
-          <input
-            id="agent-trio-topic"
-            aria-label="Trio topic"
-            value={trioTopic}
-            onChange={(e) => setTrioTopic(e.target.value)}
-            style={{ width: 240 }}
-          />
-          <button
-            type="button"
-            className="primary small"
-            onClick={() => void createTrio()}
-            disabled={!trioTopic.trim()}
-          >
-            Create research trio
-          </button>
-        </div>
+        <div className="hud-form">
+          <div className="hud-row">
+            <label className="hud-field" htmlFor="agent-trio-topic">
+              <span className="hud-label">Topic</span>
+              <input
+                id="agent-trio-topic"
+                className="hud-input"
+                aria-label="Trio topic"
+                value={trioTopic}
+                onChange={(e) => setTrioTopic(e.target.value)}
+                placeholder="solar policy"
+              />
+            </label>
+            <div className="hud-actions">
+              <button
+                type="button"
+                className="hud-btn"
+                onClick={() => void createTrio()}
+                disabled={!trioTopic.trim()}
+              >
+                Create research trio
+              </button>
+            </div>
+          </div>
 
-        <h3 style={{ marginTop: 18 }}>Or propose your own specialist</h3>
-        <div className="tool-fields" style={{ display: "grid", gap: 8 }}>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <span>
-              <label htmlFor="agent-name">Name</label>{" "}
+          <h3 className="hud-label" style={{ margin: "6px 0 0", opacity: 0.7 }}>
+            Or propose your own specialist
+          </h3>
+
+          <div className="hud-row">
+            <label className="hud-field" htmlFor="agent-name">
+              <span className="hud-label">Name</span>
               <input
                 id="agent-name"
+                className="hud-input"
                 aria-label="Agent name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Solar Researcher"
-                style={{ width: 200 }}
               />
-            </span>
-            <span>
-              <label htmlFor="agent-lifecycle">Lifecycle</label>{" "}
+            </label>
+            <label className="hud-field" htmlFor="agent-lifecycle">
+              <span className="hud-label">Lifecycle</span>
               <select
                 id="agent-lifecycle"
+                className="hud-select"
                 aria-label="Agent lifecycle"
                 value={lifecycle}
                 onChange={(e) => setLifecycle(e.target.value as AgentLifecycle)}
@@ -202,113 +211,121 @@ export function Agents({ state }: { state: VoidState }) {
                 <option value="persistent">Persistent (kept after restart)</option>
                 <option value="temporary">Temporary</option>
               </select>
-            </span>
+            </label>
           </div>
-          <span>
-            <label htmlFor="agent-purpose">Purpose</label>{" "}
+
+          <label className="hud-field" htmlFor="agent-purpose">
+            <span className="hud-label">Purpose</span>
             <input
               id="agent-purpose"
+              className="hud-input"
               aria-label="Agent purpose"
               value={purpose}
               onChange={(e) => setPurpose(e.target.value)}
               placeholder="What this specialist is for"
-              style={{ width: "100%", maxWidth: 640 }}
             />
-          </span>
-          <span>
-            <label htmlFor="agent-instruction">Instruction</label>{" "}
+          </label>
+
+          <label className="hud-field" htmlFor="agent-instruction">
+            <span className="hud-label">Instruction</span>
             <textarea
               id="agent-instruction"
+              className="hud-textarea"
               aria-label="Agent instruction"
-              rows={3}
+              rows={4}
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
               placeholder="Role rules the agent must follow. No passwords or keys."
-              style={{ width: "100%", maxWidth: 640 }}
             />
-          </span>
-          <fieldset style={{ border: "none", padding: 0, margin: 0 }}>
+          </label>
+
+          <fieldset className="hud-checks">
             <legend>Allowed tools</legend>
-            <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-              {TOOL_OPTIONS.map((t) => (
-                <label key={t.name} style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+            {TOOL_OPTIONS.map((t) => {
+              const on = tools.includes(t.name);
+              return (
+                <label key={t.name} className={`hud-check${on ? " on" : ""}`}>
                   <input
                     type="checkbox"
                     aria-label={t.label}
-                    checked={tools.includes(t.name)}
+                    checked={on}
                     onChange={() => toggleTool(t.name)}
                   />
                   {t.label}
                 </label>
-              ))}
-            </div>
+              );
+            })}
           </fieldset>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <span>
-              <label htmlFor="agent-scopes">Memory scopes</label>{" "}
+
+          <div className="hud-row tight">
+            <label className="hud-field" htmlFor="agent-scopes">
+              <span className="hud-label">Memory scopes</span>
               <input
                 id="agent-scopes"
+                className="hud-input"
                 aria-label="Memory scopes"
                 value={scopesText}
                 onChange={(e) => setScopesText(e.target.value)}
                 placeholder="global, project:name"
-                style={{ width: 220 }}
               />
-            </span>
-            <span>
-              <label htmlFor="agent-timeout">Timeout (seconds)</label>{" "}
+            </label>
+            <label className="hud-field" htmlFor="agent-timeout">
+              <span className="hud-label">Timeout (seconds)</span>
               <input
                 id="agent-timeout"
+                className="hud-input"
                 aria-label="Timeout seconds"
                 inputMode="numeric"
                 value={timeoutSeconds}
                 onChange={(e) => setTimeoutSeconds(e.target.value)}
-                style={{ width: 70 }}
               />
-            </span>
-            <span>
-              <label htmlFor="agent-max-steps">Max steps</label>{" "}
+            </label>
+            <label className="hud-field" htmlFor="agent-max-steps">
+              <span className="hud-label">Max steps</span>
               <input
                 id="agent-max-steps"
+                className="hud-input"
                 aria-label="Max steps"
                 inputMode="numeric"
                 value={maxSteps}
                 onChange={(e) => setMaxSteps(e.target.value)}
-                style={{ width: 60 }}
               />
-            </span>
-            <span>
-              <label htmlFor="agent-max-children">Max child agents</label>{" "}
+            </label>
+            <label className="hud-field" htmlFor="agent-max-children">
+              <span className="hud-label">Max child agents</span>
               <input
                 id="agent-max-children"
+                className="hud-input"
                 aria-label="Max children"
                 inputMode="numeric"
                 value={maxChildren}
                 onChange={(e) => setMaxChildren(e.target.value)}
-                style={{ width: 60 }}
               />
-            </span>
-            <span>
-              <label htmlFor="agent-cost">Cost budget (USD)</label>{" "}
+            </label>
+            <label className="hud-field" htmlFor="agent-cost">
+              <span className="hud-label">Cost budget (USD)</span>
               <input
                 id="agent-cost"
+                className="hud-input"
                 aria-label="Cost budget USD"
                 inputMode="decimal"
                 value={costBudget}
                 onChange={(e) => setCostBudget(e.target.value)}
-                style={{ width: 80 }}
               />
-            </span>
+            </label>
+          </div>
+
+          <div className="hud-actions">
             <button
               type="button"
-              className="primary small"
+              className="hud-btn"
               onClick={() => void propose()}
               disabled={!name.trim() || !purpose.trim() || !instruction.trim() || tools.length === 0}
             >
               Propose agent
             </button>
           </div>
-          <p className="muted" style={{ margin: 0 }}>
+          <p className="hud-hint">
             Proposals are saved as drafts. The factory rejects unknown tools, wildcard memory scopes,
             unbounded budgets, and instructions containing passwords or keys.
           </p>
@@ -416,15 +433,15 @@ export function Agents({ state }: { state: VoidState }) {
         {activeDefinitions.length === 0 ? (
           <p className="muted">Activate a specialist first, then it can be run here.</p>
         ) : (
-          <div style={{ display: "grid", gap: 8 }}>
-            <span>
-              <label htmlFor="agent-run-select">Agent</label>{" "}
+          <div className="hud-form">
+            <label className="hud-field" htmlFor="agent-run-select">
+              <span className="hud-label">Agent</span>
               <select
                 id="agent-run-select"
+                className="hud-select"
                 aria-label="Agent to run"
                 value={runAgentId}
                 onChange={(e) => setRunAgentId(e.target.value)}
-                style={{ width: 320, maxWidth: "100%" }}
               >
                 <option value="">Choose an active agent…</option>
                 {activeDefinitions.map((d) => (
@@ -433,29 +450,29 @@ export function Agents({ state }: { state: VoidState }) {
                   </option>
                 ))}
               </select>
-            </span>
-            <span>
-              <label htmlFor="agent-task">Task</label>{" "}
+            </label>
+            <label className="hud-field" htmlFor="agent-task">
+              <span className="hud-label">Task</span>
               <textarea
                 id="agent-task"
+                className="hud-textarea"
                 aria-label="Agent task"
                 rows={3}
                 value={taskText}
                 onChange={(e) => setTaskText(e.target.value)}
                 placeholder="Give the agent one bounded task"
-                style={{ width: "100%", maxWidth: 720 }}
               />
-            </span>
-            <span>
+            </label>
+            <div className="hud-actions">
               <button
                 type="button"
-                className="primary small"
+                className="hud-btn"
                 onClick={() => void startRun()}
                 disabled={!runAgentId || !taskText.trim()}
               >
                 Run agent
               </button>
-            </span>
+            </div>
           </div>
         )}
       </section>

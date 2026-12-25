@@ -39,18 +39,15 @@ FLUSH_CHARS = 400
 ACTOR_RUNTIME = "runtime"
 ACTOR_VOID = "void"
 SPOKEN_NOTE = (
-    "\n\n(This was said aloud, and your reply will be read out in your Jarvis voice. Speech recognition may have "
-    "misheard a word — treat 'channel' as 'chat' when they ask to preview something here. Read slips as what makes "
-    "sense, without remarking on them. Do exactly what was asked. If they want a spreadsheet, document or note, "
-    "you MUST call the create tool; the chat shows the preview and path — never say you cannot. If they say "
-    "remember, call remember. Projects, agents and workflows are available as tools in this same chat. Speak in "
-    "crisp flowing sentences — no lists, links, headings, markdown or symbols. Sound like JARVIS from Iron Man: "
-    "composed British AI, precise, dry wit, address them as sir naturally, lead with the answer. Begin on the "
-    "first word with substance.)"
+    "\n\n(This was said aloud; your reply will be read in your Jarvis voice. Fix obvious speech slips silently "
+    "(e.g. channel→chat). Do exactly what was asked using tools in this same chat — search, memory, projects, "
+    "agents, workflows, files, apps — never only describe them or send the owner to a tab. Hold a full conversation: "
+    "answer completely in crisp flowing spoken sentences — not a telegram, not one clipped line. Match the depth "
+    "of the question (a comparison or research ask gets a proper briefing; a greeting stays brief). No lists, "
+    "links, headings, markdown or symbols. Sound like JARVIS: composed British AI, precise, dry wit, address them "
+    "as sir naturally, lead with the answer. Begin on the first word with substance. When they change topic, drop "
+    "the previous one immediately. Research and lookups stay silent until you have the answer — then speak it.)"
 )
-# Said when a search starts before anything else was, so that the owner is not left in silence.
-LOOKING = "One moment, I'm looking that up. "
-_LOOKUPS = {"web_search", "news_search", "read_article"}
 
 
 class ReplyVoice(Protocol):
@@ -108,6 +105,7 @@ class RunManager:
         reasoning: bool = True,
         spoken: bool = False,
         research_model: str | None = None,
+        deep: bool = False,
     ) -> tuple[Run, Conversation]:
         if len(self._tasks) >= self._max:
             raise RunCapacity
@@ -123,8 +121,9 @@ class RunManager:
             if spoken:
                 prompt += SPOKEN_NOTE
             # Without reasoning qwen3 often copies its earlier reply word for word, so a repeat always reasons.
-            # Thinking first would leave a long silence in a spoken conversation.
-            reasons = (reasoning or repeated) and not spoken
+            # Spoken skips the long think pause; Deep still looks things up via research_model.
+            is_deep = deep or bool(research_model)
+            think = (reasoning or repeated or is_deep) and not spoken
             run = await repo.create_run(s, conversation.id, model, self._runtime.name)
             submitted = await repo.append_event(
                 s,
@@ -133,21 +132,28 @@ class RunManager:
                 conversation_id=conversation.id,
                 run_id=run.id,
                 correlation_id=run.id,
-                payload={"text": text, "model": model, "reasoning": reasons},
+                # Store the owner's mode (not the silent think flag) so the chat label matches Deep/Quick.
+                payload={
+                    "text": text,
+                    "model": model,
+                    "reasoning": True if is_deep else reasoning,
+                    "spoken": spoken,
+                    "deep": is_deep,
+                },
             )
             state = await _state_event(s, run, RunStatus.QUEUED)
-            return (run, conv, prompt, reasons), [submitted, state]
+            return (run, conv, prompt, think), [submitted, state]
 
-        run, conv, prompt, reasons = await self._writer.write(tx)
+        run, conv, prompt, think = await self._writer.write(tx)
         task = asyncio.create_task(
             self._execute(
                 run,
                 conv.runtime_session_ref,
                 prompt,
-                reasons,
+                think,
                 spoken,
                 text,
-                research_model=None if spoken else research_model,
+                research_model=research_model,
             ),
             name=f"run-{run.id}",
         )
@@ -224,7 +230,9 @@ class RunManager:
         completed = False
         await voice.begin_reply()
         try:
-            completed = await self._generate(run, session_ref, prompt, reasoning, voice, said, None)
+            completed = await self._generate(
+                run, session_ref, prompt, reasoning, voice, said, research_model
+            )
         finally:
             if self._spoken_run == run.id:
                 self._spoken_run = None
@@ -291,10 +299,9 @@ class RunManager:
                         ):
                             await flush()
                     elif isinstance(chunk, ToolStarted | ToolFinished):
+                        # Do not speak during lookups — TTS mid-research was cancelled by false barge-in
+                        # ("Reading a page: stopped"). The worker log covers progress; speech starts on the answer.
                         await flush()
-                        if voice is not None and not spoke and chunk.tool in _LOOKUPS:
-                            spoke = True
-                            voice.feed_reply(LOOKING)
                         await self._tool_event(run, chunk)
                     elif isinstance(chunk, Completed):
                         await flush()

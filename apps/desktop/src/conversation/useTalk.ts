@@ -6,6 +6,9 @@ export type TalkPhase = "off" | "listening" | "working" | "speaking";
 const GOODBYE = /^((ok|okay|alright|thanks|thank you|right)[,.!]? )*(stop listening|good ?bye|bye|that's all|end (the )?conversation)(,? (void|sir))?[.!]?$/i;
 /** Said to cut a reply short; there is nothing to answer. */
 const HUSH = /^((stop|wait|enough|quiet|pause|shush|void)[,.!]*\s*)+$/i;
+/** Accidental fragments while talking over a reply — keep listening, do not start a new chat turn. */
+const FILLER =
+  /^(one more|two more|thank you|thanks|okay|ok)([,.\s]+(one more|two more|thank you|thanks|okay|ok))*[.!]*$/i;
 /** Each silent turn lasts 20 seconds. */
 const MAX_SILENT_TURNS = 9;
 
@@ -70,11 +73,14 @@ export function useTalk(
     }
     silent.current = 0;
     const text = r.value.text.trim();
-    if (!text || HUSH.test(text)) return listen();
+    if (!text || HUSH.test(text) || FILLER.test(text)) return listen();
     if (GOODBYE.test(text)) return end();
     early.current = [];
     completed.current = false;
     setPhase("working");
+    // Drop any leftover TTS from a prior turn so a new ask never continues the old story aloud.
+    await window.void.stopSpeaking();
+    if (session.current !== mine) return;
     const id = await latest.current.send(text);
     if (session.current !== mine) return;
     if (!id) return end();
@@ -87,11 +93,23 @@ export function useTalk(
   follow.current = (e) => {
     if (!waitingFor.current) return;
     const outcome = replyOutcome(e, waitingFor.current);
-    if (outcome === "ended") return end();
+    // Interrupted cancel ends the run — stay in conversation and listen; do not hang up.
+    // Interrupt + cancelled both fire: only one listen, never stack a second turn.
+    if (outcome === "ended") {
+      waitingFor.current = null;
+      completed.current = false;
+      if (phaseRef.current === "speaking" || phaseRef.current === "working") void listen();
+      return;
+    }
     if (outcome === "completed") completed.current = true;
     if (e.type !== "voice.state_changed") return;
     const { state: voice, interrupted } = e.payload as Record<string, unknown>;
-    if (interrupted === true) return void listen();
+    if (interrupted === true) {
+      waitingFor.current = null;
+      completed.current = false;
+      if (phaseRef.current !== "listening") void listen();
+      return;
+    }
     if (voice === "speaking") setPhase("speaking");
     // Speech ends after the reply is complete, even when there was nothing to say.
     else if (voice === "idle" && completed.current) void listen();

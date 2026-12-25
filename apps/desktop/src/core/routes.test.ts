@@ -32,12 +32,13 @@ describe("routes", () => {
   });
 
   it("routes approvals, tools and voice along the parts they use", () => {
-    expect(stops(signalsFor(ev("approval.requested"), false))).toEqual(["chat>api"]);
-    expect(stops(signalsFor(ev("approval.decided"), false))).toEqual(["api>events", "events>chat"]);
-    expect(stops(signalsFor(ev("tool.executed"), false))).toEqual(["api>database"]);
-    expect(stops(signalsFor(ev("voice.state_changed", { state: "listening" }), false))).toEqual(["chat>api"]);
+    expect(stops(signalsFor(ev("approval.requested"), false))).toEqual(["chat>security", "security>api"]);
+    expect(stops(signalsFor(ev("approval.decided"), false))).toEqual(["security>api", "api>events", "events>chat"]);
+    expect(stops(signalsFor(ev("tool.executed"), false))).toEqual(["tools>api", "api>database"]);
+    expect(stops(signalsFor(ev("voice.state_changed", { state: "listening" }), false))).toEqual(["chat>voice", "voice>api"]);
     expect(stops(signalsFor(ev("voice.state_changed", { state: "speaking" }), false))).toEqual([
-      "api>events",
+      "api>voice",
+      "voice>events",
       "events>chat",
     ]);
     expect(signalsFor(ev("voice.state_changed", { state: "idle" }), false)).toEqual([]);
@@ -50,7 +51,9 @@ describe("routes", () => {
   });
 
   it("reports each part from health, connection and runs", () => {
-    expect(Object.values(hubStates(ready)).every((s) => s.level === "ok")).toBe(true);
+    expect(Object.values(hubStates(ready)).every((s) => s.level === "ok" || s.level === "unknown")).toBe(true);
+    expect(hubStates(ready).api.level).toBe("ok");
+    expect(hubStates(ready).database.level).toBe("ok");
     const working = hubStates({ ...ready, runs: [run("running")] });
     expect(working.model).toEqual({ level: "working", detail: "loading or thinking" });
     expect(working.database.level).toBe("ok");
@@ -78,8 +81,8 @@ describe("brain geometry", () => {
     let inFissure = 0;
     for (let i = 0; i < p.count; i++) if (Math.abs(p.getX(i)) < 0.02 && p.getY(i) > 0.3) inFissure++;
     expect(inFissure).toBe(0);
-    expect(points.getAttribute("position").count).toBe(7000);
+    expect(points.getAttribute("position").count).toBe(9000);
     expect(links.getAttribute("position").count).toBeGreaterThan(100);
-    expect(HUBS).toHaveLength(6);
+    expect(HUBS).toHaveLength(16);
   });
 });

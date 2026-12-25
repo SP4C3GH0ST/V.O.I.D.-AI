@@ -2,6 +2,7 @@ import {
   Activity as ActivityIcon,
   Bot,
   BrainCircuit,
+  Database,
   FolderKanban,
   MessageCircle,
   Settings as SettingsIcon,
@@ -16,12 +17,14 @@ import { Activity } from "./screens/Activity";
 import { Agents } from "./screens/Agents";
 import { Projects } from "./screens/Projects";
 import { Approvals } from "./screens/Approvals";
+import { Database as DatabaseScreen } from "./screens/Database";
 import { Home } from "./screens/Home";
 import { Memory } from "./screens/Memory";
 import { Tools } from "./screens/Tools";
 import { Settings } from "./screens/Settings";
 import { Workflows } from "./screens/Workflows";
-import { Notices } from "./Notices";
+import { MemoryTags } from "./MemoryTags";
+import { NoticeBell, Notices } from "./Notices";
 import { LoadingScreen } from "./screens/Loading";
 import { useAppearance } from "./settings";
 import { useVoid } from "./useVoid";
@@ -33,6 +36,7 @@ const SCREENS = [
   { id: "tools", label: "Tools", icon: Wrench },
   { id: "workflows", label: "Workflows", icon: Workflow },
   { id: "memory", label: "Memory", icon: BrainCircuit },
+  { id: "database", label: "Database", icon: Database },
   { id: "activity", label: "Activity", icon: ActivityIcon },
   { id: "approvals", label: "Approvals", icon: ShieldCheck },
   { id: "settings", label: "Settings", icon: SettingsIcon },
@@ -83,13 +87,26 @@ export function App() {
   const runs = state.core.runs.length;
   const fixture = state.caps?.runtime_is_fixture ?? false;
   const [entered, setEntered] = useState(false);
+  const [softEnter, setSoftEnter] = useState(false);
   const gateOpen = state.connection === "connected" && state.ready?.ready === true;
   useEffect(() => {
     if (gateOpen) setEntered(true);
   }, [gateOpen]);
-  // Once the default model and speech are up, stay in the app. A reconnect or a background
-  // Deep warmup must not throw the window back to the loading screen.
-  const booting = !entered && !state.apiError && !gateOpen;
+  // Soft-enter after 8s of API connectivity so a slow Ollama boot cannot trap the loading screen.
+  useEffect(() => {
+    if (entered || state.apiError || state.connection !== "connected") return;
+    const t = setTimeout(() => {
+      setSoftEnter(true);
+      setEntered(true);
+    }, 8_000);
+    return () => clearTimeout(t);
+  }, [entered, state.apiError, state.connection]);
+  // Once inside, stay. A reconnect or a background Deep warmup must not throw the window back.
+  const booting = !entered && !state.apiError && !gateOpen && !softEnter;
+
+  const runtime = state.health?.components.find((c) => c.name === "runtime");
+  const runtimeDown = runtime != null && runtime.status === "down";
+  const modelWarming = (state.ready?.warming?.length ?? 0) > 0 && state.ready?.chat !== true;
 
   if (booting && !state.apiError) {
     return (
@@ -106,7 +123,7 @@ export function App() {
     <div className="shell" data-status={state.core.status}>
       <header className="topbar">
         <div className="brand" title="Virtual Orchestration Intelligence Daemon">
-          <span className="mark" aria-hidden />
+          <img className="brand-icon" src="./icon.png" width={36} height={36} alt="" aria-hidden />
           <span className="name">V.O.I.D.</span>
         </div>
         <div className="status">
@@ -126,6 +143,7 @@ export function App() {
           ))}
           <StatusPill label="events" state={state.connection === "connected" ? "ok" : "degraded"} title={state.connection} />
           </div>
+          <NoticeBell state={state} />
           <button className="stop" onClick={() => void stopAll()} title="Cancel every running task (Ctrl+Shift+S)" data-testid="stop-all">
             <Square size={11} fill="currentColor" aria-hidden />
             Stop
@@ -143,6 +161,16 @@ export function App() {
           {state.apiError}. Start V.O.I.D. with scripts\dev.ps1; this window reconnects automatically.
         </div>
       )}
+      {!state.apiError && runtimeDown && (
+        <div className="banner recover" role="status">
+          Local model is offline (often after an Ollama update). VOID stays up — chat resumes when the model boots.
+        </div>
+      )}
+      {!state.apiError && !runtimeDown && modelWarming && (
+        <div className="banner recover" role="status">
+          Loading {state.ready?.warming?.join(", ") || "models"}… other services stay available.
+        </div>
+      )}
       {stopNotice && (
         <div className="banner stopped" role="status">
           {stopNotice}
@@ -150,6 +178,7 @@ export function App() {
       )}
 
       <Notices state={state} />
+      <MemoryTags state={state} />
       <div className="body">
         <nav className="rail" aria-label="Screens">
           {SCREENS.map((s) => (
@@ -190,6 +219,7 @@ export function App() {
             />
           )}
           {screen === "memory" && <Memory />}
+          {screen === "database" && <DatabaseScreen state={state} />}
           {screen === "projects" && <Projects state={state} />}
           {screen === "workflows" && <Workflows state={state} />}
         </main>

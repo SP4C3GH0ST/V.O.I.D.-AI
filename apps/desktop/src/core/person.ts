@@ -1,21 +1,18 @@
 import * as THREE from "three";
-import { growBrows, growHair, growLashes, hairAt } from "./hair";
-import { readHead, type PartName } from "./head";
-import { clothMaterial, eyeMaterial, hairMaterial, mouthMaterial, skinMaterial } from "./skin";
+import { readHead } from "./head";
+import { meshCloth, meshEye, meshEyeCore, meshLid, meshOcclude, meshWire, type MeshLight } from "./mesh";
 
-const BROW_SHAPES = ["browInnerUp", "browOuterUp", "browDown"] as const;
-const LID_SHAPES = ["blink", "lookUp", "lookDown", "squint", "wide"] as const;
+/** Oral cavity — never drawn. Lipsync + eyelids morph the wire lattice. */
+const HIDDEN = new Set(["mouth", "gums", "teeth"] as const);
 
-/** A close-fitting high-necked top: the skin below the neckline, lifted off the body. */
+/** Close-fitting wire torso. */
 function sew(skin: THREE.BufferGeometry): THREE.BufferGeometry {
   const from = skin.getAttribute("position");
   const out = skin.getAttribute("normal");
   const position = new Float32Array(from.count * 3);
-  // The same line as `below` in the shader, which cuts it cleanly.
   const below = new Float32Array(from.count);
   for (let v = 0; v < from.count; v++) {
     const [x, y, z] = [from.getX(v), from.getY(v), from.getZ(v)];
-    // Lower at the throat than at the nape.
     below[v] = -0.5 - 0.1 * THREE.MathUtils.smoothstep(z, -0.6, 0.1) - y;
     const lift = 0.03;
     position.set([x + out.getX(v) * lift, y + out.getY(v) * lift, z + out.getZ(v) * lift], v * 3);
@@ -26,25 +23,72 @@ function sew(skin: THREE.BufferGeometry): THREE.BufferGeometry {
     const corners = [index.getX(t), index.getX(t + 1), index.getX(t + 2)];
     if (corners.some((v) => (below[v] ?? 0) > 0)) kept.push(...corners);
   }
+  const sparse: number[] = [];
+  for (let i = 0; i < kept.length; i += 9) sparse.push(kept[i]!, kept[i + 1]!, kept[i + 2]!);
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(position, 3));
-  g.setIndex(kept);
+  g.setIndex(sparse.length >= 3 ? sparse : kept);
   g.computeVertexNormals();
   return g;
 }
 
+type EyeRig = {
+  group: THREE.Group;
+  upper: THREE.Object3D;
+  lower: THREE.Object3D;
+};
+
+/**
+ * Wire eyeball + golden pupil + solid black eyelids ON the eyeball
+ * (not face-wire shading). Lids rotate shut for blink.
+ */
+function wireEye(source: THREE.BufferGeometry, eyeMat: THREE.MeshBasicMaterial, coreMat: THREE.MeshBasicMaterial): EyeRig {
+  source.computeBoundingSphere();
+  const sphere = source.boundingSphere ?? new THREE.Sphere(new THREE.Vector3(), 0.04);
+  const centre = sphere.center.clone();
+  const r = Math.max(0.03, sphere.radius * 0.95);
+  source.dispose();
+
+  const lidMat = meshLid();
+  // Upper / lower hemisphere shells slightly outside the wire globe.
+  const upperGeo = new THREE.SphereGeometry(r * 1.02, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.52);
+  const lowerGeo = new THREE.SphereGeometry(r * 1.02, 20, 10, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52);
+  const upper = new THREE.Mesh(upperGeo, lidMat);
+  const lower = new THREE.Mesh(lowerGeo, lidMat);
+  // Rest open: black lids sit on the globe rim; blink rotates them shut over the pupil.
+  upper.rotation.x = -0.7;
+  lower.rotation.x = 0.55;
+
+  const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), eyeMat);
+  // Solid black pupil disc — the “eye dot”, never gold.
+  const pupil = new THREE.Mesh(new THREE.CircleGeometry(r * 0.38, 16), coreMat);
+  pupil.position.z = r * 0.52;
+
+  const group = new THREE.Group();
+  group.position.copy(centre);
+  group.add(ball, pupil, upper, lower);
+  return { group, upper, lower };
+}
+
+/** Ensure lips attribute exists so the wire shader can paint the mouth. */
+function ensureLips(skin: THREE.BufferGeometry): void {
+  if (skin.getAttribute("lips")) return;
+  const n = skin.getAttribute("position").count;
+  skin.setAttribute("lips", new THREE.BufferAttribute(new Float32Array(n), 1));
+}
+
 export type Person = ReturnType<typeof makePerson>;
 
-/** The whole head, ready to be posed: skin, eyes, teeth, lashes, brows and hair. */
-export function makePerson(file: ArrayBuffer, compact: boolean) {
+/**
+ * Pure mesh persona:
+ * invisible depth occluder + gold wire; black eyelids sit on the eyeballs.
+ */
+export function makePerson(file: ArrayBuffer, _compact: boolean) {
   const head = readHead(file);
   const { skin, eyeL, eyeR } = head.parts;
   const p = skin.getAttribute("position");
-  const hairy = new Float32Array(p.count);
-  for (let v = 0; v < p.count; v++) hairy[v] = hairAt(p.getX(v), p.getY(v), p.getZ(v));
-  skin.setAttribute("hair", new THREE.BufferAttribute(hairy, 1));
 
-  const light = {
+  const light: MeshLight = {
     uKey: { value: new THREE.Vector3() },
     uRimA: { value: new THREE.Vector3() },
     uRimB: { value: new THREE.Vector3() },
@@ -52,66 +96,72 @@ export function makePerson(file: ArrayBuffer, compact: boolean) {
     uRimBColor: { value: new THREE.Color() },
     uLight: { value: 1 },
   };
-  const glow = { value: new THREE.Color() };
-  const eyes = [eyeL, eyeR].map((g) => {
-    g.computeBoundingBox();
-    const centre = (g.boundingBox ?? new THREE.Box3()).getCenter(new THREE.Vector3());
-    g.translate(-centre.x, -centre.y, -centre.z);
-    const mesh = new THREE.Mesh(g, eyeMaterial(glow));
-    mesh.position.copy(centre);
-    mesh.receiveShadow = true;
-    return mesh;
-  });
-  const materials: Partial<Record<PartName, THREE.Material>> = {
-    skin: skinMaterial(),
-    mouth: mouthMaterial(0x4a1512, 0.45),
-    gums: mouthMaterial(0x8a3a34, 0.4),
-    teeth: mouthMaterial(0xcfc6b4, 0.28),
-  };
-  const group = new THREE.Group();
-  group.add(...eyes);
-  const shaped: { influence: number[]; names: string[] }[] = [];
-  for (const [name, material] of Object.entries(materials) as [PartName, THREE.Material][]) {
-    const mesh = new THREE.Mesh(head.parts[name], material);
-    mesh.castShadow = name === "skin";
-    mesh.receiveShadow = name === "skin";
-    group.add(mesh);
-    shaped.push({ influence: mesh.morphTargetInfluences ?? [], names: head.shapes[name] });
-  }
-  const top = new THREE.Mesh(sew(skin), clothMaterial());
-  top.castShadow = top.receiveShadow = true;
-  group.add(top);
+  const glow = { value: new THREE.Color(0xffe014) };
+  const eyeMat = meshEye();
+  const coreMat = meshEyeCore();
+  const eyeRigs = [eyeL, eyeR].map((g) => wireEye(g, eyeMat, coreMat));
 
-  const { browL, browR, upperLidL, upperLidR, lowerLidL, lowerLidR } = head.marks;
-  const lids = [upperLidL, upperLidR].map((marks) => ({ marks, upper: true })).concat([lowerLidL, lowerLidR].map((marks) => ({ marks, upper: false })));
-  const moving: { uniform: { value: number }; name: string }[] = [];
-  const hairs = (shapes: readonly string[], grow: (follow: number[]) => THREE.BufferGeometry) => {
-    const moves = shapes.map((name) => ({ uniform: { value: 0 }, name }));
-    moving.push(...moves);
-    const uniforms = { ...light, ...Object.fromEntries(moves.map((m, i) => [`uMove${i}`, m.uniform])) };
-    const mesh = new THREE.Mesh(grow(shapes.map((s) => head.shapes.skin.indexOf(s))), hairMaterial(shapes.length, uniforms));
-    mesh.frustumCulled = false;
-    group.add(mesh);
-  };
-  hairs([], () => growHair(skin, compact ? 16_000 : 70_000));
-  hairs(BROW_SHAPES, (follow) => growBrows(skin, [browL, browR], follow));
-  hairs(LID_SHAPES, (follow) => growLashes(skin, lids, follow));
+  const group = new THREE.Group();
+  group.add(...eyeRigs.map((e) => e.group));
+
+  ensureLips(skin);
+  const wireMat = meshWire(light);
+  const clothMat = meshCloth(light);
+
+  const occlude = new THREE.Mesh(skin, meshOcclude());
+  const wire = new THREE.Mesh(skin, wireMat);
+  wire.scale.setScalar(1.001);
+  group.add(occlude, wire);
+
+  const shaped: { influence: number[]; names: string[] }[] = [
+    { influence: occlude.morphTargetInfluences ?? [], names: head.shapes.skin },
+    { influence: wire.morphTargetInfluences ?? [], names: head.shapes.skin },
+  ];
+
+  for (const name of HIDDEN) {
+    head.parts[name].dispose();
+  }
+
+  const torsoGeo = sew(skin);
+  ensureLips(torsoGeo);
+  const torsoOcc = new THREE.Mesh(torsoGeo, meshOcclude());
+  const torsoWire = new THREE.Mesh(torsoGeo, clothMat);
+  torsoWire.scale.setScalar(1.001);
+  group.add(torsoOcc, torsoWire);
 
   return {
     group,
-    eyes,
+    eyes: eyeRigs.map((e) => e.group),
     light,
     glow,
+    eyeMat,
+    wireMat,
     vertices: p.count,
     setShapes(weights: Record<string, number>): void {
       for (const { influence, names } of shaped) names.forEach((n, i) => (influence[i] = weights[n] ?? 0));
-      for (const m of moving) m.uniform.value = weights[m.name] ?? 0;
+    },
+    /** 0 open → 1 fully closed. Black lids on the eyeballs only. */
+    setLids(closed: number): void {
+      const c = THREE.MathUtils.clamp(closed, 0, 1);
+      for (const eye of eyeRigs) {
+        eye.upper.rotation.x = -0.7 + c * 1.15;
+        eye.lower.rotation.x = 0.55 - c * 0.95;
+      }
     },
     dispose(): void {
+      const geos = new Set<THREE.BufferGeometry>();
+      const mats = new Set<THREE.Material>();
       group.traverse((o) => {
         if (!(o instanceof THREE.Mesh)) return;
-        o.geometry.dispose();
-        (o.material as THREE.Material).dispose();
+        if (!geos.has(o.geometry)) {
+          geos.add(o.geometry);
+          o.geometry.dispose();
+        }
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+          if (mats.has(m)) continue;
+          mats.add(m);
+          m.dispose();
+        }
       });
     },
   };

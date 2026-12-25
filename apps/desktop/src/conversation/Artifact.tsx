@@ -1,27 +1,41 @@
 import type { FilePreviewOut } from "@void/contracts";
 import { FileSpreadsheet, FileText, FolderOpen, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { grantPermission, useChatPermissions } from "./ChatPermissions";
 
 export function OpenButton({ path }: { path: string }) {
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const perms = useChatPermissions();
+
+  const open = () => {
+    setBusy(true);
+    setNote(null);
+    void window.void.openFile(path).then((r) => {
+      setBusy(false);
+      setNote(r.ok ? (r.value.opened ? null : "No window was seen") : r.error);
+    });
+  };
+
   return (
     <>
-      <button
-        type="button"
-        className="ghost small"
-        disabled={busy}
-        onClick={() => {
-          setBusy(true);
-          setNote(null);
-          void window.void.openFile(path).then((r) => {
-            setBusy(false);
-            setNote(r.ok ? (r.value.opened ? null : "No window was seen") : r.error);
-          });
-        }}
-      >
+      <button type="button" className="ghost small" disabled={busy} onClick={open}>
         {busy ? "Opening\u2026" : "Open"}
       </button>
+      {!perms.autoOpenFiles && (
+        <button
+          type="button"
+          className="ghost small"
+          disabled={busy}
+          title="Open this file and remember for next time"
+          onClick={() => {
+            grantPermission("autoOpenFiles");
+            open();
+          }}
+        >
+          Allow &amp; remember
+        </button>
+      )}
       {note && (
         <span className="muted" role="alert">
           {note}
@@ -41,16 +55,32 @@ export function ArtifactCard({
   path: string;
   location?: string;
   name?: string;
-  /** When true, load an inline preview under the card (chat / project runs). */
+  /** When true, load an inline preview under the card (opt-in; never auto-opens the file). */
   expanded?: boolean;
 }) {
   const label = name || path.split(/[/\\]/).pop() || path;
   const [preview, setPreview] = useState(false);
   const [inline, setInline] = useState<FilePreviewOut | null>(null);
+  const [copied, setCopied] = useState(false);
+  const perms = useChatPermissions();
   const where = inline?.location || location || path;
+  const downloadHref = where ? `file:///${where.replace(/\\/g, "/")}` : "";
   const Icon = label.endsWith(".xlsx") ? FileSpreadsheet : FileText;
+  const wantPreview = expanded && perms.allowPreviews;
+
+  const copyDownload = () => {
+    const text = downloadHref || where;
+    void window.void.copyText(text).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    });
+  };
 
   useEffect(() => {
+    if (!wantPreview) {
+      setInline(null);
+      return;
+    }
     let current = true;
     void window.void.previewFile(path).then((r) => {
       if (current && r.ok) setInline(r.value);
@@ -58,7 +88,7 @@ export function ArtifactCard({
     return () => {
       current = false;
     };
-  }, [path]);
+  }, [path, wantPreview]);
 
   return (
     <>
@@ -83,9 +113,23 @@ export function ArtifactCard({
           </button>
           <OpenButton path={path} />
           <RevealButton path={path} />
+          <button
+            type="button"
+            className="ghost small"
+            title={downloadHref || where}
+            onClick={copyDownload}
+          >
+            {copied ? "Copied" : "Download link"}
+          </button>
         </div>
+        {downloadHref && (
+          <p className="file-download muted" title="Local downloadable path — Open or Folder to get the file">
+            <span className="sr-only">Download link: </span>
+            <code className="file-path">{downloadHref}</code>
+          </p>
+        )}
       </div>
-      {expanded && inline?.text && (
+      {wantPreview && inline?.text && (
         <pre className="artifact-inline" data-testid="artifact-inline">
           {inline.text.length > 8_000 ? `${inline.text.slice(0, 8_000)}\n\n… (truncated — use Expand)` : inline.text}
         </pre>

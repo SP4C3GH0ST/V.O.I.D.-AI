@@ -43,6 +43,15 @@ import type {
   VoidEvent,
 } from "@void/contracts";
 
+export type SpeechCorrection = {
+  id: string;
+  heard: string;
+  meant: string;
+  hits: number;
+  source: string;
+  updated_at: string;
+};
+
 export type ToolFactoryProposeIn = {
   name: string;
   description: string;
@@ -84,6 +93,8 @@ export interface SendOptions {
   reasoning: boolean;
   /** Said aloud: the reply is kept short enough to be read out. */
   spoken: boolean;
+  /** Composer Deep selected — research first; label must show Deep even when spoken. */
+  deep?: boolean;
   /** Deep: look things up with this model, then answer with `model`. */
   researchModel?: string | null;
 }
@@ -180,6 +191,9 @@ export interface VoidBridge {
   createMemory(input: MemoryCreateIn): Promise<BridgeResult<MemoryItem>>;
   updateMemory(memoryId: string, patch: MemoryPatchIn): Promise<BridgeResult<MemoryItem>>;
   deleteMemory(memoryId: string): Promise<BridgeResult<null>>;
+  listSpeechCorrections(): Promise<BridgeResult<SpeechCorrection[]>>;
+  updateSpeechCorrection(id: string, meant: string): Promise<BridgeResult<SpeechCorrection>>;
+  deleteSpeechCorrection(id: string): Promise<BridgeResult<null>>;
   listModels(): Promise<BridgeResult<ModelCatalogOut>>;
   listAgents(): Promise<BridgeResult<AgentDefinition[]>>;
   proposeAgent(input: AgentProposalIn): Promise<BridgeResult<AgentDefinition>>;
@@ -271,6 +285,9 @@ export const CHANNELS = {
   memoriesCreate: "void:memories:create",
   memoriesUpdate: "void:memories:update",
   memoriesDelete: "void:memories:delete",
+  speechList: "void:speech:list",
+  speechUpdate: "void:speech:update",
+  speechDelete: "void:speech:delete",
   modelsList: "void:models:list",
   agentsList: "void:agents:list",
   agentsPropose: "void:agents:propose",

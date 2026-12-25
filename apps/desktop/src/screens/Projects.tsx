@@ -127,23 +127,30 @@ export function Projects({ state }: { state: VoidState }) {
           Create a 5-step cited report project (Research → Review → Owner Approval → Workspace Artifact →
           Notify). It starts as a draft until you activate it.
         </p>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <label htmlFor="project-demo-topic">Topic</label>
-          <input
-            id="project-demo-topic"
-            aria-label="Project topic"
-            value={topic}
-            onChange={(e) => setTopic(e.target.value)}
-            style={{ width: 260 }}
-          />
-          <button
-            type="button"
-            className="primary small"
-            onClick={() => void createDemo()}
-            disabled={!topic.trim()}
-          >
-            Create cited report project
-          </button>
+        <div className="hud-form">
+          <div className="hud-row">
+            <label className="hud-field" htmlFor="project-demo-topic">
+              <span className="hud-label">Topic</span>
+              <input
+                id="project-demo-topic"
+                className="hud-input"
+                aria-label="Project topic"
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                placeholder="solar policy"
+              />
+            </label>
+            <div className="hud-actions">
+              <button
+                type="button"
+                className="hud-btn"
+                onClick={() => void createDemo()}
+                disabled={!topic.trim()}
+              >
+                Create cited report project
+              </button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -255,90 +262,94 @@ export function Projects({ state }: { state: VoidState }) {
         {runs.length === 0 ? (
           <p className="muted">No project runs yet.</p>
         ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th scope="col">Run</th>
-                <th scope="col">Status</th>
-                <th scope="col">Checkpoints</th>
-                <th scope="col">Artifacts &amp; Effects</th>
-                <th scope="col">
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.map((r) => (
-                <tr key={r.id}>
-                  <td>
-                    <code>{r.id.slice(0, 8)}</code>
-                    {r.error ? <div className="notice-inline">{r.error}</div> : null}
-                  </td>
-                  <td>
-                    <span className={`run-chip ${r.status}`}>{r.status}</span>
-                  </td>
-                  <td>
-                    <div style={{ display: "grid", gap: 4 }}>
-                      {r.node_states.map((n) => (
-                        <div key={n.node_id} style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                          <span className={`run-chip ${n.status}`}>{n.status}</span>
-                          <span>{n.title}</span>
-                          {n.status === "waiting_approval" ? (
-                            <>
-                              <button
-                                type="button"
-                                className="primary small"
-                                aria-label={`Approve ${n.node_id}`}
-                                onClick={() => void approveNode(r.id, n.node_id, true)}
-                              >
-                                Approve
-                              </button>
-                              <button
-                                type="button"
-                                className="danger small"
-                                aria-label={`Deny ${n.node_id}`}
-                                onClick={() => void approveNode(r.id, n.node_id, false)}
-                              >
-                                Deny
-                              </button>
-                            </>
-                          ) : null}
-                        </div>
-                      ))}
-                    </div>
-                  </td>
-                  <td>
-                    {(r.artifacts ?? []).length > 0 ? (
-                      <div className="artifact-stack">
-                        {(r.artifacts ?? []).map((a) => (
-                          <ArtifactCard key={a} path={a} name={a.split(/[/\\]/).pop()} expanded />
+          <div className="table-wrap">
+            <table className="table project-runs">
+              <thead>
+                <tr>
+                  <th scope="col">Run</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Checkpoints</th>
+                  <th scope="col">Artifacts &amp; Effects</th>
+                  <th scope="col">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {runs.map((r) => (
+                  <tr key={r.id}>
+                    <td>
+                      <code>{r.id.slice(0, 8)}</code>
+                      {r.error ? <div className="notice-inline">{r.error}</div> : null}
+                    </td>
+                    <td>
+                      <span className={`run-chip ${r.status}`}>{r.status}</span>
+                    </td>
+                    <td>
+                      <div className="checkpoint-list">
+                        {r.node_states.map((n) => (
+                          <div key={n.node_id} className="checkpoint-row">
+                            <span className={`run-chip ${n.status}`}>{n.status}</span>
+                            <span>{n.title}</span>
+                            {n.status === "waiting_approval" ? (
+                              <span className="stack-row actions">
+                                <button
+                                  type="button"
+                                  className="primary small"
+                                  aria-label={`Approve ${n.node_id}`}
+                                  onClick={() => void approveNode(r.id, n.node_id, true)}
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  className="danger small"
+                                  aria-label={`Deny ${n.node_id}`}
+                                  onClick={() => void approveNode(r.id, n.node_id, false)}
+                                >
+                                  Deny
+                                </button>
+                              </span>
+                            ) : (
+                              <span />
+                            )}
+                          </div>
                         ))}
                       </div>
-                    ) : null}
-                    {(r.effects ?? []).length > 0 ? (
-                      <div className="muted" style={{ marginTop: 6 }}>
-                        Effects: {(r.effects ?? []).map((e) => `${e.effect_kind}:${e.status}`).join(", ")}
-                      </div>
-                    ) : !(r.artifacts ?? []).length ? (
-                      <span className="muted">—</span>
-                    ) : null}
-                  </td>
-                  <td>
-                    {!TERMINAL.has(r.status) ? (
-                      <button
-                        type="button"
-                        className="ghost small"
-                        aria-label={`Cancel project run ${r.id}`}
-                        onClick={() => void cancelRun(r.id)}
-                      >
-                        Cancel
-                      </button>
-                    ) : null}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                    </td>
+                    <td>
+                      {(r.artifacts ?? []).length > 0 ? (
+                        <div className="artifact-stack">
+                          {(r.artifacts ?? []).map((a) => (
+                            <ArtifactCard key={a} path={a} name={a.split(/[/\\]/).pop()} expanded />
+                          ))}
+                        </div>
+                      ) : null}
+                      {(r.effects ?? []).length > 0 ? (
+                        <div className="muted" style={{ marginTop: 6 }}>
+                          Effects: {(r.effects ?? []).map((e) => `${e.effect_kind}:${e.status}`).join(", ")}
+                        </div>
+                      ) : !(r.artifacts ?? []).length ? (
+                        <span className="muted">—</span>
+                      ) : null}
+                    </td>
+                    <td>
+                      {!TERMINAL.has(r.status) ? (
+                        <button
+                          type="button"
+                          className="ghost small"
+                          aria-label={`Cancel project run ${r.id}`}
+                          onClick={() => void cancelRun(r.id)}
+                        >
+                          Cancel
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </div>

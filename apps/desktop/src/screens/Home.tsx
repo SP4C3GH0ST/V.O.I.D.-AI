@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Conversation } from "@void/contracts";
 import { activeRunId, addEvents, foldMessages, removeConversation, toMarkdown, type EventStore } from "../chat";
+import { ArtifactRail } from "../conversation/ArtifactRail";
+import { ChatApprovals } from "../conversation/ChatApprovals";
+import { ChatPermissionsBar } from "../conversation/ChatPermissions";
 import { Composer } from "../conversation/Composer";
 import { CopyButton } from "../conversation/CopyButton";
 import { sortConversations, titleOf } from "../conversation/groups";
@@ -20,9 +23,9 @@ const NO_MODELS: readonly string[] = [];
 
 const STARTERS = [
   { title: "Write a document", text: "Write a one-page Word document that explains how solar panels work." },
-  { title: "Think it through", text: "Help me decide between two options. Ask me what they are, then compare them honestly." },
+  { title: "PC status", text: "List my open windows and any notifications, then summarise what needs attention." },
   { title: "Today's news", text: "What are the most important technology news stories today?" },
-  { title: "Make a spreadsheet", text: "Make a spreadsheet for a monthly budget with income, rent, food, savings and what is left over." },
+  { title: "Agentic research", text: "Do agentic AI research comparing two topics I name, with a spreadsheet and Word brief." },
 ] as const;
 
 export function Home({ state, appearance, setAppearance, visible, request }: {
@@ -165,7 +168,8 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
           model: mode.model,
           reasoning: mode.reasoning,
           spoken,
-          researchModel: spoken ? null : mode.researchModel,
+          deep: mode.id === "deep",
+          researchModel: mode.researchModel ?? (mode.id === "deep" ? mode.model : null),
         });
         if (!r.ok) {
           setNotice(r.error);
@@ -311,7 +315,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
             <h1>What's on your mind?</h1>
             <p className="muted">
               {chatAvailable
-                ? "Ask in chat or by voice — files, memory, projects, agents, and workflows are all reachable here. Tabs are for browsing; chat is the control plane."
+                ? "Ask anything in chat or by voice — search, memory, projects, agents, workflows, files, apps. Tabs browse; chat does the work."
                 : "Waiting for the local model to be ready."}
             </p>
           </div>
@@ -345,6 +349,8 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
               </button>
             </div>
           )}
+          <ChatApprovals subscribe={state.subscribe} />
+          <ChatPermissionsBar />
           <Composer
             inputRef={input}
             draft={draft}
@@ -394,6 +400,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
           )}
         </div>
       </section>
+      {visible && <ArtifactRail steps={messages.flatMap((m) => m.steps ?? [])} />}
       {visible && (
         <BrainPanel
           state={state}
@@ -409,7 +416,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
           <TalkPanel
             phase={talk.phase}
             blocked={talkBlocked}
-            duplex={state.voice?.knows_owner ?? false}
+            duplex
             said={lastUser ?? ""}
             reply={messages.at(-1)?.role === "assistant" ? (messages.at(-1)?.text ?? "") : ""}
             onStart={startTalk}

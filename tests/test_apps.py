@@ -46,19 +46,30 @@ def test_an_app_opens_only_when_the_owner_named_it(tmp_path: Path, opened: list[
     assert not Toolbox(tmp_path, "What is Spotify?").run("open_app", {"name": "Spotify"}).verified
     assert not Toolbox(tmp_path, "Open Spotify").run("open_app", {"name": "Spotify --flag & calc"}).verified
     assert len(opened) == 1
+    # YouTube ask may open Chrome without saying "Chrome".
+    assert Toolbox(tmp_path, "Open YouTube and show me a video").run(
+        "open_app", {"name": "Google Chrome"}
+    ).verified
+    assert opened[-1] == "shell:AppsFolder\\Chrome"
 
 
-def test_a_site_opens_only_when_named_and_nothing_travels_in_the_address(
+def test_a_site_opens_only_when_named_and_deep_links_need_search_intent(
     tmp_path: Path, opened: list[str]
 ) -> None:
     box = Toolbox(tmp_path, "Open YouTube")
+    # Bare open → homepage only (random path from page text must not travel).
     assert box.run("open_website", {"url": "https://www.youtube.com/x?data=private"}).verified
     assert opened == ["https://www.youtube.com/"]
+    # Owner asked to search → keep the full results URL.
+    search = Toolbox(tmp_path, "Open YouTube and search for a cat video")
+    cat = "https://www.youtube.com/results?search_query=cat+videos"
+    assert search.run("open_website", {"url": cat}).verified
+    assert opened[-1] == cat
     for url in ("https://evil.example/", "http://youtube.com", "file:///C:/x", "https://youtube.evil.com/"):
-        assert not box.run("open_website", {"url": url}).verified, url
+        assert not Toolbox(tmp_path, "Open YouTube").run("open_website", {"url": url}).verified, url
     given = "https://example.com/a?b=1"
     assert Toolbox(tmp_path, f"open {given}").run("open_website", {"url": given}).verified
-    assert opened[-1] == given and len(opened) == 2
+    assert opened[-1] == given
 
 
 def test_agents_cannot_open_anything() -> None:

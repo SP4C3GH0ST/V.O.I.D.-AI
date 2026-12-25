@@ -252,7 +252,7 @@ export function getBrain(compact: boolean): BrainGeometry {
   if (cached) return cached;
   const rnd = random(1977);
   const folds = (p: V3) => groove(p[0], p[1], p[2]);
-  const detail = compact ? 26 : 56;
+  const detail = compact ? 28 : 64;
   const body = merge([
     wrap(detail, [0.34, 0.02, 0], hemisphere, folds, 0.055, false),
     // Different folds on the left: real hemispheres are not mirror images.
@@ -260,9 +260,9 @@ export function getBrain(compact: boolean): BrainGeometry {
     wrap(compact ? 14 : 34, [0, -0.52, -0.66], cerebellum, (p) => 0.5 + 0.5 * Math.sin(p[1] * 85 + p[2] * 22), 0.02, false),
     wrap(compact ? 8 : 16, [0, -0.7, -0.31], stem, () => 0.15, 0, false),
   ]);
-  const pointCount = compact ? 7_000 : 60_000;
+  const pointCount = compact ? 9_000 : 85_000;
   const points = scatter(body, pointCount, rnd);
-  const links = connect(points, compact ? 260 : 1_800, compact ? 0.22 : 0.105, rnd);
+  const links = connect(points, compact ? 360 : 2_600, compact ? 0.2 : 0.095, rnd);
   const brain = { body, points, links, pointCount };
   cache.set(compact, brain);
   return brain;

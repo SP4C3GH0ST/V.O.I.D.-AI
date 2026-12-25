@@ -56,7 +56,7 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
           <label htmlFor="display">Show</label>
           <select id="display" value={appearance.display} onChange={(e) => setAppearance({ display: e.target.value === "face" ? "face" : "brain" })}>
             <option value="brain">Brain</option>
-            <option value="face">Face: speaks with V.O.I.D.&apos;s voice</option>
+            <option value="face">VOID Persona: speaks with V.O.I.D.&apos;s voice</option>
           </select>
 
           <label htmlFor="motion">Motion</label>
@@ -84,8 +84,8 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
 
           <label htmlFor="palette">Colour</label>
           <select id="palette" value={appearance.palette} onChange={(e) => setAppearance({ palette: e.target.value === "amber" ? "amber" : "cyan" })}>
-            <option value="cyan">Cyan</option>
-            <option value="amber">Amber</option>
+            <option value="amber">Yellow</option>
+            <option value="cyan">Silver</option>
           </select>
 
           <label htmlFor="intensity">Visual intensity</label>
@@ -101,7 +101,7 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
 
           <label className="check">
             <input type="checkbox" checked={orbEnabled} onChange={(e) => setOrb(e.target.checked)} />
-            Ambient orb
+            Ambient orb (opens with V.O.I.D.; VOID Persona + Initiate link)
           </label>
           <span className="hint">A small always-on-top brain in the corner of the screen. Also in the tray menu.</span>
         </div>

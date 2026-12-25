@@ -11,12 +11,13 @@ import {
   Tray,
   type IpcMainInvokeEvent,
 } from "electron";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { ApiClient, EventStream, VOICE_TURN_TIMEOUT_MS } from "./api";
 import { CHANNELS, RECENT_EVENTS, type BridgeResult, type ConnectionState } from "./bridge";
-import { animateIcon } from "./icon";
+import { applyStaticIcon } from "./icon";
 import {
   agentAction,
   agentProposal,
@@ -44,10 +45,29 @@ import {
   workspacePath,
 } from "./validate";
 
+// Must match scripts/make-shortcut.ps1 so pin/relaunch groups with V.O.I.D., not Electron.
+if (process.platform === "win32") {
+  app.setAppUserModelId("VOID.Desktop");
+}
+app.setName("V.O.I.D.");
+
 // The token arrives from scripts/dev.ps1 and is removed from the environment so no child process inherits it.
 const token = process.env.VOID_API_TOKEN ?? "";
 delete process.env.VOID_API_TOKEN;
 const apiBase = loopbackUrl(process.env.VOID_API_URL ?? "http://127.0.0.1:8765");
+
+/** dist-electron → desktop → apps → VOID repo root. */
+const repoRoot = path.resolve(__dirname, "..", "..", "..");
+
+/** Taskbar pin / bare VOID.exe has no token — hand off to launch.ps1 so API + desktop come up together. */
+function relaunchFullStack(): void {
+  const launch = path.join(repoRoot, "scripts", "launch.ps1");
+  spawn(
+    "powershell.exe",
+    ["-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-WindowStyle", "Hidden", "-File", launch],
+    { detached: true, stdio: "ignore", windowsHide: true, cwd: repoRoot },
+  ).unref();
+}
 
 const rendererIndex = path.join(__dirname, "..", "dist", "index.html");
 const rendererUrl = pathToFileURL(rendererIndex).href;
@@ -129,6 +149,7 @@ function registerIpc(client: ApiClient): void {
           model: opts.model,
           reasoning: opts.reasoning,
           spoken: opts.spoken,
+          ...(opts.deep === true ? { deep: true } : {}),
           ...(opts.researchModel ? { research_model: opts.researchModel } : {}),
         };
       })(),
@@ -241,6 +262,15 @@ function registerIpc(client: ApiClient): void {
   );
   handle(CHANNELS.memoriesDelete, (id) =>
     client.request("DELETE", `/v1/memories/${uuid(id, "memory id")}`),
+  );
+  handle(CHANNELS.speechList, () => client.request("GET", "/v1/speech/corrections?limit=400"));
+  handle(CHANNELS.speechUpdate, (id, meant) =>
+    client.request("PATCH", `/v1/speech/corrections/${uuid(id, "speech id")}`, {
+      meant: String(meant ?? "").trim(),
+    }),
+  );
+  handle(CHANNELS.speechDelete, (id) =>
+    client.request("DELETE", `/v1/speech/corrections/${uuid(id, "speech id")}`),
   );
   handle(CHANNELS.modelsList, () => client.request("GET", "/v1/models"));
   handle(CHANNELS.agentsList, () => client.request("GET", "/v1/agents?limit=200"));
@@ -402,7 +432,7 @@ function createWindow(): BrowserWindow {
     minHeight: 600,
     backgroundColor: "#05070a",
     title: "V.O.I.D.",
-    icon: path.join(assets, "icon.png"),
+    icon: path.join(assets, process.platform === "win32" ? "void.ico" : "icon.png"),
     show: false,
     webPreferences: WEB_PREFERENCES,
   });
@@ -419,7 +449,7 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
-const ORB_SIZE = 220;
+const ORB_SIZE = 300;
 
 function setOrb(enabled: boolean): boolean {
   if (enabled && !orb) {
@@ -431,6 +461,7 @@ function setOrb(enabled: boolean): boolean {
       y: area.y + area.height - ORB_SIZE - 24,
       frame: false,
       transparent: true,
+      backgroundColor: "#00000000",
       resizable: false,
       maximizable: false,
       fullscreenable: false,
@@ -441,6 +472,8 @@ function setOrb(enabled: boolean): boolean {
       show: false,
       webPreferences: WEB_PREFERENCES,
     });
+    // Windows DWM: keep the chrome fully see-through so only the mesh shows.
+    orb.setBackgroundColor("#00000000");
     orb.setAlwaysOnTop(true, "floating");
     orb.once("ready-to-show", () => orb?.showInactive());
     watchRenderer(orb, "orb");
@@ -496,19 +529,20 @@ if (!app.requestSingleInstanceLock()) {
   app.on("second-instance", showMain);
   app.whenReady().then(() => {
     if (token.length < 32) {
-      console.error("VOID_API_TOKEN is missing; start V.O.I.D. with scripts/dev.ps1");
-      app.exit(2);
+      log("VOID_API_TOKEN missing — relaunching via scripts/launch.ps1 (pin or direct VOID.exe)");
+      relaunchFullStack();
+      app.exit(0);
       return;
     }
-    // Its own taskbar button and icon, rather than a generic Electron one.
-    app.setAppUserModelId("VOID.Desktop");
     harden();
     Menu.setApplicationMenu(null);
     const client = new ApiClient(apiBase, token);
     registerIpc(client);
     win = createWindow();
     createTray(client);
-    const stopIcon = tray ? animateIcon(assets, win, tray) : () => undefined;
+    // Ambient orb always opens with the app (same persona animation + Talk).
+    setOrb(true);
+    const stopIcon = tray ? applyStaticIcon(assets, win, tray) : () => undefined;
     const stream = new EventStream(
       apiBase,
       token,

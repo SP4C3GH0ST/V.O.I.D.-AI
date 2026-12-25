@@ -24,6 +24,7 @@ export interface ChatMessage {
   /** Assistant replies: which model answered, whether it reasoned first, and when the run began and ended. */
   model?: string;
   reasoning?: boolean;
+  deep?: boolean;
   startedAt?: number;
   endedAt?: number;
   steps?: ToolStep[];
@@ -83,6 +84,7 @@ export function foldMessages(events: ReadonlyMap<number, VoidEvent> | undefined)
             startedAt: Date.parse(e.timestamp),
             ...(typeof p.model === "string" ? { model: p.model } : {}),
             ...(typeof p.reasoning === "boolean" ? { reasoning: p.reasoning } : {}),
+            ...(p.deep === true ? { deep: true } : {}),
           };
           assistant.set(runId, reply);
           messages.push(reply);

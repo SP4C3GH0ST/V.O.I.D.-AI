@@ -14,6 +14,15 @@ def test_detects_spreadsheet_request() -> None:
     assert requested_file_tool("what is a spreadsheet") is None
 
 
+def test_detects_sheet_and_document() -> None:
+    from void.runtime.file_intent import requested_file_tools
+
+    tools = requested_file_tools(
+        "create any sort of spreadsheets or charts and a word document with downloadable links"
+    )
+    assert tools == ["create_spreadsheet", "create_document"]
+
+
 def test_sheet_shape_rows_and_cols() -> None:
     assert sheet_shape("16 rows and 5 columns") == (16, 5)
     assert sheet_shape("five column into five rows spreadsheet".replace("five", "5")) == (5, 5)

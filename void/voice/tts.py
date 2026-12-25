@@ -108,8 +108,8 @@ def synthesize(text: str, root: Path, voice: str) -> tuple[np.ndarray, int]:
     lang = "en-gb" if voice.startswith("b") else "en-us"
     kokoro = _load_kokoro(root)
     style = np.mean([kokoro.get_voice_style(name) for name in voice.split("+")], axis=0)
-    # Slightly brisk for crisp diction without sounding rushed.
-    samples, rate = kokoro.create(text, voice=style, speed=1.06, lang=lang)
+    # Composed Jarvis pace: slightly unhurried so phrasing and pauses read clearly.
+    samples, rate = kokoro.create(text, voice=style, speed=0.97, lang=lang)
     audio = _crisp(np.asarray(samples, dtype=np.float32), int(rate))
     return audio, int(rate)
 
@@ -158,6 +158,22 @@ def spoken_parts(text: str) -> list[str]:
     parts = re.split(r"\n+|(?<=[.!?])\s+", text)
     clean = (re.sub(r"\s+", " ", part).strip() for part in parts)
     return [part for part in clean if re.search(r"\w", part)]
+
+
+def pause_after(part: str) -> float:
+    """Natural breath after a spoken piece (seconds of silence before the next)."""
+    t = part.rstrip()
+    if not t:
+        return 0.0
+    if t.endswith(("?", "!")):
+        return 0.38
+    if t.endswith("."):
+        return 0.3
+    if t.endswith((":", ";")):
+        return 0.22
+    if t.endswith(","):
+        return 0.14
+    return 0.2
 
 
 _SENTENCE_END = re.compile(r"[.!?:](?=\s)|\n")
@@ -237,9 +253,13 @@ class Speaker:
         return self._thread is not None and self._thread.is_alive()
 
     def aloud(self, within_s: float = 4.0) -> str:
-        """What is being said, or was until `within_s` seconds ago."""
+        """What is being said, or was until `within_s` seconds ago (for live barge matching)."""
         since = time.monotonic() - within_s
         return " ".join(text for text, until in list(self._aloud) if until > since)
+
+    def utterance_text(self) -> str:
+        """The whole utterance so far — used to strip post-speech room echo from the next turn."""
+        return " ".join(text for text, _ in list(self._aloud))
 
     def duck(self, quiet: bool) -> None:
         """Speak softly, so that the owner can be heard over the reply."""
@@ -313,10 +333,47 @@ class Speaker:
             if self._on_finish is not None:
                 self._on_finish()
 
+    def _write_audio(
+        self,
+        stream: Any,
+        samples: np.ndarray,
+        rate: int,
+        stop: threading.Event,
+        *,
+        due: list[float],
+        volume: list[float],
+    ) -> None:
+        """Play samples and keep the echo canceller locked to what the room hears."""
+        step = rate // 20
+        reference = to_reference(samples, rate) if self._echo is not None else None
+        for at in range(0, len(samples), step):
+            if stop.is_set():
+                break
+            piece = samples[at : at + step]
+            target = self._volume
+            ramp = np.linspace(volume[0], target, len(piece), dtype=np.float32)
+            if self._echo is not None and reference is not None:
+                now = self._echo.clock()
+                due[0] = due[0] if due[0] > now else now + float(stream.latency)
+                first, last = (n * ECHO_RATE // rate for n in (at, at + len(piece)))
+                heard = (
+                    reference[first:last]
+                    * np.linspace(volume[0], target, last - first)[: len(reference) - first]
+                )
+                self._echo.played(heard, ECHO_RATE, due[0])
+                due[0] += len(piece) / rate
+            elif self._echo is not None:
+                now = self._echo.clock()
+                due[0] = due[0] if due[0] > now else now + float(stream.latency)
+                self._echo.played(np.zeros(len(piece), dtype=np.float32), rate, due[0])
+                due[0] += len(piece) / rate
+            volume[0] = target
+            stream.write((piece * ramp).reshape(-1, 1))
+
     def _play(self, parts: Iterator[str], stop: threading.Event, started: Callable[[], None]) -> None:
         import sounddevice as sd
 
-        # The next sentence is prepared while the current one plays, so there are no gaps.
+        # Next sentence synthesizes while the current one plays; natural pauses sit between pieces.
         ready: queue.Queue[tuple[np.ndarray, int, str] | Exception | None] = queue.Queue()
 
         def produce() -> None:
@@ -329,8 +386,8 @@ class Speaker:
 
         threading.Thread(target=produce, daemon=True, name="void-tts-synth").start()
         stream: Any = None
-        due = 0.0  # when the next sample becomes audible
-        volume = 1.0
+        due = [0.0]
+        volume = [1.0]
         try:
             while not stop.is_set():
                 try:
@@ -347,35 +404,20 @@ class Speaker:
                     stream.start()
                     # Quiet lead-in so Bluetooth / device buffers do not eat the first word (~250 ms).
                     pad = np.zeros(max(1, rate // 4), dtype=np.float32)
-                    stream.write(pad.reshape(-1, 1))
+                    self._write_audio(stream, pad, rate, stop, due=due, volume=volume)
                     started()
-                self._aloud.append((part, time.monotonic() + len(samples) / rate + float(stream.latency)))
+                hold = pause_after(part)
+                self._aloud.append(
+                    (part, time.monotonic() + len(samples) / rate + hold + float(stream.latency))
+                )
                 if self._on_mouth is not None:
-                    # Everything before this sentence is already in the device's buffer.
                     at_time = time.time() + float(stream.latency)
                     sounds = phonemes(part, self._root, self._voice)
                     self._on_mouth(mouth_track(samples, rate, sounds), at_time)
-                step = rate // 20
-                reference = to_reference(samples, rate) if self._echo is not None else None
-                for at in range(0, len(samples), step):
-                    if stop.is_set():
-                        break
-                    piece = samples[at : at + step]
-                    target = self._volume
-                    # A sudden change of volume would click.
-                    ramp = np.linspace(volume, target, len(piece), dtype=np.float32)
-                    if self._echo is not None and reference is not None:
-                        now = self._echo.clock()
-                        due = due if due > now else now + float(stream.latency)
-                        first, last = (n * ECHO_RATE // rate for n in (at, at + len(piece)))
-                        heard = (
-                            reference[first:last]
-                            * np.linspace(volume, target, last - first)[: len(reference) - first]
-                        )
-                        self._echo.played(heard, ECHO_RATE, due)
-                        due += len(piece) / rate
-                    volume = target
-                    stream.write((piece * ramp).reshape(-1, 1))
+                self._write_audio(stream, samples, rate, stop, due=due, volume=volume)
+                if hold > 0 and not stop.is_set():
+                    silence = np.zeros(max(1, int(rate * hold)), dtype=np.float32)
+                    self._write_audio(stream, silence, rate, stop, due=due, volume=volume)
         finally:
             if stream is not None:
                 if stop.is_set():

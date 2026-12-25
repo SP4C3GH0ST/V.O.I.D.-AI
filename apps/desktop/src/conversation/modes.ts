@@ -15,9 +15,14 @@ function short(model: string): string {
   return model.replace(/^ollama\//, "");
 }
 
-export function modeLabel(model: string | undefined, reasoning: boolean | undefined): string | null {
+export function modeLabel(
+  model: string | undefined,
+  reasoning: boolean | undefined,
+  deep?: boolean,
+): string | null {
   if (!model) return null;
   const name = short(model);
+  if (deep) return `Deep · ${name}`;
   if (reasoning === false) return `Quick · ${name}`;
   if (reasoning === true) return `Balanced · ${name}`;
   return name;
@@ -43,18 +48,16 @@ export function useMode(
   });
   const [picked, setPicked] = useState<string>(() => localStorage.getItem(MODEL_KEY) ?? defaultModel);
   const answer = models.includes(picked) ? picked : models.includes(defaultModel) ? defaultModel : models[0]!;
-  const other = models.find((m) => m !== answer) ?? null;
-  const research = id === "deep" ? (answer === defaultModel ? other : defaultModel) : null;
-  const researchModel = research && research !== answer ? research : null;
+  // Same model for Deep lookup + answer. A second 14B on a 16 GB card evicts the answer model
+  // mid-chat (USB reload looks like "API dead" / no reply).
+  const researchModel = id === "deep" ? answer : null;
 
   const hint =
     id === "quick"
       ? `Answers straight away (${short(answer)})`
       : id === "balanced"
         ? `Thinks, then answers (${short(answer)})`
-        : researchModel
-          ? `Looks it up with ${short(researchModel)}, then answers with ${short(answer)}`
-          : `Thinks, then answers (${short(answer)})`;
+        : `Looks it up, then answers (${short(answer)})`;
 
   const mode: Mode = {
     id,

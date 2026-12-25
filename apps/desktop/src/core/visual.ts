@@ -16,10 +16,10 @@ export interface VisualTarget {
   brightness: number;
 }
 
-/** A gold hologram in both palettes; activity is cyan against it, or white-gold with the amber palette. */
+/** Pitch-black stage: silver or one sharp yellow accent — no dull amber, no glow haze. */
 const PALETTES: Record<Appearance["palette"], { a: RGB; b: RGB; hot: RGB }> = {
-  cyan: { a: [0.95, 0.4, 0.05], b: [1.0, 0.72, 0.28], hot: [0.2, 0.85, 1.0] },
-  amber: { a: [0.95, 0.4, 0.05], b: [1.0, 0.72, 0.28], hot: [1.0, 0.92, 0.7] },
+  cyan: { a: [0.55, 0.55, 0.6], b: [0.92, 0.92, 0.96], hot: [1.0, 1.0, 1.0] },
+  amber: { a: [0.92, 0.72, 0.05], b: [1.0, 0.88, 0.12], hot: [1.0, 0.95, 0.35] },
 };
 const ERROR: { a: RGB; b: RGB } = { a: [0.42, 0.07, 0.1], b: [0.85, 0.36, 0.36] };
 const GREY: { a: RGB; b: RGB } = { a: [0.22, 0.24, 0.28], b: [0.5, 0.53, 0.58] };

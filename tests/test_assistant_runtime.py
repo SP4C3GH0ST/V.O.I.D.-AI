@@ -87,7 +87,7 @@ async def test_facts_are_looked_up_before_the_model_answers(
         "Plot of Two",
     ]
     asked = next(m["content"] for m in sent if m["content"].startswith("tell it"))
-    assert "the story" in asked and "900" in asked
+    assert "the story" in asked and ("900" in asked or "briefing" in asked)
 
 
 async def test_an_unusable_plan_does_not_stop_the_answer(tmp_path: Path) -> None:

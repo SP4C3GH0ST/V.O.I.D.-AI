@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any, TypeVar, cast
 from uuid import UUID
 
@@ -22,13 +22,33 @@ from void.domain.models import (
     ProjectNodeSpec,
     ProjectStatus,
 )
-from void.persistence import agent_repo, memory_repo, project_repo
+from void.persistence import agent_repo, memory_repo, project_repo, speech_repo
 from void.projects.dag import ProjectPlanError, demo_report_plan, validate_dag
+from void.voice import lexicon
 
 log = logging.getLogger("void.ops")
 
 PRINCIPAL = "owner"
 T = TypeVar("T")
+EmitMemory = Callable[[dict[str, Any]], None]
+
+
+def memory_category(*, scope: str, kind: str, source: str = "") -> str:
+    """UI tag family for memory.updated toasts."""
+    sc = (scope or "").strip().lower()
+    kd = (kind or "").strip().lower()
+    src = (source or "").strip().lower()
+    if sc in {"speech", "voice"} or kd in {"speech", "voice"} or "speech" in sc:
+        return "speech"
+    if "voice" in sc:
+        return "voice"
+    if sc == "routine" or kd == "routine" or "workflow" in sc:
+        return "workflow"
+    if "research" in sc or kd == "research":
+        return "research"
+    if src == "agent" or sc.startswith("agent") or "agentic" in sc:
+        return "agentic"
+    return "memory"
 
 
 class ChatOps:
@@ -41,33 +61,146 @@ class ChatOps:
         default_model: str,
         projects: Any = None,
         agents: Any = None,
+        emit_memory: EmitMemory | None = None,
+        loop: asyncio.AbstractEventLoop | None = None,
     ) -> None:
         self._sm = sm
         self._default_model = default_model
         self._projects = projects
         self._agents = agents
+        self._emit_memory = emit_memory
+        # Main API loop — required on Windows so psycopg never hits ProactorEventLoop via asyncio.run.
+        self._loop = loop
+
+    def _notify_memory(self, payload: dict[str, Any]) -> None:
+        if self._emit_memory is None:
+            return
+        try:
+            self._emit_memory(payload)
+        except Exception:
+            log.exception("memory.updated emit failed")
 
     def _run(self, coro: Coroutine[Any, Any, T] | Awaitable[T]) -> T:
-        return asyncio.run(cast(Coroutine[Any, Any, T], coro))
+        work = cast(Coroutine[Any, Any, T], coro)
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            return asyncio.run_coroutine_threadsafe(work, loop).result(timeout=120)
+        return asyncio.run(work)
 
-    def remember(self, content: str, *, scope: str = "global") -> str:
+    def remember(self, content: str, *, scope: str = "global", kind: str = "fact") -> str:
+        kinds = {
+            "fact": MemoryKind.FACT,
+            "preference": MemoryKind.PREFERENCE,
+            "note": MemoryKind.NOTE,
+            "decision": MemoryKind.DECISION,
+            "routine": MemoryKind.DECISION,
+        }
+        mem_kind = kinds.get((kind or "fact").strip().lower(), MemoryKind.FACT)
+        use_scope = "routine" if (kind or "").lower() == "routine" else (scope or "global")
+
         async def go() -> str:
-            async with self._sm.begin() as s:
-                item = await memory_repo.create_memory(
-                    s,
-                    principal_id=PRINCIPAL,
-                    content=content,
-                    scope=scope or "global",
-                    kind=MemoryKind.FACT,
-                    source="chat",
-                    privacy=MemoryPrivacy.PRIVATE,
-                )
-                return f"Remembered ({item.scope}): {item.content[:200]}"
+            async with self._sm() as s:
+                try:
+                    item = await memory_repo.create_memory(
+                        s,
+                        principal_id=PRINCIPAL,
+                        content=content,
+                        scope=use_scope,
+                        kind=mem_kind,
+                        source="chat",
+                        privacy=MemoryPrivacy.PRIVATE,
+                    )
+                    await s.commit()
+                    label = "routine" if use_scope == "routine" else item.scope
+                    cat = memory_category(scope=use_scope, kind=kind or "fact", source="chat")
+                    self._notify_memory(
+                        {
+                            "action": "created",
+                            "category": cat,
+                            "label": f"{cat.upper()} MEMORY UPDATED",
+                            "memory_id": str(item.id),
+                            "scope": item.scope,
+                            "kind": item.kind.value if hasattr(item.kind, "value") else str(item.kind),
+                            "source": "chat",
+                            "preview": item.content[:120],
+                        }
+                    )
+                    return f"Remembered ({label}): {item.content[:200]}"
+                except Exception:
+                    await s.rollback()
+                    raise
 
         try:
             return self._run(go())
         except memory_repo.MemoryRejected as e:
             return f"FAILED: {e}"
+
+    def correct_speech(self, heard: str, meant: str) -> str:
+        """Store a mishearing so future ASR uses the owner's wording."""
+
+        async def go() -> str:
+            async with self._sm() as s:
+                try:
+                    row = await speech_repo.upsert_correction(s, heard=heard, meant=meant, source="owner")
+                    await s.commit()
+                except Exception:
+                    await s.rollback()
+                    raise
+            lexicon.note(row["heard"], row["meant"])
+            self._notify_memory(
+                {
+                    "action": "speech",
+                    "category": "speech",
+                    "label": "SPEECH MEMORY UPDATED",
+                    "speech_id": row.get("id"),
+                    "heard": row["heard"],
+                    "meant": row["meant"],
+                    "hits": row["hits"],
+                    "preview": f'"{row["heard"]}" → "{row["meant"]}"',
+                }
+            )
+            return (
+                f"Learned speech: when I hear \"{row['heard']}\", "
+                f"I will take \"{row['meant']}\" (x{row['hits']})."
+            )
+
+        try:
+            return self._run(go())
+        except ValueError as e:
+            return f"FAILED: {e}"
+        except Exception as e:
+            log.exception("correct_speech failed")
+            return f"FAILED: could not save speech correction ({type(e).__name__})"
+
+    def list_speech_corrections(self, *, limit: int = 20) -> str:
+        async def go() -> str:
+            async with self._sm() as s:
+                rows = await speech_repo.list_corrections(s, limit=limit)
+            if not rows:
+                return "No speech corrections yet. Tell me when I mishear you."
+            return "\n".join(
+                f"- heard \"{r['heard']}\" -> \"{r['meant']}\" (x{r['hits']})" for r in rows
+            )
+
+        return self._run(go())
+
+    def refresh_lexicon(self) -> int:
+        """Reload the speech map from Postgres into the live ASR lexicon."""
+
+        async def go() -> int:
+            async with self._sm() as s:
+                rows = await speech_repo.list_corrections(s, limit=400)
+            lexicon.load([(r["heard"], r["meant"], r["hits"]) for r in rows])
+            return len(rows)
+
+        try:
+            return self._run(go())
+        except Exception:
+            log.exception("lexicon refresh failed")
+            return 0
+
+    def remember_routine(self, content: str) -> str:
+        return self.remember(content, scope="routine", kind="routine")
 
     def recall(self, query: str, *, limit: int = 5) -> str:
         async def go() -> str:
@@ -135,21 +268,30 @@ class ChatOps:
                 return f"FAILED: {e}"
 
         async def go() -> str:
-            async with self._sm.begin() as s:
-                plan = await project_repo.create_plan(
-                    s,
-                    principal_id=PRINCIPAL,
-                    name=name,
-                    description=desc,
-                    nodes=nodes,
-                    edges=edges,
-                )
-                return (
-                    f"Draft project '{plan.name}' (id {plan.id}). "
-                    "Activate it, then run it — or ask me to activate and run it."
-                )
+            async with self._sm() as s:
+                try:
+                    plan = await project_repo.create_plan(
+                        s,
+                        principal_id=PRINCIPAL,
+                        name=name,
+                        description=desc,
+                        nodes=nodes,
+                        edges=edges,
+                    )
+                    await s.commit()
+                    return (
+                        f"Draft project '{plan.name}' (id {plan.id}). "
+                        "Activate it, then run it — or ask me to activate and run it."
+                    )
+                except Exception:
+                    await s.rollback()
+                    raise
 
-        return self._run(go())
+        try:
+            return self._run(go())
+        except Exception as e:
+            log.exception("create_project failed")
+            return f"FAILED: Creating a project failed ({type(e).__name__}: {e})"
 
     def list_projects(self) -> str:
         async def go() -> str:
@@ -167,13 +309,18 @@ class ChatOps:
 
     def activate_project(self, project_id: str) -> str:
         async def go() -> str:
-            async with self._sm.begin() as s:
-                plan = await project_repo.set_plan_status(
-                    s,
-                    principal_id=PRINCIPAL,
-                    project_id=UUID(project_id.strip()),
-                    status=ProjectStatus.ACTIVE,
-                )
+            async with self._sm() as s:
+                try:
+                    plan = await project_repo.set_plan_status(
+                        s,
+                        principal_id=PRINCIPAL,
+                        project_id=UUID(project_id.strip()),
+                        status=ProjectStatus.ACTIVE,
+                    )
+                    await s.commit()
+                except Exception:
+                    await s.rollback()
+                    raise
             if plan is None:
                 return "FAILED: project not found or cannot activate from its current status"
             return f"Activated '{plan.name}'."
@@ -234,30 +381,44 @@ class ChatOps:
         return self._run(go())
 
     def propose_agent_trio(self, topic: str) -> str:
+        from void.agents.factory import ProposalRejected
+
         try:
             specs = propose_trio(topic)
-        except Exception as e:
+        except ProposalRejected as e:
             return f"FAILED: {e}"
+        except Exception as e:
+            log.exception("propose_agents failed")
+            return f"FAILED: could not propose agents ({type(e).__name__})"
 
         async def go() -> str:
             names: list[str] = []
-            async with self._sm.begin() as s:
-                for spec in specs:
-                    definition = await agent_repo.create_definition(
-                        s,
-                        principal_id=PRINCIPAL,
-                        created_by=PRINCIPAL,
-                        spec=spec,
-                        default_model=self._default_model,
-                    )
-                    names.append(f"{definition.name} (draft id={definition.id})")
+            async with self._sm() as s:
+                try:
+                    for spec in specs:
+                        definition = await agent_repo.create_definition(
+                            s,
+                            principal_id=PRINCIPAL,
+                            created_by=PRINCIPAL,
+                            spec=spec,
+                            default_model=self._default_model,
+                        )
+                        names.append(f"{definition.name} (draft id={definition.id})")
+                    await s.commit()
+                except Exception:
+                    await s.rollback()
+                    raise
             return (
                 "Proposed agent trio as drafts:\n"
                 + "\n".join(f"- {n}" for n in names)
-                + "\nActivate one when you want it to run."
+                + "\nActivate them or ask me to create a project and run the research now."
             )
 
-        return self._run(go())
+        try:
+            return self._run(go())
+        except Exception as e:
+            log.exception("propose_agents persist failed")
+            return f"FAILED: could not save agent drafts ({type(e).__name__}: {e})"
 
     def list_agents(self) -> str:
         async def go() -> str:
@@ -271,13 +432,18 @@ class ChatOps:
 
     def activate_agent(self, agent_id: str) -> str:
         async def go() -> str:
-            async with self._sm.begin() as s:
-                definition = await agent_repo.set_definition_status(
-                    s,
-                    principal_id=PRINCIPAL,
-                    definition_id=UUID(agent_id.strip()),
-                    status=AgentStatus.ACTIVE,
-                )
+            async with self._sm() as s:
+                try:
+                    definition = await agent_repo.set_definition_status(
+                        s,
+                        principal_id=PRINCIPAL,
+                        definition_id=UUID(agent_id.strip()),
+                        status=AgentStatus.ACTIVE,
+                    )
+                    await s.commit()
+                except Exception:
+                    await s.rollback()
+                    raise
             if definition is None:
                 return "FAILED: agent not found or cannot activate"
             return f"Activated agent '{definition.name}'."

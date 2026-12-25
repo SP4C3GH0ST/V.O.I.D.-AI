@@ -27,7 +27,10 @@ export interface BrainView {
   redraw: () => void;
 }
 
+/** Maximized — original close-up framing. */
 export const HOME_VIEW = { yaw: -1.0, pitch: 0.2, zoom: 1 } as const;
+/** Minimized tile — whole brain fits, slightly closer than the old pullback. */
+export const HOME_VIEW_FIT = { yaw: -0.35, pitch: 0.08, zoom: 0.92 } as const;
 
 export function newBrainView(): BrainView {
   return { ...HOME_VIEW, held: false, resumeAt: 0, redraw: () => undefined };
@@ -45,6 +48,8 @@ export interface CoreProps {
   labels?: ReadonlyMap<HubId, HTMLElement>;
   /** Ambient orb: lighter geometry, transparent background. */
   compact?: boolean;
+  /** Small / unmaximized window — pull camera back so the subject fits. */
+  fit?: boolean;
   onStats?: (stats: FrameStats) => void;
   onRenderer?: (gpu: string) => void;
 }
@@ -57,16 +62,16 @@ const ONGOING_EVERY_S = 0.5;
 const MIN_GAP_S = 0.11;
 const MAX_PULSES = 64;
 const TRAIL = 7;
-const LABEL_GAP_PX = 20;
 
 export function NeuralCore(props: CoreProps) {
+  const fit = props.fit || props.compact;
   return (
     <CoreErrorBoundary>
       <Canvas
         className="core-canvas"
         frameloop="demand"
-        dpr={props.compact ? [1, 1.5] : [1, 2]}
-        camera={{ position: [0, 0, 4.1], fov: 36 }}
+        dpr={fit ? [1, 1.5] : [1, 2]}
+        camera={{ position: [0, 0, fit ? 5.5 : 4.1], fov: fit ? 42 : 36 }}
         gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
         onCreated={({ gl }) => {
           gl.setClearColor(0x000000, 0);
@@ -87,7 +92,7 @@ interface Pulse extends Signal {
   color: THREE.Color;
 }
 
-function Scene({ status, runs, settings, fixture, subscribe, view, selected, labels, compact = false, onStats }: CoreProps) {
+function Scene({ status, runs, settings, fixture, subscribe, view, selected, labels, compact = false, fit = false, onStats }: CoreProps) {
   const { invalidate } = useThree();
   const brain = getBrain(compact);
   const busy = status === "executing" || status === "planning";
@@ -191,9 +196,14 @@ function Scene({ status, runs, settings, fixture, subscribe, view, selected, lab
       uniforms.uTime.value += dt * uniforms.uTimeScale.value;
       clock.current.now += dt;
       if (!view.held && now > view.resumeAt) {
-        // A slow sway around wherever the owner left it, not a full spin: the side view reads best.
-        view.yaw += dt * uniforms.uTimeScale.value * 0.16 * Math.cos(uniforms.uTime.value * 0.3);
-        view.pitch += (HOME_VIEW.pitch - view.pitch) * dt * 0.5;
+        const home = compact || fit ? HOME_VIEW_FIT : HOME_VIEW;
+        // Idle rotation around home — soft spring so the sway still reads.
+        view.yaw += (home.yaw - view.yaw) * dt * (compact || fit ? 0.28 : 0.35);
+        view.yaw += dt * uniforms.uTimeScale.value * 0.14 * Math.cos(uniforms.uTime.value * 0.3);
+        view.pitch += (home.pitch - view.pitch) * dt * 0.45;
+        view.pitch += dt * 0.035 * Math.sin(uniforms.uTime.value * 0.23);
+        if (view.zoom > home.zoom) view.zoom += (home.zoom - view.zoom) * dt * (compact || fit ? 2.8 : 0.4);
+        else if (!(compact || fit)) view.zoom += (home.zoom - view.zoom) * dt * 0.15;
       }
       if (clock.current.now > clock.current.nextOngoing) {
         clock.current.nextOngoing = clock.current.now + ONGOING_EVERY_S;
@@ -210,7 +220,7 @@ function Scene({ status, runs, settings, fixture, subscribe, view, selected, lab
       group.current.rotation.set(view.pitch, view.yaw, 0, "XYZ");
       group.current.scale.setScalar(view.zoom);
       group.current.updateMatrixWorld();
-      if (labels) placeLabels(labels, group.current, camera, size);
+      if (labels) placeLabels(labels, group.current, camera, size, selected ?? null, view.zoom);
     }
 
     const f = frames.current;
@@ -427,20 +437,39 @@ function drawPulses(
   position.needsUpdate = tint.needsUpdate = power.needsUpdate = true;
 }
 
-/** Keeps each label on its region, nudging labels apart where regions line up. */
-function placeLabels(labels: ReadonlyMap<HubId, HTMLElement>, group: THREE.Group, camera: THREE.Camera, size: { width: number; height: number }): void {
-  const placed = HUBS.flatMap((h) => {
+/**
+ * Pins each hub to its fixed 3D region (no collision nudging).
+ * Zoom scales the marker: far out = gold dots only; zoomed in = tags expand.
+ */
+function placeLabels(
+  labels: ReadonlyMap<HubId, HTMLElement>,
+  group: THREE.Group,
+  camera: THREE.Camera,
+  size: { width: number; height: number },
+  locked: HubId | null,
+  zoom: number,
+): void {
+  const scale = Math.min(1.35, Math.max(0.4, zoom));
+  // Stay as gold dots until zoomed in; selection expands the tag but never freezes screen position.
+  const showTags = zoom >= 1.08 || locked !== null;
+  for (const h of HUBS) {
     const el = labels.get(h.id);
-    if (!el) return [];
+    if (!el) continue;
+    delete el.dataset.lockX;
+    delete el.dataset.lockY;
+    // Always reproject from the hub's 3D pin so dots ride with the rotating brain.
     spot.set(...h.at).applyMatrix4(group.matrixWorld).project(camera);
-    return [{ el, x: (spot.x * 0.5 + 0.5) * size.width, y: (0.5 - spot.y * 0.5) * size.height }];
-  }).sort((a, b) => a.y - b.y);
-  placed.forEach((p, i) => {
-    for (const q of placed.slice(0, i)) if (Math.abs(p.x - q.x) < 88 && p.y - q.y < LABEL_GAP_PX) p.y = q.y + LABEL_GAP_PX;
-    const x = Math.min(size.width - 84, Math.max(8, p.x));
-    const y = Math.min(size.height - 44, Math.max(46, p.y));
-    p.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-9px, -50%)`;
-  });
+    if (spot.z > 1) {
+      el.style.visibility = "hidden";
+      continue;
+    }
+    el.style.visibility = "visible";
+    const x = (spot.x * 0.5 + 0.5) * size.width;
+    const y = (0.5 - spot.y * 0.5) * size.height;
+    el.dataset.zoomed = showTags || locked === h.id ? "in" : "out";
+    el.style.setProperty("--hub-scale", scale.toFixed(3));
+    el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%) scale(var(--hub-scale))`;
+  }
 }
 
 const N = HUBS.length;

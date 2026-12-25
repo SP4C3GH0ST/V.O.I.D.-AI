@@ -7,6 +7,7 @@ import base64
 import hmac
 import io
 import logging
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -75,7 +76,8 @@ from void.domain.models import (
     ToolTestReport,
     utcnow,
 )
-from void.persistence import agent_repo, memory_repo, project_repo, repo, tool_repo
+from void.persistence import agent_repo, memory_repo, project_repo, repo, speech_repo, tool_repo
+from void.runtime.ops import memory_category
 from void.persistence.db import make_engine, make_sessionmaker
 from void.projects import ProjectPlanError, demo_report_plan, next_weekly_run, validate_dag
 from void.runtime.assistant import AssistantRuntime
@@ -106,7 +108,9 @@ class MessageIn(BaseModel):
     model: str | None = None
     reasoning: bool = True
     spoken: bool = False
-    # Deep only: look things up with this model, then write the answer with `model`.
+    # Deep mode: research first (even when spoken). Label and planner must match the composer.
+    deep: bool = False
+    # Deep: look things up with this model, then write the answer with `model`. Same model is fine.
     research_model: str | None = None
 
 
@@ -204,6 +208,21 @@ class MemoryGrantIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     from_scope: str = Field(min_length=1, max_length=128)
     to_scope: str = Field(min_length=1, max_length=128)
+
+
+class SpeechCorrectionOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    heard: str
+    meant: str
+    hits: int
+    source: str = "owner"
+    updated_at: str
+
+
+class SpeechCorrectionPatchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    meant: str = Field(min_length=1, max_length=500)
 
 
 class ModelCatalogOut(BaseModel):
@@ -422,6 +441,7 @@ class AppState:
     warm_tasks: set[asyncio.Task[None]] = field(default_factory=set)
     warming_models: set[str] = field(default_factory=set)
     ready_models: set[str] = field(default_factory=set)
+    boot_started_at: float = 0.0
 
 
 def build_runtime(
@@ -526,14 +546,39 @@ def create_app(
         if isinstance(rt, AssistantRuntime):
             from void.runtime.ops import ChatOps
 
-            rt.bind_ops(
-                ChatOps(
-                    sm,
-                    default_model=settings.default_model,
-                    projects=state.projects,
-                    agents=state.agents,
-                )
+            loop = asyncio.get_running_loop()
+
+            def emit_memory(payload: dict[str, Any]) -> None:
+                async def push() -> None:
+                    async def tx(s: AsyncSession) -> tuple[None, list[Event]]:
+                        ev = await repo.append_event(
+                            s,
+                            EventType.MEMORY_UPDATED,
+                            actor="owner",
+                            payload=payload,
+                        )
+                        return None, [ev]
+
+                    await writer.write(tx)
+
+                asyncio.run_coroutine_threadsafe(push(), loop)
+
+            ops = ChatOps(
+                sm,
+                default_model=settings.default_model,
+                projects=state.projects,
+                agents=state.agents,
+                emit_memory=emit_memory,
+                loop=loop,
             )
+            rt.bind_ops(ops)
+            # Load lexicon on this loop (never ops.refresh_lexicon() here — that would deadlock).
+            from void.voice import lexicon as speech_lexicon
+
+            async with sm() as lex_s:
+                lex_rows = await speech_repo.list_corrections(lex_s, limit=400)
+            speech_lexicon.load([(r["heard"], r["meant"], r["hits"]) for r in lex_rows])
+            voice.teach_speech = ops.correct_speech
         settings.workspace_dir.mkdir(parents=True, exist_ok=True)
         app.state.void = state
         warming: asyncio.Task[None] | None = None
@@ -554,6 +599,7 @@ def create_app(
                 # and must not hold the loading screen.
                 boot_model = settings.default_model
                 state.warming_models.add(boot_model)
+                state.boot_started_at = time.monotonic()
                 warming = asyncio.create_task(_boot_warm(boot_model))
         await _fail_orphaned_runs(state)
         await state.agents.fail_orphaned()
@@ -564,11 +610,16 @@ def create_app(
         starter: asyncio.Task[None] | None = None
         if supervisor is not None and isinstance(rt, OpenClawRuntime):
             starter = asyncio.create_task(_start_gateway(state, supervisor, rt))
+        recover: asyncio.Task[None] | None = None
+        if isinstance(rt, AssistantRuntime):
+            recover = asyncio.create_task(_ollama_recover(state, rt), name="ollama-recover")
         try:
             yield
         finally:
             if starter is not None:
                 starter.cancel()
+            if recover is not None:
+                recover.cancel()
             if warming is not None:
                 warming.cancel()
             await state.companion.shutdown()
@@ -957,22 +1008,25 @@ def _routes(app: FastAPI) -> None:
             )
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "model is not installed locally")
         research = body.research_model
-        if research is not None and (body.spoken or research == model or research not in usable):
+        # Spoken Deep must keep research — stripping it forced Quick labels and skipped lookups.
+        if research is not None and research not in usable:
             research = None
         if len(body.text) > st.settings.max_message_chars:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "message too long")
         model = st.companion.model_for(model, body.spoken)
-        if body.spoken:
-            research = None
+        deep = bool(body.deep) or (research is not None and research != model)
+        if deep and research is None:
+            research = model
         try:
             run, conv = await st.runs.submit(
                 conv,
                 p.id,
                 body.text,
                 model,
-                reasoning=body.reasoning,
+                reasoning=body.reasoning if not deep else True,
                 spoken=body.spoken,
                 research_model=research,
+                deep=deep,
             )
         except ConversationGone:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found") from None
@@ -1712,11 +1766,21 @@ def _routes(app: FastAPI) -> None:
                 source=body.source,
                 privacy=body.privacy,
             )
+            cat = memory_category(scope=item.scope, kind=item.kind.value, source=item.source)
             ev = await repo.append_event(
                 s,
                 EventType.MEMORY_UPDATED,
                 actor=p.id,
-                payload={"action": "created", "memory_id": str(item.id), "scope": item.scope},
+                payload={
+                    "action": "created",
+                    "category": cat,
+                    "label": f"{cat.upper()} MEMORY UPDATED",
+                    "memory_id": str(item.id),
+                    "scope": item.scope,
+                    "kind": item.kind.value,
+                    "source": item.source,
+                    "preview": item.content[:120],
+                },
             )
             return item, [ev]
 
@@ -1756,11 +1820,21 @@ def _routes(app: FastAPI) -> None:
             )
             if item is None:
                 return None, []
+            cat = memory_category(scope=item.scope, kind=item.kind.value, source=item.source)
             ev = await repo.append_event(
                 s,
                 EventType.MEMORY_UPDATED,
                 actor=p.id,
-                payload={"action": "updated", "memory_id": str(item.id), "scope": item.scope},
+                payload={
+                    "action": "updated",
+                    "category": cat,
+                    "label": f"{cat.upper()} MEMORY UPDATED",
+                    "memory_id": str(item.id),
+                    "scope": item.scope,
+                    "kind": item.kind.value,
+                    "source": item.source,
+                    "preview": item.content[:120],
+                },
             )
             return item, [ev]
 
@@ -1797,7 +1871,12 @@ def _routes(app: FastAPI) -> None:
                 s,
                 EventType.MEMORY_UPDATED,
                 actor=p.id,
-                payload={"action": "deleted", "memory_id": str(memory_id)},
+                payload={
+                    "action": "deleted",
+                    "category": "memory",
+                    "label": "MEMORY UPDATED",
+                    "memory_id": str(memory_id),
+                },
             )
             return True, [ev]
 
@@ -1811,6 +1890,113 @@ def _routes(app: FastAPI) -> None:
             PolicyDecisionKind.ALLOW,
             "ok",
             f"deleted memory {memory_id}",
+        )
+
+    @app.get("/v1/speech/corrections", response_model=list[SpeechCorrectionOut])
+    async def list_speech_corrections(
+        request: Request,
+        p: Annotated[Principal, Depends(authorize(Action.MEMORY_READ))],
+        limit: Annotated[int, Query(ge=1, le=400)] = 200,
+    ) -> list[SpeechCorrectionOut]:
+        st = _state(request)
+        async with st.writer.sm() as s:
+            rows = await speech_repo.list_corrections(s, principal_id=p.id, limit=limit)
+        return [SpeechCorrectionOut(**r) for r in rows]
+
+    @app.patch("/v1/speech/corrections/{correction_id}", response_model=SpeechCorrectionOut)
+    async def patch_speech_correction(
+        request: Request,
+        correction_id: UUID,
+        body: SpeechCorrectionPatchIn,
+        p: Annotated[Principal, Depends(authorize(Action.MEMORY_WRITE))],
+    ) -> SpeechCorrectionOut:
+        st = _state(request)
+
+        async def tx(s: AsyncSession) -> tuple[dict[str, Any] | None, list[Event]]:
+            row = await speech_repo.update_correction(
+                s, correction_id=str(correction_id), meant=body.meant, principal_id=p.id
+            )
+            if row is None:
+                return None, []
+            ev = await repo.append_event(
+                s,
+                EventType.MEMORY_UPDATED,
+                actor=p.id,
+                payload={
+                    "action": "speech",
+                    "category": "speech",
+                    "label": "SPEECH MEMORY UPDATED",
+                    "speech_id": row["id"],
+                    "heard": row["heard"],
+                    "meant": row["meant"],
+                    "preview": f'"{row["heard"]}" → "{row["meant"]}"',
+                },
+            )
+            return row, [ev]
+
+        try:
+            row = await st.writer.write(tx)
+        except ValueError as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+        if row is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "speech correction not found")
+        from void.voice import lexicon
+
+        lexicon.note(row["heard"], row["meant"])
+        await _audit(
+            st,
+            p.id,
+            Action.MEMORY_WRITE,
+            "speech:lexicon",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"updated speech correction {correction_id}",
+        )
+        return SpeechCorrectionOut(**row)
+
+    @app.delete("/v1/speech/corrections/{correction_id}", status_code=status.HTTP_204_NO_CONTENT)
+    async def delete_speech_correction(
+        request: Request,
+        correction_id: UUID,
+        p: Annotated[Principal, Depends(authorize(Action.MEMORY_WRITE))],
+    ) -> None:
+        st = _state(request)
+
+        async def tx(s: AsyncSession) -> tuple[bool, list[Event]]:
+            deleted = await speech_repo.delete_correction(
+                s, correction_id=str(correction_id), principal_id=p.id
+            )
+            if not deleted:
+                return False, []
+            ev = await repo.append_event(
+                s,
+                EventType.MEMORY_UPDATED,
+                actor=p.id,
+                payload={
+                    "action": "speech",
+                    "category": "speech",
+                    "label": "SPEECH MEMORY UPDATED",
+                    "speech_id": str(correction_id),
+                    "preview": "correction removed",
+                },
+            )
+            return True, [ev]
+
+        if not await st.writer.write(tx):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "speech correction not found")
+        from void.voice import lexicon
+
+        async with st.writer.sm() as s:
+            rows = await speech_repo.list_corrections(s, principal_id=p.id, limit=400)
+        lexicon.load([(r["heard"], r["meant"], r["hits"]) for r in rows])
+        await _audit(
+            st,
+            p.id,
+            Action.MEMORY_WRITE,
+            "speech:lexicon",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"deleted speech correction {correction_id}",
         )
 
     @app.get("/v1/memories/grants", response_model=list[MemoryGrant])
@@ -2647,7 +2833,7 @@ def _routes(app: FastAPI) -> None:
         known = {m.id: m for m in ModelRouter(privacy_mode=st.settings.privacy_mode).catalog}
         specs = [
             known.get(mid)
-            or ModelSpec(id=mid, provider="ollama", local=True, vram_gb=0.0, context_tokens=8_192)
+            or ModelSpec(id=mid, provider="ollama", local=True, vram_gb=0.0, context_tokens=12_288)
             for mid in sorted(installed)
         ]
         catalog = tuple(s for s in specs if s is not None) or tuple(known.values())
@@ -2682,6 +2868,12 @@ def _routes(app: FastAPI) -> None:
         if model in st.warming_models:
             return ModelWarmOut(model=model, warming=True)
 
+        # Never background-warm a second big model while the boot/answer model is the chat path —
+        # Ollama will evict it and the next reply waits minutes on USB.
+        boot = st.settings.default_model
+        if model != boot and boot in st.ready_models and st.warming_models:
+            return ModelWarmOut(model=model, warming=False)
+
         st.warming_models.add(model)
 
         async def load() -> None:
@@ -2703,15 +2895,22 @@ def _routes(app: FastAPI) -> None:
         """Whether chat and speech are warm enough to use. The desktop shows a loading screen until ready."""
         st = _state(request)
         speech = st.voice.speech_ready()
-        # Only the default chat model holds the loading screen. Speech and Deep warm in the background
-        # so a slow Whisper load cannot trap the owner on the gate.
+        # Default model holds the loading screen briefly. Speech/Deep warm in the background.
+        # After 20s, open anyway so a slow disk or Ollama update cannot trap the owner.
         gate = st.settings.default_model
         blocking = gate in st.warming_models and gate not in st.ready_models
         warming = [gate.removeprefix("ollama/")] if blocking else []
+        waited = time.monotonic() - st.boot_started_at if st.boot_started_at else 0.0
+        # Soft-open quickly so an Ollama update / slow USB disk cannot trap the owner.
+        soft = blocking and waited >= 8.0
         chat = not blocking
-        ready = chat
-        if ready:
-            detail = "Ready" if speech else "Ready · speech still warming"
+        ready = chat or soft
+        if chat and speech:
+            detail = "Ready"
+        elif chat:
+            detail = "Ready · speech still warming"
+        elif soft:
+            detail = f"Still loading {' and '.join(warming) or 'models'} — opened early"
         elif warming:
             detail = f"Loading {' and '.join(warming)}"
         else:
@@ -2794,6 +2993,46 @@ async def _db_health(st: AppState) -> ComponentHealth:
         return ComponentHealth(name="database", status="ok")
     except Exception as e:
         return ComponentHealth(name="database", status="down", detail=type(e).__name__)
+
+
+async def _ollama_recover(st: AppState, rt: AssistantRuntime) -> None:
+    """Keep VOID up while Ollama restarts (updates). Only the model path goes dark, then re-warms."""
+    was_down = False
+    while True:
+        try:
+            await asyncio.sleep(4.0)
+            health = await rt.health()
+            down = health.status == "down"
+            if down:
+                if not was_down:
+                    log.info("Ollama unreachable — VOID stays up; waiting for it to boot")
+                    st.ready_models.clear()
+                    st.runtime_error = health.detail
+                was_down = True
+                continue
+            st.runtime_error = None
+            if was_down:
+                log.info("Ollama is back — reloading the default model")
+                was_down = False
+                model = st.settings.default_model
+                if model not in st.warming_models and model not in st.ready_models:
+                    st.warming_models.add(model)
+
+                    async def _rewarm(m: str = model) -> None:
+                        try:
+                            await rt.warm_up(m)
+                            st.ready_models.add(m)
+                        finally:
+                            st.warming_models.discard(m)
+
+                    task = asyncio.create_task(_rewarm(), name=f"recover-{model}")
+                    st.warm_tasks.add(task)
+                    task.add_done_callback(st.warm_tasks.discard)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("ollama recover loop failed")
+            await asyncio.sleep(8.0)
 
 
 def _workspace_file(st: AppState, relative: str) -> Path:

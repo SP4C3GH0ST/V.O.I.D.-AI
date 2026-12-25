@@ -21,7 +21,7 @@ export function LoadingScreen({ detail, warming }: { detail: string; warming: re
             </li>
           ))}
         </ul>
-        <p className="muted boot-hint">Models on a slow disk can take a minute the first time.</p>
+        <p className="muted boot-hint">Opens early if the model is still warming — chat resumes when it is ready.</p>
       </div>
     </div>
   );

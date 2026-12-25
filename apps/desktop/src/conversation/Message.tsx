@@ -39,7 +39,7 @@ export const MessageView = memo(
     }
     const active = m.status === "queued" || m.status === "running" || m.status === "streaming";
     const seconds = m.startedAt && m.endedAt ? (m.endedAt - m.startedAt) / 1000 : null;
-    const meta = [modeLabel(m.model, m.reasoning), seconds === null ? null : `${seconds.toFixed(1)} s`].filter(Boolean);
+    const meta = [modeLabel(m.model, m.reasoning, m.deep), seconds === null ? null : `${seconds.toFixed(1)} s`].filter(Boolean);
     return (
       <article className={`message assistant ${m.status === "streaming" ? "streaming" : ""}`} aria-label="V.O.I.D.">
         <span className="avatar" aria-hidden />

@@ -1,9 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { motionReduced, usePrefersReducedMotion, type Appearance } from "../settings";
 import type { VoidState } from "../useVoid";
 import { recordFrames, setGpu } from "./frames";
-import { NeuralCore, newBrainView, type BrainView } from "./NeuralCore";
-import { PersonCore } from "./PersonCore";
+import { HOME_VIEW_FIT, NeuralCore, newBrainView, type BrainView } from "./NeuralCore";
+import { PERSON_VIEW, PERSON_VIEW_FIT, PersonCore } from "./PersonCore";
 import type { HubId } from "./routes";
 import { STATUS_LABEL } from "./state";
 
@@ -11,27 +11,51 @@ interface Props {
   state: VoidState;
   appearance: Appearance;
   compact?: boolean;
+  /** Ambient orb: full VOID Persona animation (same as main window), not the low-detail compact brain. */
+  orb?: boolean;
+  /** Small / unmaximized window — wider FOV so the subject fits. */
+  fit?: boolean;
   view?: BrainView;
   selected?: HubId | null;
   labels?: ReadonlyMap<HubId, HTMLElement>;
   children?: ReactNode;
 }
 
-export function CoreStage({ state, appearance, compact, view, selected, labels, children }: Props) {
+export function CoreStage({ state, appearance, compact, orb, fit, view, selected, labels, children }: Props) {
   const [ownView] = useState(newBrainView);
   const systemReduced = usePrefersReducedMotion();
   const reduced = motionReduced(appearance, systemReduced);
   const core = state.core;
-  const Display = appearance.display === "face" ? PersonCore : NeuralCore;
+  // Orb always shows the speaking persona with the same motion as the main window.
+  const face = orb || appearance.display === "face";
+  const Display = face ? PersonCore : NeuralCore;
+  const framed = Boolean(fit || (compact && !orb));
+
+  // Ambient orb: lock to the main-window persona framing (not the zoomed-out fit view).
+  useEffect(() => {
+    if (!orb) return;
+    Object.assign(ownView, PERSON_VIEW);
+    ownView.resumeAt = 0;
+    ownView.redraw();
+  }, [orb, ownView]);
+
+  // Compact brain tile (not orb) — snap to zoomed-out framing when Brain / Persona switches.
+  useEffect(() => {
+    if (!compact || orb) return;
+    Object.assign(ownView, face ? PERSON_VIEW_FIT : HOME_VIEW_FIT);
+    ownView.resumeAt = 0;
+    ownView.redraw();
+  }, [compact, orb, face, ownView]);
+
   return (
     <div
-      className={`core-stage ${compact ? "compact" : ""}`}
+      className={`core-stage ${compact || orb ? "compact" : ""} ${framed ? "fit" : ""} ${orb ? "orb" : ""}`}
       data-status={core.status}
       data-motion={appearance.enable3d ? (reduced ? "reduced" : "full") : "off"}
-      data-display={appearance.display}
+      data-display={face ? "face" : appearance.display}
       data-testid="core-stage"
     >
-      {appearance.enable3d ? (
+      {appearance.enable3d || orb ? (
         <Display
           status={core.status}
           runs={core.runs}
@@ -40,7 +64,8 @@ export function CoreStage({ state, appearance, compact, view, selected, labels, 
           view={view ?? ownView}
           selected={selected}
           labels={labels}
-          compact={compact}
+          compact={false}
+          fit={orb ? false : framed}
           settings={{
             palette: appearance.palette,
             intensity: appearance.intensity,
@@ -48,7 +73,7 @@ export function CoreStage({ state, appearance, compact, view, selected, labels, 
             reducedMotion: reduced,
             lowPower: appearance.lowPowerDuringRuns,
           }}
-          onStats={(s) => recordFrames(compact ? "orb" : "main", core.status, s)}
+          onStats={(s) => recordFrames(orb || compact ? "orb" : "main", core.status, s)}
           onRenderer={setGpu}
         />
       ) : (
@@ -59,7 +84,7 @@ export function CoreStage({ state, appearance, compact, view, selected, labels, 
       {children}
       <div className="core-caption" role="status" aria-live="polite">
         <span className="core-state">{STATUS_LABEL[core.status]}</span>
-        {!compact && <span className="core-detail">{core.detail}</span>}
+        {!compact && !fit && !orb && <span className="core-detail">{core.detail}</span>}
       </div>
     </div>
   );

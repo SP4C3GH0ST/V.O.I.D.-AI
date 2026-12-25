@@ -8,6 +8,8 @@ desktop-automation agent (UFO) stays disabled until it can run in the separate t
 from __future__ import annotations
 
 import ctypes
+import os
+import re
 import shutil
 import subprocess
 import time
@@ -99,3 +101,80 @@ def save_screenshot(path: Path) -> tuple[int, int, int]:
     with Image.open(path) as reopened:
         width, height = reopened.size
     return width, height, path.stat().st_size
+
+
+def focus_window(title_fragment: str) -> str:
+    """Bring a visible top-level window whose title contains `title_fragment` to the foreground.
+
+    Returns the matched title. Raises WindowsToolError when none or several match equally well.
+    """
+    needle = title_fragment.strip().casefold()
+    if not needle or len(needle) > 120:
+        raise WindowsToolError("window title fragment is empty or too long")
+    matches = [
+        w
+        for w in list_visible_windows()
+        if needle in str(w["title"]).casefold()
+    ]
+    if not matches:
+        raise WindowsToolError(f"no open window matches {title_fragment!r}")
+    # Prefer the shortest title that still contains the fragment (most specific).
+    matches.sort(key=lambda w: len(str(w["title"])))
+    hwnd = None
+    user32 = ctypes.windll.user32
+    target_title = str(matches[0]["title"])
+    target_pid = int(matches[0]["pid"])
+
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def visit(handle: int, _lparam: int) -> bool:
+        nonlocal hwnd
+        if not user32.IsWindowVisible(handle):
+            return True
+        length = user32.GetWindowTextLengthW(handle)
+        if length <= 0:
+            return True
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(handle, buffer, length + 1)
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+        if pid.value == target_pid and buffer.value == target_title:
+            hwnd = handle
+            return False
+        return True
+
+    user32.EnumWindows(callback_type(visit), 0)
+    if hwnd is None:
+        raise WindowsToolError(f"could not locate window handle for {target_title!r}")
+    # Restore if minimized, then set foreground.
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    if not user32.SetForegroundWindow(hwnd):
+        # Fallback: attach thread input then retry.
+        foreground = user32.GetForegroundWindow()
+        remote = user32.GetWindowThreadProcessId(foreground, None)
+        current = ctypes.windll.kernel32.GetCurrentThreadId()
+        user32.AttachThreadInput(current, remote, True)
+        user32.SetForegroundWindow(hwnd)
+        user32.AttachThreadInput(current, remote, False)
+    return target_title
+
+
+def open_remote_desktop(computer: str = "") -> str:
+    """Open Windows Remote Desktop Connection (mstsc). Optional `computer` pre-fills the host.
+
+    Does not auto-connect with credentials — the owner completes the sign-in in mstsc.
+    """
+    mstsc = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "mstsc.exe"
+    if not mstsc.is_file():
+        raise WindowsToolError("mstsc.exe (Remote Desktop Connection) was not found")
+    host = computer.strip()
+    if host and (len(host) > 253 or not re.fullmatch(r"[A-Za-z0-9._:\-\[\]]+", host)):
+        raise WindowsToolError("computer name looks invalid")
+    argv = [str(mstsc)]
+    if host:
+        argv.append(f"/v:{host}")
+    subprocess.Popen(  # noqa: S603
+        argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    return host or "(choose a PC in the Remote Desktop window)"

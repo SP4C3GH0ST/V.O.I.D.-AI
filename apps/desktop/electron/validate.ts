@@ -42,6 +42,7 @@ export function sendOptions(value: unknown): SendOptions {
     model: v.model,
     reasoning: bool(v.reasoning, "reasoning"),
     spoken: bool(v.spoken, "spoken"),
+    ...(typeof v.deep === "boolean" ? { deep: v.deep } : {}),
     ...(typeof research === "string" && research.length > 0 && research.length <= 128
       ? { researchModel: research }
       : {}),

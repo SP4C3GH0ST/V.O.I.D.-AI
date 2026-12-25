@@ -1,6 +1,38 @@
 # Progress log
 
-**Current state:** Phases 0 to 7 pushed, Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+**Current state:** Phases 0 to 7 pushed; Phase 3–7 hardening of 25 Dec 2026 also on `main`. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+
+## Hardening: voice, browser control, research, desktop identity (25 Dec 2026)
+
+**Status:** implemented and pushed. Extends Phase 3 (voice/PC), Phase 4–6 chat control plane, and Phase 7 honesty — not a new numbered phase. Evidence notes: [`acceptance/hardening-2026-12-25.md`](acceptance/hardening-2026-12-25.md).
+
+### Voice (owner only; no self-hearing)
+
+- **Enrollment:** longer read (~28 s) with pitch + volume notes stored in the voice profile; wipe-and-relearn from Settings; live `OwnMap` of VOID’s room echo while speaking.
+- **ASR clean:** owner-only spans; never fall back to raw mic echo (that was producing fake “sorry” / “yeah” turns). Mid-sentence silence waits lengthened (`END_SILENCE_S`, unfinished waits).
+- **Barge-in:** cuts only with AEC residual + strong owner voiceprint (or stop-word); silent research no longer speaks “One moment…” mid-lookup (that cancelled Deep turns as `Reading a page: stopped`).
+- **Speech lexicon / repair:** corrections, phrase snap, echo strip; migration `20261225_a8b9c0d1e2f3`.
+
+### Browser and apps (do what was asked)
+
+- **`open_website`:** keeps full YouTube/Google/Music search and watch URLs when the owner asked to search or play (previously stripped every URL to the site homepage).
+- **Chrome:** opens via Chrome when named; for YouTube/Google tasks Chrome may open without saying “Chrome”; otherwise default browser. Model instructed to prefer `open_website` over looping `open_app`.
+- **Honesty:** persona + runtime rules — never claim opened/played/created unless the tool verified it.
+
+### Research and spoken Deep
+
+- Deep research stays on when spoken; same-model lookup to avoid VRAM thrash on 16 GB; context **12k**; research text capped so answers still fit; spoken briefings prefer full conversation length.
+- Web search retries across providers with a longer timeout.
+
+### Desktop
+
+- Mesh / taskbar icons: full-brain fit (contain, not crop); VOID.exe + AUMID shortcut so pins relaunch VOID not bare Electron; ambient orb with persona + Initiate link; notices bell; Database / Memory tags; artifact rail and chat approvals.
+
+### Tests touched
+
+`tests/test_apps.py`, `test_voice_duck.py`, `test_voiceprint.py`, `test_asr_clean.py`, `test_voice_turns.py`, `test_intent.py`, `test_speech_lexicon.py`, and related unit suites.
+
+**NOT RUN as a full gate:** owner microphone voice setup end-to-end after this push; live YouTube watch-click inside the player (URL open is verified; in-page click is still out of scope).
 
 ## Phase 7: tool factory, sandbox, skills, evaluator (25 Mar 2026)
 

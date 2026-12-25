@@ -15,7 +15,7 @@ from void.runtime.persona import write_persona
 from void.settings import Settings
 
 TOKEN_ENV = "OPENCLAW_GATEWAY_TOKEN"  # noqa: S105
-CONTEXT_TOKENS = 32768
+CONTEXT_TOKENS = 12288
 # The same local Ollama under a second provider id, with reasoning off. OpenClaw fixes reasoning per model
 # entry, so this is how one chat can switch between reasoning and quick replies.
 QUICK_PROVIDER = "ollama-quick"
@@ -71,7 +71,7 @@ def _provider(settings: Settings, *, reasoning: bool) -> dict[str, Any]:
                 "name": m,
                 "reasoning": reasoning,
                 "contextTokens": CONTEXT_TOKENS,
-                "params": {"num_ctx": CONTEXT_TOKENS, "keep_alive": "30m", **SAMPLING},
+                "params": {"num_ctx": CONTEXT_TOKENS, "keep_alive": "24h", **SAMPLING},
                 "compat": {"supportsTools": False},
             }
             for m in (name.removeprefix("ollama/") for name in settings.allowed_local_models)

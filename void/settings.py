@@ -23,6 +23,11 @@ def _default_data_dir() -> Path:
     return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "VOID"
 
 
+def _default_workspace_dir() -> Path:
+    """Owner-visible files (docs, sheets, notes) land in Downloads\\VOID."""
+    return Path.home() / "Downloads" / "VOID"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="VOID_", extra="ignore")
 
@@ -71,7 +76,8 @@ class Settings(BaseSettings):
     asr_model_root: Path = Path(r"E:\ollama-models\whisper")
     # Kokoro speech output; without its files the Windows voices are used. See scripts/setup_voice.py.
     # Kokoro voices joined with "+" are blended.
-    tts_voice: str = "bm_george+bm_lewis"
+    # British male Kokoro mix — closest local stand-in for a composed Jarvis register.
+    tts_voice: str = "bm_george"
     tts_model_root: Path = Path(r"E:\ollama-models\kokoro")
     # Tells the owner's voice from V.O.I.D.'s own. See scripts/setup_voice.py.
     speaker_model_root: Path = Path(r"E:\ollama-models\speaker")
@@ -125,8 +131,8 @@ class Settings(BaseSettings):
 
     @property
     def workspace_dir(self) -> Path:
-        """The only folder Phase 3 tools may write to. Created at startup."""
-        return self.workspace_root or self.data_dir / "workspace"
+        """Owner-visible artifacts (docs, sheets, notes). Defaults to Downloads\\VOID."""
+        return self.workspace_root or _default_workspace_dir()
 
     @property
     def asr_root(self) -> Path:
