@@ -2,6 +2,21 @@
 
 **Current state:** Phases 0 to 7 pushed; hardening of 25 Dec and 28 Dec 2026 also on `main`. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
 
+## Hardening: model load, model choice, and public fetch pin (28 Dec 2026)
+
+**Status:** implemented for push. Not a numbered phase. Follows H1–H5.
+
+### H6 Model (Phase 3)
+
+- A picked model stays picked. Auto still uses the coder for a webpage or code ask.
+- The chosen model is loaded before the answer starts, and the worker log shows that load.
+- A cold load may take up to 1200 s. Only the run deadline is reported as `run exceeded`.
+- Speech recognition leaves the GPU while `gpt-oss:20b` is answering, so the model can stay in VRAM.
+
+### H7 Public fetch (Phase 5)
+
+- The page reader and downloads connect to the public address checked for that hop. TLS still uses the original host name.
+
 ## Hardening: PC hands, general work tools, desktop, security (28 Dec 2026)
 
 **Status:** implemented and pushed. Not a numbered phase. Evidence: [`acceptance/hardening-2026-12-28.md`](acceptance/hardening-2026-12-28.md).
