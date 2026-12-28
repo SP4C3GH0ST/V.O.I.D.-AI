@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from void.control import documents, search
-from void.runtime.assistant import MAX_STEPS, AssistantRuntime, trim_history, with_time
+from void.runtime.assistant import HARD_MAX_STEPS, AssistantRuntime, _unfinished, trim_history, with_time
 from void.runtime.base import Chunk, Completed, ModelNotAllowed, RuntimeError_, ToolFinished, ToolStarted
 
 MODEL = "ollama/qwen3:8b"
@@ -95,6 +95,35 @@ async def test_an_unusable_plan_does_not_stop_the_answer(tmp_path: Path) -> None
     assert isinstance(chunks[-1], Completed) and chunks[-1].text == "Hello"
 
 
+async def test_a_weak_webpage_is_rewritten_into_a_designed_page(tmp_path: Path) -> None:
+    from void.runtime.page_design import designed_page, page_needs_rewrite
+
+    weak = "<!DOCTYPE html><html><body><h1>Formula 1</h1></body></html>"
+    strong = designed_page("Formula 1").replace("</body>", "<!-- UNIQUE-PAGE -->\n</body>")
+    ask = (
+        "Can you create a proper designer website about Formula 1? "
+        "I want to see the artifact right here."
+    )
+
+    def answer(n: int, body: dict[str, Any]) -> httpx.Response:
+        if body.get("tools"):
+            if n == 1:
+                return _reply(
+                    calls=[{"function": {"name": "create_note", "arguments": {"filename": "index.html", "text": weak}}}]
+                )
+            return _reply("The page is ready.")
+        return _reply(strong)
+
+    chunks, bodies = await _run(tmp_path, answer, text=ask)
+    assert bodies[0]["tools"] and [t["function"]["name"] for t in bodies[0]["tools"]] == ["create_note"]
+    pages = list((tmp_path / "notes").glob("*.html"))
+    assert len(pages) == 1
+    html = pages[0].read_text(encoding="utf-8")
+    assert not page_needs_rewrite(html)
+    assert "UNIQUE-PAGE" in html
+    assert isinstance(chunks[-1], Completed)
+
+
 async def test_spreadsheet_is_created_when_the_model_only_talks(tmp_path: Path) -> None:
     """If the model narrates a fake file, VOID still writes a real spreadsheet artifact."""
     chunks, _ = await _run(
@@ -132,13 +161,33 @@ async def test_empty_reply_is_retried_once_with_thinking(tmp_path: Path) -> None
         await _run(tmp_path, lambda _n, _b: _reply(""))
 
 
+async def test_a_site_task_is_not_claimed_until_the_browser_really_searched(tmp_path: Path) -> None:
+    from void.runtime.base import Delta
+
+    def answer(n: int, body: dict[str, Any]) -> httpx.Response:
+        return _reply(
+            "I have searched Hotstar for you."
+            if n <= 3
+            else "The search could not run: Chrome is unavailable."
+        )
+
+    chunks, bodies = await _run(tmp_path, answer, text="Search for Harry Potter on Jio Hotstar")
+    names = [c.tool for c in chunks if isinstance(c, ToolStarted)]
+    assert "browser_search" in names
+    spoken = "".join(c.text for c in chunks if isinstance(c, Delta))
+    assert "I have searched" not in spoken
+    assert any(t["function"]["name"] == "browser_search" for t in bodies[0]["tools"])
+    assert "Harry Potter" in bodies[0]["messages"][-1]["content"]
+
+
 async def test_a_model_that_keeps_calling_tools_is_stopped(tmp_path: Path) -> None:
     chunks, bodies = await _run(
         tmp_path,
         lambda _n, b: _reply(calls=[NOTE]) if b["tools"] else _reply("Done."),
         text="make a note",
     )
-    assert len(bodies) == MAX_STEPS + 1 and bodies[-1]["tools"] == []
+    # A note was asked for, so the turn gets the hard cap; it still ends with a tool-free answer.
+    assert len(bodies) == HARD_MAX_STEPS + 1 and bodies[-1]["tools"] == []
     assert isinstance(chunks[-1], Completed)
 
 
@@ -161,3 +210,30 @@ def test_the_time_is_given_only_when_it_matters() -> None:
         assert with_time(text, now) == text
     for text in ("What time is it?", "Remind me what I can do tonight"):
         assert "09:06" in with_time(text, now)
+
+
+def test_a_chatgpt_tile_ask_is_not_a_lighting_job() -> None:
+    ask = (
+        "Open macro deck and create a tile for opening ChatGPT on it and design the tile to look "
+        "exactly like ChatGPT logo without any text. Match the theme of ChatGPT and create a new tile. "
+        "Do not touch any existing other tiles."
+    )
+    miss = _unfinished(ask, [])
+    assert "GREENTEK" not in (miss or "")
+    assert "set_lighting" not in (miss or "")
+
+
+def test_a_click_is_not_enough_to_claim_the_theme_changed() -> None:
+    lights = "change the lighting to winter"
+    assert _unfinished(lights, ['screen_click_at({"x": 1, "y": 2}) → OK: Clicked']) is not None
+    assert (
+        _unfinished(
+            lights,
+            [
+                "screen_see({}) → OK: Screenshot of GREENTEK. GREENTEK reports theme summer.",
+                'screen_click_at({"x": 1, "y": 2}) → OK: Clicked',
+                "screen_see({}) → OK: Screenshot of GREENTEK. GREENTEK reports theme winter.",
+            ],
+        )
+        is None
+    )

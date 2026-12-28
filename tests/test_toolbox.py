@@ -21,6 +21,18 @@ def _no_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(documents, "open_file", lambda *_a, **_k: True)
 
 
+def test_new_chatgpt_tile_ask_is_not_lighting_and_allows_add(tmp_path: Path) -> None:
+    ask = (
+        "Open macro deck and create a new tile for ChatGPT with the logo and no text. "
+        "Do not touch any existing other tiles."
+    )
+    box = Toolbox(tmp_path, ask)
+    assert box._lighting_asked is False
+    assert box._screen_asked is True
+    refused = box.run("set_lighting", {})
+    assert not refused.verified
+
+
 def test_files_are_never_overwritten(tmp_path: Path) -> None:
     box = Toolbox(tmp_path, "make a note")
     first = box.run("create_note", {"filename": "list", "text": "one"})
@@ -103,3 +115,16 @@ def test_an_article_is_matched_to_the_work_itself() -> None:
     assert _closest("Avengers: Endgame 2019 film", titles) == "Avengers: Endgame"
     films = ["Avengers (Marvel Cinematic Universe)", "The Avengers (1998 film)", "The Avengers (2012 film)"]
     assert _closest("Avengers 2012 film", films) == "The Avengers (2012 film)"
+
+
+def test_webpage_ask_writes_html_even_if_the_model_sends_python(tmp_path: Path) -> None:
+    ask = (
+        "create a Python code and run it right here on chat. "
+        "create a small website, a webpage, and I want to see the output of the webpage right here on the chat"
+    )
+    box = Toolbox(tmp_path, ask)
+    result = box.run("create_note", {"filename": "webpage_gen.py", "text": "print('nope')\n"})
+    assert result.verified
+    path = Path(result.detail["file"]["location"])
+    assert path.suffix == ".html"
+    assert "<html" in path.read_text(encoding="utf-8").lower()

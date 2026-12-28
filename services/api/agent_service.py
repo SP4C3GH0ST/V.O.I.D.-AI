@@ -16,7 +16,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.api.events import EventWriter
-from void.agents.factory import MAX_DEPTH, ProposalRejected, intersect_child
+from void.agents.factory import KNOWN_TOOLS, MAX_DEPTH, ProposalRejected, intersect_child
 from void.domain.models import (
     AgentDefinition,
     AgentRunRecord,
@@ -103,7 +103,9 @@ class AgentService:
         if len(self._tasks) >= self._max:
             raise AgentCapacity
 
-        tools: tuple[str, ...] = tuple(definition.tool_allowlist)
+        tools: tuple[str, ...] = tuple(t for t in definition.tool_allowlist if t in KNOWN_TOOLS)
+        if not tools:
+            raise AgentRunRejected("this agent has no tools that a specialist is allowed to use")
         scopes: tuple[str, ...] = tuple(definition.memory_scopes)
         budget = definition.cost_budget_usd
         depth = 0
@@ -138,6 +140,9 @@ class AgentService:
                 )
             except ProposalRejected as e:
                 raise AgentRunRejected(str(e)) from e
+            tools = tuple(t for t in tools if t in KNOWN_TOOLS)
+            if not tools:
+                raise AgentRunRejected("this agent has no tools that a specialist is allowed to use")
 
         preferred = definition.model or self._default_model
         try:

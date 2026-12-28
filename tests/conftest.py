@@ -35,6 +35,23 @@ def _db_password() -> str:
         pytest.skip("database password not configured (run scripts/setup.ps1)")
 
 
+@pytest.fixture(autouse=True)
+def _never_drive_the_owners_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests must not type or click in the real Chrome or other windows on this PC."""
+    from void.control import browser
+
+    def refuse() -> None:
+        raise browser.BrowserError("browser automation is disabled in tests")
+
+    monkeypatch.setattr(browser, "_uia", refuse)
+    from void.control import desktop
+
+    def refuse_desktop() -> None:
+        raise desktop.DesktopError("desktop automation is disabled in tests")
+
+    monkeypatch.setattr(desktop, "_uia", refuse_desktop)
+
+
 @pytest.fixture(scope="session")
 def db_password() -> str:
     return _db_password()

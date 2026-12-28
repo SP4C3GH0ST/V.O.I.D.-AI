@@ -14,6 +14,44 @@ def test_detects_spreadsheet_request() -> None:
     assert requested_file_tool("what is a spreadsheet") is None
 
 
+def test_webpage_artifact_is_html() -> None:
+    from void.runtime.file_intent import default_note_args, requested_file_tools
+
+    ask = (
+        "create a Python code and run it right here on chat. "
+        "create a small website, a webpage, and I want to see the output of the webpage right here on the chat"
+    )
+    assert requested_file_tools(ask) == ["create_note"]
+    note = default_note_args(ask)
+    assert note["filename"].endswith(".html")
+    assert "<html" in note["text"].lower()
+    from void.runtime.page_design import extract_html, page_needs_rewrite
+
+    assert not page_needs_rewrite(note["text"])
+    weak = "<html><body><h1>Formula 1</h1><p>card</p></body></html>"
+    assert page_needs_rewrite(weak)
+    assert extract_html("Here:\n```html\n<!DOCTYPE html><html><body>Hi</body></html>\n```").startswith("<!DOCTYPE html>")
+    from void.runtime.file_intent import wants_run
+
+    assert not wants_run(ask)
+
+
+def test_code_in_chat_forces_create_note() -> None:
+    from void.runtime.file_intent import default_note_args, requested_file_tools
+    from void.runtime.intent import forbids_opening, needs_browser_open
+
+    ask = (
+        "Can you create a basic working code for me right here in the chat? "
+        "Do not open any app. I want the entire code right here in the chat."
+    )
+    assert requested_file_tools(ask) == ["create_note"]
+    assert forbids_opening(ask)
+    assert not needs_browser_open(ask)
+    note = default_note_args(ask)
+    assert note["filename"].endswith(".py")
+    assert "__main__" in note["text"]
+
+
 def test_detects_sheet_and_document() -> None:
     from void.runtime.file_intent import requested_file_tools
 
