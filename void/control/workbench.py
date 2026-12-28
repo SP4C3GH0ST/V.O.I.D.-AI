@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlparse
 
-from void.control.web import WebToolError, validate_public_url
+from void.control.web import WebToolError, pinned_client, validate_public_url
 
 TIMEOUT_S = 180
 OUT_CHARS = 6_000
@@ -153,8 +153,6 @@ def _safe_name(name: str) -> str:
 
 def download(workspace: Path, url: str, name: str = "") -> Path:
     """Save a public HTTPS file into the work folder. Every redirect is re-checked."""
-    import httpx
-
     try:
         current = validate_public_url(url)
     except WebToolError as e:
@@ -162,7 +160,7 @@ def download(workspace: Path, url: str, name: str = "") -> Path:
     folder = work_dir(workspace) / "downloads"
     folder.mkdir(parents=True, exist_ok=True)
     headers = {"User-Agent": "VOID/1.0 public-file-download"}
-    with httpx.Client(timeout=httpx.Timeout(30.0), follow_redirects=False, headers=headers) as client:
+    with pinned_client(timeout=30.0, headers=headers) as client:
         for _ in range(MAX_REDIRECTS + 1):
             with client.stream("GET", current) as response:
                 if response.status_code in (301, 302, 303, 307, 308):

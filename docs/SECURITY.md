@@ -162,7 +162,7 @@ Not a numbered build-spec phase. Controls added with the 28 Dec hardening.
 | Control | Setting | Verified by |
 |---|---|---|
 | Owner chat only | Shell, code, download, and image tools are offered only on a PC or app turn. They, plus screen tools, are refused after private notification text is read. They are absent from specialist `KNOWN_TOOLS`, and a run re-checks that list | `tests/test_workbench.py` |
-| Download SSRF | Same guard as the page reader: HTTPS, port 443, no credentials, public addresses only, each redirect re-checked, 40 MB cap, unique file name under the work folder. The link must already be in this turn's search results or the owner's message | `tests/test_workbench.py` |
+| Download SSRF | Same guard as the page reader: HTTPS, port 443, no credentials, public addresses only, each redirect re-checked, connection pinned to the checked address, 40 MB cap, unique file name under the work folder. The link must already be in this turn's search results or the owner's message | `tests/test_workbench.py` |
 | Image paths | `view_image` accepts only a relative path under the work folder. Screenshots are not readable this way | `tests/test_workbench.py` |
 | Secret env | Child processes get an allowlisted environment only. PowerShell is the System32 binary; a timeout kills the process tree | `tests/test_workbench.py` |
 | Screen capture | A named app window is captured. A failed window capture does not fall back to every monitor | `void/control/hands.py` |
@@ -183,7 +183,7 @@ Not a numbered build-spec phase. Controls added with the 28 Dec hardening.
 | Notification text could try to give the model instructions | Medium | Online tools are off for that reply; the text is marked as quoted material |
 | Another person with a voice like the owner's can talk to V.O.I.D. | Low | The voice profile is not a login; writing outside the workspace, paying and deleting are not possible by voice |
 | UFO confirmation depends on the model labelling actions | High | UFO disabled; only in an isolated account/VM with whole-task approval |
-| Web reader DNS re-resolution (TOCTOU) | Medium | Host validated before fetch and per redirect; validated-IP pinning is the future fix |
+| Web reader DNS re-resolution (TOCTOU) | Medium | The page reader and downloads connect to the address checked for that hop, with the original host kept for TLS |
 | Whole-screen screenshot captures whatever is visible | Medium | `take_screenshot` stays in the workspace. `screen_see` sends the picture to the local vision model for that turn only; frames are deleted when the turn ends |
 | Owner-chat `run_python` / `run_shell` run with the user's rights | High | Owner chat only; specialists refused; secrets stripped from the child environment; timeout and output cap. A crafted screen or page can still steer the model |
 | Pillow 13.0.0 CVE-2026-137940 | Moderate | VOID does not call ImageMath. Upgrade to 13.1.0 when it is published (scheduled 2 Jan 2027) |

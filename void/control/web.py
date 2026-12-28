@@ -42,11 +42,16 @@ def validate_public_url(url: object) -> str:
 
 
 def _require_global_host(host: str) -> None:
+    public_addresses(host)
+
+
+def public_addresses(host: str) -> tuple[str, ...]:
+    """Resolve `host` and refuse it unless every address is public. The caller connects to one of these."""
     try:
         infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
     except OSError as e:
         raise WebToolError(f"host {host!r} does not resolve") from e
-    addresses = {info[4][0] for info in infos}
+    addresses = tuple(dict.fromkeys(info[4][0] for info in infos))
     if not addresses:
         raise WebToolError(f"host {host!r} does not resolve")
     for address in addresses:
@@ -55,6 +60,46 @@ def _require_global_host(host: str) -> None:
             raise WebToolError(
                 f"host {host!r} is not a public address ({address}); non-public pages are refused"
             )
+    return addresses
+
+
+class _PinnedTransport(httpx.HTTPTransport):
+    """Connect to the address that was just checked, so a second DNS lookup cannot swap in a private one."""
+
+    def __init__(self, pins: dict[str, str]) -> None:
+        super().__init__()
+        self._pins = pins
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        pinned = self._pins.get(host or "")
+        if pinned:
+            request.headers["Host"] = host or ""
+            request.extensions = {**request.extensions, "sni_hostname": host}
+            request.url = request.url.copy_with(host=pinned)
+        return super().handle_request(request)
+
+
+def pinned_client(*, timeout: float, headers: dict[str, str]) -> httpx.Client:
+    """HTTPS client that resolves once, checks the addresses, and connects only to those addresses."""
+    host = ""
+    pins: dict[str, str] = {}
+
+    def pin(request: httpx.Request) -> None:
+        nonlocal host
+        name = request.url.host
+        if not name or name == host:
+            return
+        host = name
+        pins[name] = public_addresses(name)[0]
+
+    return httpx.Client(
+        timeout=httpx.Timeout(timeout),
+        follow_redirects=False,
+        headers=headers,
+        transport=_PinnedTransport(pins),
+        event_hooks={"request": [pin]},
+    )
 
 
 class _TextExtractor(HTMLParser):
@@ -94,9 +139,7 @@ def _collapse(parts: list[str]) -> str:
 
 def read_public_page(url: str) -> dict[str, object]:
     current = validate_public_url(url)
-    with httpx.Client(
-        timeout=httpx.Timeout(10.0), follow_redirects=False, headers={"User-Agent": _USER_AGENT}
-    ) as client:
+    with pinned_client(timeout=10.0, headers={"User-Agent": _USER_AGENT}) as client:
         for _ in range(MAX_REDIRECTS + 1):
             with client.stream("GET", current) as response:
                 if response.status_code in (301, 302, 303, 307, 308):
