@@ -64,7 +64,8 @@ class Settings(BaseSettings):
     openclaw_port: int = 18789
     openclaw_install_dir: Path = Path(__file__).resolve().parent.parent / "runtime" / "openclaw"
     openclaw_start_timeout_s: float = 90.0
-    run_timeout_s: float = 600.0
+    # A cold gpt-oss load from the models disk can take several minutes before the first token.
+    run_timeout_s: float = 1_200.0
     max_message_chars: int = 48_000
     max_concurrent_runs: int = 2
     max_request_bytes: int = 64_000

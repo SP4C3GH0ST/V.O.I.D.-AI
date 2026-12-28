@@ -405,7 +405,7 @@ class AssistantRuntime:
         workspace: Path,
         load_history: HistoryLoader,
         *,
-        run_timeout_s: float = 600.0,
+        run_timeout_s: float = 1_200.0,
         transport: httpx.AsyncBaseTransport | None = None,
         ops: Any = None,
     ) -> None:
@@ -417,6 +417,7 @@ class AssistantRuntime:
         self._workspace = workspace
         self._load_history = load_history
         self._ops = ops
+        self._gpu_room: Callable[[bool], Awaitable[bool]] | None = None
         self._client = httpx.AsyncClient(
             base_url=base_url,
             timeout=httpx.Timeout(connect=5.0, read=run_timeout_s, write=30.0, pool=5.0),
@@ -427,6 +428,13 @@ class AssistantRuntime:
     def bind_ops(self, ops: Any) -> None:
         """Attach memory/project/agent ops after the API services exist."""
         self._ops = ops
+
+    def bind_gpu_room(self, hook: Callable[[bool], Awaitable[bool]]) -> None:
+        """Called with True before a large model load, and False when a smaller model is answering.
+
+        Returns True when GPU memory was actually released.
+        """
+        self._gpu_room = hook
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -526,7 +534,7 @@ class AssistantRuntime:
                             "stream": False,
                             "options": {"num_ctx": CONTEXT_TOKENS},
                         },
-                        timeout=300.0,
+                        timeout=600.0,
                     )
                     self._loaded_models.add(name)
                     log.info("model %s on GPU (ctx=%s) in %.1fs", name, CONTEXT_TOKENS, _time.monotonic() - began)
@@ -554,6 +562,59 @@ class AssistantRuntime:
             return names
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             return set(self._loaded_models)
+
+    async def prepare_model(self, model: str) -> bool:
+        """Put `model` on the GPU before the answer starts. True when this call had to load it.
+
+        A cold load from the models disk takes minutes. Doing it inside the chat request hid that wait
+        and spent the run clock before any text arrived.
+        """
+        name = model.removeprefix("ollama/")
+        try:
+            response = await self._client.get("/api/ps", timeout=3.0)
+            response.raise_for_status()
+            loaded = {
+                str(row.get("name") or row.get("model") or "").removeprefix("ollama/")
+                for row in response.json().get("models", [])
+            }
+            loaded.discard("")
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return False
+        large = "gpt-oss" in name
+        freed = False
+        if self._gpu_room is not None:
+            freed = await self._gpu_room(large)
+        if name in loaded and not (large and freed):
+            self._loaded_models.add(name)
+            return False
+        if name in loaded and large and freed:
+            # The recognizer was holding VRAM, which pushes part of gpt-oss into shared memory and crawls.
+            try:
+                await self._client.post(
+                    "/api/generate",
+                    json={"model": name, "keep_alive": 0},
+                    timeout=30.0,
+                )
+            except httpx.HTTPError as e:
+                log.info("model %s not unloaded before reload: %s", name, type(e).__name__)
+            loaded.discard(name)
+            self._loaded_models.discard(name)
+        for other in loaded:
+            if other == name:
+                continue
+            try:
+                await self._client.post(
+                    "/api/generate",
+                    json={"model": other, "keep_alive": 0},
+                    timeout=30.0,
+                )
+            except httpx.HTTPError as e:
+                log.info("model %s not unloaded: %s", other, type(e).__name__)
+            self._loaded_models.discard(other)
+        await self.warm_up(model)
+        if name not in await self.loaded_on_gpu():
+            raise RuntimeUnavailable(f"{name} did not load")
+        return True
 
     async def stream(
         self,
@@ -583,17 +644,16 @@ class AssistantRuntime:
             )
         if not await self.allows(model):
             raise ModelNotAllowed(f"model {model!r} is not installed locally")
-        # A picked model stays picked. Auto already chose. Webpage/code still prefer the coder
-        # when the owner left the composer on Auto or on the chat default.
-        if (
-            not spoken
-            and (wants_page(asked_early) or (allowed_tools is None and requested_file_tools(asked_early)))
-            and model in {"ollama/gemma4:12b", "ollama/qwen3:8b"}
-        ):
-            installed = await self.installed_ids()
-            better = pick_model(asked_early, installed or self._allowed, code=True)
-            if await self.allows(better):
-                model = better
+        # A picked model stays picked. Auto already chose the coder for a webpage or code ask.
+        loading = model.removeprefix("ollama/") not in await self.loaded_on_gpu()
+        call_id = uuid4().hex
+        label = f"Loading {model.removeprefix('ollama/')}"
+        if loading:
+            yield ToolStarted(call_id, "load_model", label)
+        loaded_now = await self.prepare_model(model)
+        if loading:
+            ready = loaded_now or model.removeprefix("ollama/") in await self.loaded_on_gpu()
+            yield ToolFinished(call_id, "load_model", label, ready, {})
         # Prefer a separate lookup model; same model still plans research when Deep is on.
         lookup = research_model if research_model else None
         if lookup is not None and is_auto(lookup):
@@ -622,6 +682,8 @@ class AssistantRuntime:
         page_turn = wants_page(asked) and not spoken and allowed_tools is None
         if page_turn:
             allowed_tools = {"create_note"}
+            # Balanced thinking on a page turn produced no visible text and spent the run clock.
+            reasoning = False
         needed_files = requested_file_tools(asked) if allowed_tools is None or page_turn else []
         site_action = requested_site_action(asked, history) if allowed_tools is None else None
         needed_app = requested_app_name(asked) if allowed_tools is None else None

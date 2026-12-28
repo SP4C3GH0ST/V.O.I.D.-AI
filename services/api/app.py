@@ -526,6 +526,8 @@ def create_app(
         bus = EventBus()
         writer = EventWriter(sm, bus)
         voice = VoiceService(writer, settings)
+        if isinstance(rt, AssistantRuntime):
+            rt.bind_gpu_room(voice.room_for_model)
         runs = RunManager(
             writer,
             rt,

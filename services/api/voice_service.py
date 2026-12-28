@@ -33,6 +33,7 @@ from void.voice import (
     device_name,
     interruption,
     learn,
+    release_gpu,
     spare_gpu,
     speech_only,
     spotter,
@@ -138,6 +139,7 @@ class VoiceService:
         echo = EchoPath()
         self._echo = echo
         self._said = ""
+        self._low_power = False
         self._speaker = Speaker(
             settings.tts_root,
             settings.tts_voice,
@@ -313,7 +315,21 @@ class VoiceService:
     def _wait_for_answer(self, cancel: threading.Event) -> bool:
         return wait_for_turn(self._recorder.snapshot, cancel, no_speech_s=ANSWER_S)
 
+    async def room_for_model(self, large: bool) -> bool:
+        """Free the recognizer's VRAM for gpt-oss. Put recognition back on the GPU for the smaller chat model."""
+        if large:
+            try:
+                return await asyncio.to_thread(release_gpu)
+            except Exception:
+                log.info("speech recognizer GPU release failed", exc_info=True)
+                return False
+        if self._low_power:
+            return False
+        spare_gpu(False)
+        return False
+
     async def set_low_power(self, on: bool) -> None:
+        self._low_power = on
         spare_gpu(on)
         self._asr_name = self._settings.asr_low_power_model if on else self._settings.asr_model
         if self._asr_loader is not None:

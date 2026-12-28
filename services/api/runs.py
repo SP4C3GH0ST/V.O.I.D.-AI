@@ -275,9 +275,10 @@ class RunManager:
 
             await self._writer.write(tx)
 
+        limit = asyncio.timeout(self._timeout)
         try:
             await self._transition(run, RunStatus.RUNNING)
-            async with asyncio.timeout(self._timeout):
+            async with limit:
                 stream = self._runtime.stream(
                     session_ref=session_ref,
                     model=run.model,
@@ -313,7 +314,12 @@ class RunManager:
             raise
         except TimeoutError:
             await flush()
-            await self._transition(run, RunStatus.FAILED, error=f"run exceeded {self._timeout:.0f}s")
+            # concurrent.futures.TimeoutError is TimeoutError too. Only the run deadline uses this message.
+            if limit.expired():
+                await self._transition(run, RunStatus.FAILED, error=f"run exceeded {self._timeout:.0f}s")
+            else:
+                log.exception("run %s hit a timeout that was not the run deadline", run.id)
+                await self._transition(run, RunStatus.FAILED, error="a step timed out before the reply finished")
         except RuntimeUnavailable as e:
             await flush()
             await self._transition(run, RunStatus.FAILED, error=str(e), degraded=True)

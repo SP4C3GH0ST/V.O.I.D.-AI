@@ -32,6 +32,8 @@ async def _run(
     bodies: list[dict[str, Any]] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": [{"name": "qwen3:8b"}]})
         body = json.loads(request.content)
         if "format" in body:  # the planning step before every answer
             return _reply(json.dumps(plan or {"length": "medium"}))
@@ -115,6 +117,7 @@ async def test_a_weak_webpage_is_rewritten_into_a_designed_page(tmp_path: Path) 
         return _reply(strong)
 
     chunks, bodies = await _run(tmp_path, answer, text=ask)
+    assert bodies[0]["model"] == "qwen3:8b"
     assert bodies[0]["tools"] and [t["function"]["name"] for t in bodies[0]["tools"]] == ["create_note"]
     pages = list((tmp_path / "notes").glob("*.html"))
     assert len(pages) == 1

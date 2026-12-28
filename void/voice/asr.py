@@ -88,6 +88,25 @@ def spare_gpu(on: bool) -> None:
     _spare_gpu = on
 
 
+def release_gpu() -> bool:
+    """Drop the recognizer so a large chat model can sit fully in VRAM. The next use loads it again."""
+    spare_gpu(True)
+    held = _model is not None
+
+    def drop() -> None:
+        global _model, _model_key
+        _model = None
+        _model_key = None
+
+    try:
+        # The recognizer thread may still be finishing its own load. A short wait here
+        # raised TimeoutError, and the chat run treated that as its own deadline.
+        _worker.submit(drop).result(timeout=180)
+    except TimeoutError:
+        log.info("speech recognizer did not release the GPU in time")
+    return held
+
+
 def _load_model(root: Path, name: str) -> WhisperModel:
     global _model, _model_key
     key = (str(root), name, _spare_gpu)
