@@ -23,13 +23,20 @@ from void.control.windows import launch_notepad, list_visible_windows
 
 Cell = str | int | float | bool | None
 
-OPENABLE = frozenset({".xlsx", ".docx", ".txt", ".md", ".csv", ".json", ".png"})
+OPENABLE = frozenset(
+    {".xlsx", ".docx", ".txt", ".md", ".csv", ".json", ".png", ".py", ".js", ".ts", ".html", ".css"}
+)
 PREVIEW_TEXT = frozenset(
     {
         ".txt",
         ".md",
         ".csv",
         ".json",
+        ".py",
+        ".js",
+        ".ts",
+        ".html",
+        ".css",
         ".py",
         ".ts",
         ".tsx",
@@ -42,6 +49,7 @@ PREVIEW_TEXT = frozenset(
         ".log",
         ".html",
         ".htm",
+        ".pptx",
         ".xml",
         ".yaml",
         ".yml",
@@ -191,8 +199,19 @@ def open_file(workspace: Path, path: Path, timeout_s: float = 20.0) -> bool:
     if suffix not in OPENABLE:
         raise ValueError(f"{suffix} files are not opened by VOID")
     app = _installed_app(_APPS[suffix]) if suffix in _APPS else None
+    # Code stays with the OS default association — Notepad only for plain notes.
     if suffix in {".txt", ".md", ".csv", ".json"}:
         launch_notepad(target)
+    elif suffix in {".py", ".js", ".ts", ".html", ".css"}:
+        os.startfile(target)  # noqa: S606
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            for window in list_visible_windows():
+                title = str(window["title"])
+                if target.name in title or target.stem in title:
+                    return True
+            time.sleep(0.3)
+        return True
     elif app is not None:
         subprocess.Popen(  # noqa: S603
             [str(app), str(target)],
@@ -228,6 +247,58 @@ def reveal_file(workspace: Path, path: Path) -> bool:
     return True
 
 
+_SKIP_DIRS = {".scratch", ".git", "__pycache__", "node_modules"}
+_TREE_LIMIT = 400
+
+
+def list_tree(root: Path) -> list[dict[str, str]]:
+    """Workspace files and folders for the Code workbench. Hidden and scratch stay out."""
+    base = root.resolve()
+    if not base.is_dir():
+        return []
+    found: list[dict[str, str]] = []
+    for path in sorted(base.rglob("*")):
+        if any(part in _SKIP_DIRS or part.startswith(".") for part in path.relative_to(base).parts):
+            continue
+        rel = path.relative_to(base).as_posix()
+        found.append({"path": rel, "name": path.name, "kind": "dir" if path.is_dir() else "file"})
+        if len(found) >= _TREE_LIMIT:
+            break
+    return found
+
+
+def write_workspace_file(root: Path, relative: str, text: str) -> Path:
+    """Overwrite or create a text file inside the workspace. Caller already resolved the path."""
+    from void.security.paths import resolve_in_workspace
+
+    path = resolve_in_workspace(root, relative)
+    if path.suffix.lower() not in PREVIEW_TEXT | {".html", ".htm", ".css", ".js", ".ts", ".tsx", ".jsx", ".py", ".json", ".md", ".txt"}:
+        raise ValueError("this file type cannot be edited here")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def import_owner_file(root: Path, name: str, data: bytes) -> Path:
+    """Copy an owner-picked file into workspace/inbox. Any format is kept."""
+    if len(data) > 8_000_000:
+        raise ValueError("this file is too large to attach")
+    suffix = Path(name).suffix.lower() or ".bin"
+    if len(suffix) > 12 or not re.fullmatch(r"\.[A-Za-z0-9]+", suffix):
+        suffix = ".bin"
+    path = new_file(root, "inbox", name, suffix)
+    path.write_bytes(data)
+    return path
+
+
+def make_workspace_folder(root: Path, relative: str) -> Path:
+    from void.security.paths import resolve_in_workspace
+
+    path = resolve_in_workspace(root, relative)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def read_preview(path: Path) -> tuple[str, str | None]:
     """Kind and optional text for an in-app preview. Spreadsheets and Word docs return readable text."""
     suffix = path.suffix.lower()
@@ -237,13 +308,49 @@ def read_preview(path: Path) -> tuple[str, str | None]:
         return "table", _preview_xlsx(path)
     if suffix == ".docx":
         return "text", _preview_docx(path)
+    if suffix in {".html", ".htm"}:
+        raw = path.read_bytes()
+        text = raw.decode("utf-8", errors="replace")
+        if len(text) > PREVIEW_MAX_CHARS:
+            text = text[:PREVIEW_MAX_CHARS] + "\n\n… (truncated)"
+        return "text", text
+    if suffix == ".pptx":
+        return "office", _preview_pptx(path)
     if suffix in PREVIEW_TEXT:
         raw = path.read_bytes()
         text = raw.decode("utf-8", errors="replace")
         if len(text) > PREVIEW_MAX_CHARS:
             text = text[:PREVIEW_MAX_CHARS] + "\n\n… (truncated)"
         return "text", text
+    raw = path.read_bytes()
+    sample = raw[:4096]
+    if sample and b"\x00" not in sample:
+        text = raw.decode("utf-8", errors="replace")
+        if len(text) > PREVIEW_MAX_CHARS:
+            text = text[:PREVIEW_MAX_CHARS] + "\n\n… (truncated)"
+        return "text", text
     return "file", None
+
+
+def _preview_pptx(path: Path) -> str:
+    """Slide text from a PowerPoint file, without launching PowerPoint."""
+    import zipfile
+    from xml.etree import ElementTree
+
+    ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+    chunks: list[str] = []
+    with zipfile.ZipFile(path) as zf:
+        slides = sorted(
+            n for n in zf.namelist() if n.startswith("ppt/slides/slide") and n.endswith(".xml")
+        )
+        for i, name in enumerate(slides[:40], start=1):
+            root = ElementTree.fromstring(zf.read(name))
+            bits = [t.text.strip() for t in root.findall(".//a:t", ns) if t.text and t.text.strip()]
+            chunks.append(f"Slide {i}\n" + ("\n".join(bits) if bits else "(empty slide)"))
+    text = "\n\n".join(chunks) if chunks else "(empty presentation)"
+    if len(text) > PREVIEW_MAX_CHARS:
+        return text[:PREVIEW_MAX_CHARS] + "\n\n… (truncated)"
+    return text
 
 
 def _preview_xlsx(path: Path) -> str:

@@ -49,6 +49,7 @@ class Settings(BaseSettings):
         "ollama/gemma4:12b",
         "ollama/qwen3:8b",
         "ollama/qwen3:14b",
+        "ollama/gpt-oss:20b",
     )
 
     # Answers while a game or an editor needs the GPU.
@@ -64,7 +65,7 @@ class Settings(BaseSettings):
     openclaw_install_dir: Path = Path(__file__).resolve().parent.parent / "runtime" / "openclaw"
     openclaw_start_timeout_s: float = 90.0
     run_timeout_s: float = 600.0
-    max_message_chars: int = 16_000
+    max_message_chars: int = 48_000
     max_concurrent_runs: int = 2
     max_request_bytes: int = 64_000
 

@@ -27,6 +27,7 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(apps, "_seen", lambda *_a: True)
     monkeypatch.setattr(apps, "_chrome_exe", lambda: None)
     monkeypatch.setattr(apps, "_browser_window_seen", lambda *_a, **_k: True)
+    monkeypatch.setattr(apps, "_reuse_tab", lambda _url: False)
     monkeypatch.setattr(
         apps,
         "_open_url",
@@ -40,15 +41,28 @@ def test_the_named_app_is_found_and_doubt_is_a_question() -> None:
     assert match("chrome", names) == "Google Chrome"
     assert match("the Spotify app", names) == "Spotify"
     assert match("epic games", names) == "Epic Games Launcher"
+    assert match("MacroDeck", ["Macro Deck", "Spotify"]) == "Macro Deck"
+    assert match("macrodig", ["Macro Deck", "Spotify"]) == "Macro Deck"
+    assert match("green tech", ["GREENTEK", "Spotify"]) == "GREENTEK"
+    assert match("Green Deck application", ["GREENTEK", "Spotify"]) == "GREENTEK"
     with pytest.raises(CannotOpen, match="several apps match"):
         match("visual studio", names)
     with pytest.raises(CannotOpen, match="no installed app"):
         match("photoshop", names)
 
 
-def test_an_app_opens_only_when_the_owner_named_it(tmp_path: Path, opened: list[str]) -> None:
+def test_an_app_opens_only_when_the_owner_named_it(
+    tmp_path: Path, opened: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from void.control import access
+
+    monkeypatch.setattr(access, "_path", lambda: tmp_path / "access-grants.json")
+    access.grant("Spotify", forever=True)
+    access.grant("Google Chrome", forever=True)
     result = Toolbox(tmp_path, "Open Spotify please").run("open_app", {"name": "Spotify"})
     assert result.verified and opened == ["shell:AppsFolder\\Spotify!App"]
+    # Steam not granted → refuse even when named
+    assert not Toolbox(tmp_path, "Open Steam please").run("open_app", {"name": "Steam"}).verified
     assert not Toolbox(tmp_path, "Open Spotify please").run("open_app", {"name": "Steam"}).verified
     assert not Toolbox(tmp_path, "What is Spotify?").run("open_app", {"name": "Spotify"}).verified
     assert not Toolbox(tmp_path, "Open Spotify").run("open_app", {"name": "Spotify --flag & calc"}).verified

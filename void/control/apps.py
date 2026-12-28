@@ -94,6 +94,10 @@ def words(text: str) -> set[str]:
     return set(_WORD.findall(text.lower()))
 
 
+def _compact(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
 def match(wanted: str, names: list[str]) -> str:
     """The one app that is meant. Refuses rather than guesses between several."""
     asked = words(wanted)
@@ -102,6 +106,32 @@ def match(wanted: str, names: list[str]) -> str:
     found = (
         exact or [n for n in names if words(n) - _FILLER == core] or [n for n in names if core <= words(n)]
     )
+    if not found:
+        # "MacroDeck" is the installed "Macro Deck"; speech also drops or swaps a letter.
+        compact = _compact(wanted)
+        compact = {
+            "macrodig": "macrodeck",
+            "macrotech": "macrodeck",
+            "greentech": "greentek",
+            "greendeck": "greentek",
+            "greentechapp": "greentek",
+            "greendeckapplication": "greentek",
+        }.get(compact, compact)
+        if compact.endswith("app") and len(compact) > 6:
+            compact = compact[:-3]
+            compact = {"greentech": "greentek", "greendeck": "greentek"}.get(compact, compact)
+        if len(compact) >= 4:
+            found = [n for n in names if _compact(n) == compact]
+        if not found and len(compact) >= 6:
+            from difflib import SequenceMatcher
+
+            scored = sorted(
+                ((SequenceMatcher(None, compact, _compact(n)).ratio(), n) for n in names),
+                reverse=True,
+            )
+            close = [n for score, n in scored if score >= 0.84]
+            if len({n.lower() for n in close}) == 1:
+                found = close[:1]
     if not found:
         raise CannotOpen(f"no installed app is called {wanted[:60]!r}")
     if len({n.lower() for n in found}) > 1:
@@ -184,6 +214,12 @@ def _open_url(url: str, owner_text: str) -> str:
     return "default"
 
 
+def _reuse_tab(url: str) -> bool:
+    from void.control import browser
+
+    return browser.reuse_tab(url)
+
+
 _BROWSER_PROCS = frozenset({"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe"})
 
 
@@ -242,6 +278,19 @@ def _windows() -> set[tuple[str, str]]:
     return {(str(w["title"]), str(w["process"])) for w in list_visible_windows()}
 
 
+def _already_open(name: str) -> bool:
+    """True when a window of this app is already visible, so VOID must not launch it again."""
+    core = words(name) - _FILLER or words(name)
+    proc_bits = {w for w in core if len(w) >= 3}
+    for title, proc in _windows():
+        if core <= words(title):
+            return True
+        proc_l = proc.casefold().removesuffix(".exe")
+        if proc_bits and any(bit in proc_l or bit in title.casefold() for bit in proc_bits):
+            return True
+    return False
+
+
 def _seen(before: set[tuple[str, str]], name: str, timeout_s: float) -> bool:
     """A window that is new, or one that already belonged to the app."""
     core = words(name) - _FILLER or words(name)
@@ -262,22 +311,62 @@ def _seen(before: set[tuple[str, str]], name: str, timeout_s: float) -> bool:
     return False
 
 
-def open_app(wanted: str, owner_text: str, timeout_s: float = 12.0) -> tuple[str, bool]:
-    """Start the app. Returns its name, and whether a window of it was seen (and focused)."""
+def open_app(
+    wanted: str,
+    owner_text: str,
+    timeout_s: float = 12.0,
+    *,
+    focus: bool = False,
+) -> tuple[str, bool]:
+    """Start the app. Returns its name, and whether a window of it was seen.
+
+    Does not steal focus unless `focus` is True — so VOID does not interrupt the owner's work.
+    """
     from void.control.windows import focus_process, focus_window
 
     apps = installed()
     name = match(wanted, list(apps))
     core = words(name) - _FILLER or words(name)
-    named = bool(core & words(owner_text))
+    named = bool(core & words(owner_text)) or _compact(name) in _compact(owner_text)
+    if not named:
+        spoken = _compact(owner_text)
+        # Lighting asks mean GREENTEK even when they only said "warm lighting" / "dynamic theme".
+        named = _compact(name) == "greentek" and (
+            any(a in spoken for a in ("greentech", "greendeck", "greentek"))
+            or bool(
+                re.search(
+                    r"\b(lighting|warm\s+light|cool\s+light|dynamic(\s+\w+){0,2}\s+themes?|music\s+sync|"
+                    r"(summer|winter|autumn|spring)\s+theme)\b",
+                    owner_text,
+                    re.IGNORECASE,
+                )
+            )
+        )
     browser = bool(core & _BROWSER_APPS) or "chrome" in name.casefold()
     if not named and not (browser and _BROWSER_TASK.search(owner_text)):
         raise CannotOpen(f"{name} was not named in the message, so it was not opened")
+    if _already_open(name):
+        from void.control import cursor
+
+        cursor.point_at_window(name.split()[0])
+        if focus:
+            try:
+                focus_window(name.split()[0])
+            except Exception:
+                try:
+                    focus_window(name)
+                except Exception:
+                    pass
+        return name, True
     before = _windows()
     _shell_open(f"shell:AppsFolder\\{apps[name]}")
     seen = _seen(before, name, timeout_s)
     if seen:
-        # Prefer process focus (Steam's title is short; Chrome titles are long).
+        from void.control import cursor
+
+        cursor.point_at_window(name.split()[0])
+    if seen and focus:
+        # Only when the owner asked to bring it forward.
         proc_guesses = {
             "steam": ("steam.exe", "steamwebhelper.exe"),
             "google chrome": ("chrome.exe",),
@@ -360,6 +449,9 @@ def open_website(url: str, owner_text: str, known: set[str]) -> tuple[str, bool,
         target = parts.geturl()
     else:
         target = f"https://{host}/"
+    wants_new = bool(re.search(r"\b(new tab|new window|another tab|separate tab)\b", owner_text, re.I))
+    if not wants_new and _reuse_tab(target):
+        return target, True, f"{target} in the tab already open for {host}; window focused"
     browser = _open_url(target, owner_text)
     seen = _browser_window_seen(8.0)
     focused = False

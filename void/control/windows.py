@@ -165,6 +165,54 @@ def focus_window(title_fragment: str) -> str:
     return target_title
 
 
+def close_window(title_fragment: str) -> str:
+    """Close the open window whose title matches, then confirm it is gone."""
+    needle = title_fragment.strip().casefold()
+    if not needle or len(needle) > 120:
+        raise WindowsToolError("window title fragment is empty or too long")
+    matches = [w for w in list_visible_windows() if needle in str(w["title"]).casefold()]
+    if not matches:
+        raise WindowsToolError(f"no open window matches {title_fragment!r}")
+    matches.sort(key=lambda w: len(str(w["title"])))
+    target_title = str(matches[0]["title"])
+    target_pid = int(matches[0]["pid"])
+    hwnd = None
+    user32 = ctypes.windll.user32
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def visit(handle: int, _lparam: int) -> bool:
+        nonlocal hwnd
+        if not user32.IsWindowVisible(handle):
+            return True
+        length = user32.GetWindowTextLengthW(handle)
+        if length <= 0:
+            return True
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(handle, buffer, length + 1)
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+        if pid.value == target_pid and buffer.value == target_title:
+            hwnd = handle
+            return False
+        return True
+
+    user32.EnumWindows(callback_type(visit), 0)
+    if hwnd is None:
+        raise WindowsToolError(f"could not locate window handle for {target_title!r}")
+    user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        still = [
+            w
+            for w in list_visible_windows()
+            if int(w["pid"]) == target_pid and str(w["title"]) == target_title
+        ]
+        if not still:
+            return target_title
+        time.sleep(0.25)
+    raise WindowsToolError(f"{target_title} is still open")
+
+
 def focus_process(image_name: str) -> str:
     """Bring a visible window owned by `image_name` (e.g. chrome.exe) to the foreground.
 
