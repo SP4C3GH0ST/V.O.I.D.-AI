@@ -4,7 +4,7 @@ A personal assistant that runs on one Windows PC: chat and voice, a 3D brain or 
 
 ## Where the project stands
 
-**Phases 0 to 7 are pushed. Phase 8 is next.** Last updated 25 December 2026.
+**Phases 0 to 7 are pushed. Phase 8 is next.** Last updated 28 December 2026. Hardening through that date is on `main`; see [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 | Phase | What it adds | Status |
 |---|---|---|
@@ -19,18 +19,18 @@ A personal assistant that runs on one Windows PC: chat and voice, a 3D brain or 
 | 8 | Phone access, installer, hardening | **Not started; next** |
 | 9 | Polished avatar (optional) | Not started as a phase; an early talking face exists |
 
-What each gate requires, and which tests passed, are partial or were not run: [`docs/ROADMAP.md`](docs/ROADMAP.md). What changed and when: [`docs/PROGRESS.md`](docs/PROGRESS.md). Hardening on 25 Dec 2026: [`docs/acceptance/hardening-2026-12-25.md`](docs/acceptance/hardening-2026-12-25.md).
+What each gate requires, and which tests passed, are partial or were not run: [`docs/ROADMAP.md`](docs/ROADMAP.md). What changed and when: [`docs/PROGRESS.md`](docs/PROGRESS.md). Hardening on 25 Dec 2026: [`docs/acceptance/hardening-2026-12-25.md`](docs/acceptance/hardening-2026-12-25.md). Hardening on 28 Dec 2026: [`docs/acceptance/hardening-2026-12-28.md`](docs/acceptance/hardening-2026-12-28.md).
 
 ## What it does today
 
 - **Talk or type.** Conversations with an open microphone. Teach your voice in Settings ("Know my voice") so only you are heard; you can interrupt with a clear talk-over or by saying stop.
-- **Do things.** Makes spreadsheets, documents and notes and opens them, takes screenshots, opens installed apps and **full** website URLs (YouTube search/watch, Google, Music) when you ask, lists what is running. It must not claim success without a verified tool result.
+- **Do things.** Makes spreadsheets, documents and notes, takes screenshots, opens installed apps and sites, and can work in granted apps by looking at the screen. In your own chat it can also run code it writes, run a PowerShell command, and download a public HTTPS file, then look at the result. It must not claim success unless the screen or the tool result shows it. Specialist agents do not get those PC tools.
 - **Look things up.** Reads Wikipedia, news and web pages before answering factual questions, and shows its sources.
 - **Step aside.** While a game or editor needs the graphics card, the large model leaves it and `qwen3:8b` answers when spoken to.
 - **Keep notifications private.** Says which app has a message. Who it is from and what it says is read only after a yes.
 - **Remember, delegate, continue.** Scoped memory, bounded specialist agents, and projects that carry on after a restart.
 
-It does not log in to websites, pay, delete files, control arbitrary programs, or act on messages. It runs a 12-billion-parameter model, which makes mistakes that a large cloud model would not.
+It does not log in to websites, pay, or act on messages. In your chat, with your grants, it can operate programs on this PC. Specialist agents cannot. It runs a 12-billion-parameter model, which makes mistakes that a large cloud model would not.
 
 ## Run
 

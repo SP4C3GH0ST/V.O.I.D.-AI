@@ -14,6 +14,7 @@ What is enforced on this PC, by phase. Normative rules: [`VOID_BUILD_SPEC.md`](.
 | 6 | Process factory and durable projects | Yes (+ patches) |
 | — | Post–Phase 6 patches (owner voice, low power, notifications, open apps) | Yes |
 | 7 | Tool factory and sandbox | Yes |
+| — | Post–Phase 7 hardening H1–H5 (28 Dec 2026) | Yes |
 | 8 | Mobile and production hardening | Not started |
 
 ---
@@ -154,6 +155,23 @@ Not a numbered build-spec phase. Security controls added on top of Phases 3 and 
 
 ---
 
+## Post–Phase 7 hardening — PC hands and general work (28 Dec 2026)
+
+Not a numbered build-spec phase. Controls added with the 28 Dec hardening.
+
+| Control | Setting | Verified by |
+|---|---|---|
+| Owner chat only | Shell, code, download, and image tools are offered only on a PC or app turn. They, plus screen tools, are refused after private notification text is read. They are absent from specialist `KNOWN_TOOLS`, and a run re-checks that list | `tests/test_workbench.py` |
+| Download SSRF | Same guard as the page reader: HTTPS, port 443, no credentials, public addresses only, each redirect re-checked, 40 MB cap, unique file name under the work folder. The link must already be in this turn's search results or the owner's message | `tests/test_workbench.py` |
+| Image paths | `view_image` accepts only a relative path under the work folder. Screenshots are not readable this way | `tests/test_workbench.py` |
+| Secret env | Child processes get an allowlisted environment only. PowerShell is the System32 binary; a timeout kills the process tree | `tests/test_workbench.py` |
+| Screen capture | A named app window is captured. A failed window capture does not fall back to every monitor | `void/control/hands.py` |
+| Success claims | After screen or code work, a later screenshot is judged before VOID may say the app change is done | `assistant.py` |
+
+`run_python` and `run_shell` still run as the signed-in Windows user. That is intentional for the owner's chat and is a high residual risk if the model is tricked by on-screen text. Specialists never receive those tools.
+
+---
+
 ## Known risks
 
 | Risk | Severity | Mitigation / owner decision |
@@ -166,7 +184,9 @@ Not a numbered build-spec phase. Security controls added on top of Phases 3 and 
 | Another person with a voice like the owner's can talk to V.O.I.D. | Low | The voice profile is not a login; writing outside the workspace, paying and deleting are not possible by voice |
 | UFO confirmation depends on the model labelling actions | High | UFO disabled; only in an isolated account/VM with whole-task approval |
 | Web reader DNS re-resolution (TOCTOU) | Medium | Host validated before fetch and per redirect; validated-IP pinning is the future fix |
-| Whole-screen screenshot captures whatever is visible | Medium | Approval or explicit ask; PNG stays in the workspace; only metadata returns to the model |
+| Whole-screen screenshot captures whatever is visible | Medium | `take_screenshot` stays in the workspace. `screen_see` sends the picture to the local vision model for that turn only; frames are deleted when the turn ends |
+| Owner-chat `run_python` / `run_shell` run with the user's rights | High | Owner chat only; specialists refused; secrets stripped from the child environment; timeout and output cap. A crafted screen or page can still steer the model |
+| Pillow 13.0.0 CVE-2026-137940 | Moderate | VOID does not call ImageMath. Upgrade to 13.1.0 when it is published (scheduled 2 Jan 2027) |
 | Local models mis-select tools | Medium | VOID creates workers deterministically; model spawn denied; toolbox allowlists |
 | AIRI default avatars and Live2D/Spine runtimes are not MIT | Legal | Do not ship; original procedural core only |
 | Deleting a chat removes VOID DB events, but an OpenClaw session file under `%LOCALAPPDATA%\VOID\openclaw\state` may remain | Medium (privacy, local only) | Documented; remove when session lifecycle is tightened |

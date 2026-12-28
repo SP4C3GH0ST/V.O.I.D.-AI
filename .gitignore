@@ -42,6 +42,12 @@ playwright-report/
 logs/
 *.log
 
+# Local verification shots and scratch (never commit the owner's screen)
+.run/
+.tmp-*
+worker-log.md
+pngtree-*.png
+
 # OS / editor
 Thumbs.db
 .DS_Store

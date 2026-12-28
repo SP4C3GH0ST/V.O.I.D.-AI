@@ -62,6 +62,10 @@ Every route except `/healthz` needs `Authorization: Bearer <per-launch token>` a
 | `POST /v1/project-runs/{id}/resume` \| `cancel` | Continue from the last finished step, or cancel | Phase 6 |
 | `GET` / `POST /v1/projects/{id}/schedules` | List or create weekly schedules `{"timezone", "weekday", "hour", "minute", "enabled"}` | Phase 6; weekday 0 is Monday |
 | `POST /v1/project-schedules/{id}/toggle` | Turn a schedule on or off `{"enabled"}` | Phase 6 |
+| `GET /v1/access/apps` | Installed Start-menu apps and whether each is granted | Permissions tab |
+| `GET` / `POST /v1/access/grants` | List grants, or grant an app | Owner only |
+| `PATCH /v1/access/policy` | Change the access policy | Owner only |
+| `DELETE /v1/access/grants/{app_name}` | Revoke a grant | Owner only |
 | `POST /v1/voice/profile/owner` \| `own` | Voice setup: learn the owner's voice, then V.O.I.D.'s own as heard here | Opens the microphone; 409 while muted, busy or stopped; 422 when the voices cannot be told apart |
 | `DELETE /v1/voice/profile` | Forget the owner's voice | |
 | `GET` / `PUT /v1/companion` | Low power, notification settings, and waiting notifications (app and time only) | `{"power": "auto"\|"low"\|"full", "announce", "listen_for_answer"}` |

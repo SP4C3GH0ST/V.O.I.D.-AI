@@ -18,7 +18,7 @@ flowchart TD
   AG --> R
   API --> R
   R --> OL[Ollama: gemma4:12b, qwen3:8b in low power, qwen3:14b for Deep]
-  R --> T[Toolbox: files, web, screenshot, places, running apps]
+  R --> T[Toolbox: files, web, screen, browser, owner-chat code and shell]
   R -. optional, no tools .-> OC[OpenClaw gateway]
   C --> WIN[Windows: GPU counters, notification centre]
   PH[Phone, Phase 8] -. not built .-> API

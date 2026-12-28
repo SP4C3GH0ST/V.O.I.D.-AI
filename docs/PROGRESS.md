@@ -1,6 +1,33 @@
 # Progress log
 
-**Current state:** Phases 0 to 7 pushed; Phase 3–7 hardening of 25 Dec 2026 also on `main`. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+**Current state:** Phases 0 to 7 pushed; hardening of 25 Dec and 28 Dec 2026 also on `main`. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+
+## Hardening: PC hands, general work tools, desktop, security (28 Dec 2026)
+
+**Status:** implemented and pushed. Not a numbered phase. Evidence: [`acceptance/hardening-2026-12-28.md`](acceptance/hardening-2026-12-28.md).
+
+### H1 Voice (Phase 3)
+
+- Stop-word spotting while VOID is speaking (`void/voice/spotter.py`).
+
+### H2 Desktop (Phase 2)
+
+- Permissions screen and app grants (`/v1/access/*`), IDE screen, app menu.
+- Maximized Brain and Persona zoom set to 1.0; the compact window stays fitted.
+
+### H3 PC hands (Phase 3)
+
+- Screen look and click, Chrome UI Automation, GREENTEK lighting, volume, Steam, Edge, inventory, and window tidy after a task (YouTube Music and Macro Deck stay open).
+
+### H4 General work (Phase 3)
+
+- Chat tools `run_python`, `run_shell`, `download_file`, `view_image`. No per-app Macro Deck script.
+- After app-changing work, a screenshot must show the request done before VOID may claim success.
+
+### H5 Security (Phase 5)
+
+- Specialists cannot receive shell, download, image, screen, lighting, or close tools.
+- Downloads are public HTTPS only. Images must stay inside the workspace. Child processes do not inherit `VOID_*` secrets.
 
 ## Hardening: voice, browser control, research, desktop identity (25 Dec 2026)
 

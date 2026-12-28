@@ -2,7 +2,7 @@
 
 Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each ends at a gate that needs evidence in [`acceptance/`](acceptance/) and the owner's approval.
 
-**Phases 0 to 7 are pushed; Phase 8 is next.** "Pushed" means the code is on `main` with a passing test run. It does not by itself mean that the gate passed.
+**Phases 0 to 7 are pushed; hardening through 28 Dec 2026 is pushed; Phase 8 is next.** "Pushed" means the code is on `main` with a passing test run. It does not by itself mean that the gate passed.
 
 | Phase | Scope | Gate tests | Commit | Status |
 |---|---|---|---|---|
@@ -15,6 +15,7 @@ Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each ends at a 
 | 6 | Durable projects, scheduler, effect ledger | T08–T10, T19, T21, T24 | `4f94093` and later fixes | **Built, gate not fully passed.** T08, T10 and T21 partial; T19 and T24 not run. [Evidence](acceptance/phase6.md) |
 | 7 | Tool factory, sandbox, learned skills, evaluator | T11, T15–T18 | | **Built, review open.** [Evidence](acceptance/phase7.md) |
 | — | Post-7 hardening (voice, browser URLs, research, icons) | Unit suites + notes | 25 Dec 2026 | **Pushed.** [Notes](acceptance/hardening-2026-12-25.md) |
+| — | Post-7 hardening H1–H5 (voice stop, desktop, PC hands, general work, security) | Unit suites + notes | 28 Dec 2026 | **Pushed.** [Notes](acceptance/hardening-2026-12-28.md) |
 | 8 | Phone access, installer, hardening | T20, T22–T25 | | **Not started; next** |
 | 9 | Polished avatar (optional) | | | Not started as a phase; an early talking face came with Phase 3 |
 
