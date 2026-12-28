@@ -10,6 +10,11 @@ def test_ill_see_you_becomes_how_are_you() -> None:
     assert correct_asr("Hi, I'll see you.") == "Hi. How are you?"
 
 
+def test_repeated_open_chrome_is_dropped() -> None:
+    assert repair_transcript("Open Chrome " * 12) == ""
+    assert repair_transcript("You can see it " * 20) == ""
+
+
 def test_how_are_you_stays() -> None:
     assert "how are you" in correct_asr("How are you?").casefold()
 

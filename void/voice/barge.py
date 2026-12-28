@@ -26,6 +26,8 @@ _COMMANDS = {
 # Multi-word cut-ins heard as separate tokens.
 _COMMAND_PHRASES = (("shut", "up"), ("hold", "on"), ("hang", "on"), ("cut", "it"))
 _SIMILAR = 0.72
+# Stricter for orders: an echo of "stock" must not be taken for "stop".
+_ORDER_ECHO = 0.6
 
 
 def _plain(text: str) -> list[str]:
@@ -37,6 +39,12 @@ def _echo(word: str, said: list[str]) -> bool:
     return any(
         word == s or (len(word) > 2 and (word in s or SequenceMatcher(None, word, s).ratio() >= _SIMILAR))
         for s in said
+    )
+
+
+def _sounds_said(word: str, said: list[str]) -> bool:
+    return any(
+        word == s or (len(s) > 2 and SequenceMatcher(None, word, s).ratio() >= _ORDER_ECHO) for s in said
     )
 
 
@@ -84,8 +92,10 @@ def without_echo(text: str, said: str) -> str:
             if SequenceMatcher(None, words, spoken).ratio() >= 0.75:
                 return ""
         # Short courtesy echoes: "thank you" after VOID said welcome / thank / pleasure.
-        if len(words) <= 3 and words[0] in {"thank", "thanks"} and any(
-            s in {"thank", "thanks", "welcome", "pleasure", "service", "sir"} for s in spoken
+        if (
+            len(words) <= 3
+            and words[0] in {"thank", "thanks"}
+            and any(s in {"thank", "thanks", "welcome", "pleasure", "service", "sir"} for s in spoken)
         ):
             return ""
         # One or few mangled content words from the reply ("Microcomputing" from "computers" / "computing").
@@ -111,8 +121,7 @@ def _content_echo(words: list[str], spoken: list[str]) -> bool:
     hits = 0
     for w in long_words:
         if any(
-            _matches(w, s)
-            or (len(w) >= 6 and len(s) >= 5 and (w[:5] in s or s[:5] in w or w in s or s in w))
+            _matches(w, s) or (len(w) >= 6 and len(s) >= 5 and (w[:5] in s or s[:5] in w or w in s or s in w))
             for s in content
         ):
             hits += 1
@@ -139,15 +148,17 @@ def interruption(heard: list[Word], said: str) -> tuple[float, bool] | None:
     words = [(plain, start) for text, start, _ in heard for plain in _plain(text) if not plain.isdigit()]
     new = [(word, start) for word, start in words if not _echo(word, spoken)]
     plains = [w for w, _ in new]
+    # An order is a short cut-in. A long sentence that merely contains "enough" or "stop" is V.O.I.D.'s own
+    # echo misheard, or the owner talking — not a command. (Measured: "I think it's enough to show up…".)
+    short = len(words) <= 4
     for a, b in _COMMAND_PHRASES:
         for i in range(len(plains) - 1):
-            if plains[i] == a and plains[i + 1] == b:
+            if short and plains[i] == a and plains[i + 1] == b and not _sounds_said(a + b, spoken):
                 return new[i][1], True
-    if order := next((start for word, start in new if word in _COMMANDS), None):
+    # An order only counts when V.O.I.D. was not itself saying something that sounds like it ("stock", "top").
+    order = next((start for word, start in new if word in _COMMANDS and not _sounds_said(word, spoken)), None)
+    if order is not None and short:
         return order, True
-    # A single clear "stop" sometimes arrives alone.
-    if len(new) == 1 and new[0][0] in _COMMANDS:
-        return new[0][1], True
     # Any clear non-echo speech is a barge-in — including short talk-overs while VOID is speaking.
     if len(new) >= 2 and len(new) * 2 >= len(words):
         return new[0][1], False

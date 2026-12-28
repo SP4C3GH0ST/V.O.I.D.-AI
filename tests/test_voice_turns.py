@@ -79,6 +79,11 @@ def test_the_owner_is_told_apart_from_an_echo() -> None:
     assert interruption(heard("Titan is the largest"), said) is None
     assert interruption([], said) is None
     assert interruption(heard("the largest. Stop!"), said) == (0.6, True)
+    # A long mishearing that happens to contain "enough" is not an order to stop.
+    long_enough = interruption(heard("I think it's enough to show up or something"), said)
+    assert long_enough is None or long_enough[1] is False
+    echoed = "I think it's enough to show up or something."
+    assert interruption(heard(echoed), echoed) is None
     shut = interruption(heard("shut up now"), said)
     assert shut is not None and shut[1] is True
     assert interruption(heard("Stop"), "") == (0.0, True)

@@ -54,6 +54,7 @@ def _prompt() -> str:
 
     return _BASE_PROMPT + prompt_addon()
 
+
 Heard = tuple[str, float, float, float]
 """Word, start and end in seconds, and how sure the recognizer is of it."""
 
@@ -243,7 +244,11 @@ def _buffer_has_speech(audio: np.ndarray, *, lookback_s: float = 4.0) -> bool:
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
     window = audio[-int(lookback_s * TARGET_RATE) :]
-    if voice_in(window[-int(_STILL_TALKING_S * TARGET_RATE) :]) if len(window) >= TARGET_RATE // 10 else False:
+    if (
+        voice_in(window[-int(_STILL_TALKING_S * TARGET_RATE) :])
+        if len(window) >= TARGET_RATE // 10
+        else False
+    ):
         return True
     if len(window) < TARGET_RATE // 2:
         return False
@@ -342,6 +347,7 @@ class Recorder:
     def __init__(self, echo: EchoPath | None = None) -> None:
         self._echo = echo
         self._frames: list[np.ndarray] = []
+        self._soft: list[np.ndarray] = []
         self._raw: list[np.ndarray] | None = None
         self._stream: Any = None
         self._lock = threading.Lock()
@@ -358,6 +364,7 @@ class Recorder:
             raise RuntimeError("already recording")
         with self._lock:
             self._frames = []
+            self._soft = []
             self._raw = [] if keep_raw else None
         if self._echo is not None:
             self._echo.start()
@@ -366,10 +373,12 @@ class Recorder:
             block = np.array(indata[:, 0], dtype=np.float32)
             if self._raw is not None:
                 self._raw.append(block)
+            soft = block
             if self._echo is not None:
-                block = self._echo.clean(block, self._echo.clock())
+                block, soft = self._echo.clean_both(block, self._echo.clock())
             with self._lock:
                 self._frames.append(block)
+                self._soft.append(soft)
 
         stream = sd.InputStream(
             samplerate=TARGET_RATE, channels=1, dtype="float32", blocksize=BLOCK, callback=callback
@@ -382,6 +391,17 @@ class Recorder:
         with self._lock:
             return np.concatenate(self._frames) if self._frames else np.zeros(0, dtype=np.float32)
 
+    def soft_snapshot(self) -> np.ndarray:
+        """The same moments with the echo removed but quiet leftovers kept (see EchoPath.clean_both)."""
+        with self._lock:
+            return np.concatenate(self._soft) if self._soft else np.zeros(0, dtype=np.float32)
+
+    def use_soft(self) -> None:
+        """From now on the recording holds the ungated sound, so a cut-in's first words are not lost."""
+        with self._lock:
+            if self._soft:
+                self._frames = [np.concatenate(self._soft)]
+
     def raw(self) -> np.ndarray:
         """The same moments before echo removal, when they were kept."""
         kept, self._raw = self._raw, None
@@ -392,6 +412,8 @@ class Recorder:
         with self._lock:
             if self._frames:
                 self._frames = [np.concatenate(self._frames)[sample:]]
+            if self._soft:
+                self._soft = [np.concatenate(self._soft)[sample:]]
 
     def stop(self) -> np.ndarray:
         stream, self._stream = self._stream, None
@@ -401,6 +423,7 @@ class Recorder:
         with self._lock:
             frames = self._frames
             self._frames = []
+            self._soft = []
         if not frames:
             return np.zeros(0, dtype=np.float32)
         audio = np.concatenate(frames)

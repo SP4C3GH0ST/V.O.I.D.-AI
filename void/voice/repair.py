@@ -40,6 +40,12 @@ _DIRECT: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bformula\s+one\b", re.I), "Formula 1"),
     # Mic tests / false fragments while interrupting — drop, do not invent a "continue the story" intent.
     (re.compile(r"^\s*(one more\.?\s*)+(two more\.?\s*)+(thank you)?\.?\s*$", re.I), ""),
+    (re.compile(r"\bmacro\s*dig\b", re.I), "Macro Deck"),
+    (re.compile(r"\bmacro\s*tech\b", re.I), "Macro Deck"),
+    (re.compile(r"\bmacrodeck\b", re.I), "Macro Deck"),
+    (re.compile(r"\bjavis\b", re.I), "Jarvis"),
+    (re.compile(r"\bopen the net\b", re.I), "open Chrome"),
+    (re.compile(r"\btell me the poop\b", re.I), "tell me the scoop"),
 )
 
 # Canonical short phrases for fuzzy snap (owner intent, not prose).
@@ -118,7 +124,9 @@ def snap_phrase(text: str) -> str | None:
         return "Thank you."
     if "folder" in phrase:
         return "Show it in the folder."
-    return phrase[0].upper() + phrase[1:] + ("." if phrase not in {"yes", "no", "okay", "stop", "wait"} else "")
+    return (
+        phrase[0].upper() + phrase[1:] + ("." if phrase not in {"yes", "no", "okay", "stop", "wait"} else "")
+    )
 
 
 def join_staccato(text: str) -> str:
@@ -152,6 +160,16 @@ def repair_transcript(text: str, *, said: str = "", prior: str = "") -> str:
     fixed = (text or "").strip()
     if not fixed:
         return ""
+    # Whisper repeats a prompt phrase when the mic only hears typing or silence.
+    words = _plain(fixed).split()
+    if len(words) >= 6 and len(set(words)) <= 2:
+        return ""
+    # "You can see it" repeated is the mic hearing a loop, not the owner.
+    if len(words) >= 8:
+        for size in range(1, 6):
+            unit = words[:size]
+            if len(words) % size == 0 and words == unit * (len(words) // size) and len(words) // size >= 3:
+                return ""
     if said:
         fixed = without_echo(fixed, said).strip()
         if not fixed:

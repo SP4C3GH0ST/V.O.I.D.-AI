@@ -72,6 +72,8 @@ class EchoPath:
         self._loud_in = self._loud_out = 0.0
         self._before = self._after = 0.0
         self._counted = 0
+        self.last_levels: tuple[float, float] | None = None
+        """The levels last measured, also when the log took them first."""
 
     def played(self, samples: np.ndarray, rate: int, at: float) -> None:
         reference = to_reference(samples, rate)
@@ -94,6 +96,14 @@ class EchoPath:
 
     def clean(self, block: np.ndarray, now: float) -> np.ndarray:
         """One block that ended at `now`, without the echo."""
+        return self.clean_both(block, now)[0]
+
+    def clean_both(self, block: np.ndarray, now: float) -> tuple[np.ndarray, np.ndarray]:
+        """The block without the echo: gated (quiet leftovers zeroed while V.O.I.D. talks) and soft (not gated).
+
+        The gate also silences an owner who talks more quietly than the speaker, so listening for "stop" during a
+        reply uses the soft stream and tells the voices apart by voiceprint and words instead.
+        """
         with self._lock:
             began = now - len(block) / RATE
             # Counting samples is steadier than the arrival times, which jitter.
@@ -107,6 +117,7 @@ class EchoPath:
             self._measure(near, self._far(first, len(block)))
             far = self._far(first - int(self._late * RATE), len(block))
             result = np.asarray(self._cleaner.process(near, far), dtype=np.float32)
+            soft = result.copy()
             loud_in, loud_out = float(np.dot(near, near)), float(np.dot(result, result))
             # About a tenth of a second of memory: shorter than a word, longer than a gap in one.
             self._loud_in = 0.8 * self._loud_in + loud_in
@@ -118,7 +129,7 @@ class EchoPath:
                 self._before += loud_in
                 self._after += loud_out
                 self._counted += len(block)
-            return result
+            return result, soft
 
     def _far(self, first: int, count: int) -> np.ndarray:
         far = np.zeros(count, dtype=np.float32)
@@ -155,15 +166,24 @@ class EchoPath:
                 return True
             return self._loud_out >= _OWNER_RESIDUAL * self._loud_in
 
-    def report(self) -> str | None:
-        """How much was removed since the last report, for the log. Levels only, never sound."""
+    def levels(self) -> tuple[float, float] | None:
+        """Microphone level while V.O.I.D. spoke, and what was left after echo removal, in dB. Resets the count."""
         with self._lock:
             before, after, count = self._before, self._after, self._counted
             self._before = self._after = 0.0
             self._counted = 0
         if count < RATE // 2:
             return None
-        level, left = (10 * math.log10(e / count + 1e-10) for e in (before, after))
+        found = 10 * math.log10(before / count + 1e-10), 10 * math.log10(after / count + 1e-10)
+        self.last_levels = found
+        return found
+
+    def report(self) -> str | None:
+        """How much was removed since the last report, for the log. Levels only, never sound."""
+        found = self.levels()
+        if found is None:
+            return None
+        level, left = found
         late = self._late * 1000
         return (
             f"microphone {level:.0f} dB while speaking, {left:.0f} dB after echo removal, {late:.0f} ms late"
