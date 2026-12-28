@@ -4,6 +4,78 @@
  */
 
 export interface paths {
+    "/v1/access/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Access Apps
+         * @description Installed Start-menu apps with grant status — Permissions tab.
+         */
+        get: operations["list_access_apps_v1_access_apps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Access Grants */
+        get: operations["list_access_grants_v1_access_grants_get"];
+        put?: never;
+        /** Create Access Grant */
+        post: operations["create_access_grant_v1_access_grants_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access/grants/{app_name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Access Grant */
+        delete: operations["delete_access_grant_v1_access_grants__app_name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Access Policy */
+        patch: operations["patch_access_policy_v1_access_policy_patch"];
+        trace?: never;
+    };
     "/v1/agent-runs": {
         parameters: {
             query?: never;
@@ -964,6 +1036,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/speech/corrections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Speech Corrections */
+        get: operations["list_speech_corrections_v1_speech_corrections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/speech/corrections/{correction_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Speech Correction */
+        delete: operations["delete_speech_correction_v1_speech_corrections__correction_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Speech Correction */
+        patch: operations["patch_speech_correction_v1_speech_corrections__correction_id__patch"];
+        trace?: never;
+    };
     "/v1/system/shutdown": {
         parameters: {
             query?: never;
@@ -1298,7 +1405,9 @@ export interface paths {
         put?: never;
         /**
          * Voice Profile Learn
-         * @description Voice setup: first the owner reads aloud, then V.O.I.D. talks and hears itself.
+         * @description Voice test: the owner reads aloud, says the orders, V.O.I.D. hears itself, then the owner talks over it.
+         *
+         *     `finish` is the Done button: it ends the read in progress once enough was heard.
          */
         post: operations["voice_profile_learn_v1_voice_profile__step__post"];
         delete?: never;
@@ -2006,6 +2115,11 @@ export interface components {
         MemoryPrivacy: "private" | "shared";
         /** MessageIn */
         MessageIn: {
+            /**
+             * Deep
+             * @default false
+             */
+            deep: boolean;
             /** Model */
             model?: string | null;
             /**
@@ -2472,6 +2586,29 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** SpeechCorrectionOut */
+        SpeechCorrectionOut: {
+            /** Heard */
+            heard: string;
+            /** Hits */
+            hits: number;
+            /** Id */
+            id: string;
+            /** Meant */
+            meant: string;
+            /**
+             * Source
+             * @default owner
+             */
+            source: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** SpeechCorrectionPatchIn */
+        SpeechCorrectionPatchIn: {
+            /** Meant */
+            meant: string;
+        };
         /** StopOut */
         StopOut: {
             /** Cancelled Runs */
@@ -2746,6 +2883,10 @@ export interface components {
             asr_model: string;
             /** Can Learn */
             can_learn: boolean;
+            /** Check */
+            check?: string | null;
+            /** Check Ok */
+            check_ok?: boolean | null;
             /** Knows Owner */
             knows_owner: boolean;
             /** Listening */
@@ -2775,6 +2916,157 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_access_apps_v1_access_apps_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    list_access_grants_v1_access_grants_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+        };
+    };
+    create_access_grant_v1_access_grants_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_access_grant_v1_access_grants__app_name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_access_policy_v1_access_policy_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_agent_runs_ep_v1_agent_runs_get: {
         parameters: {
             query?: {
@@ -4746,6 +5038,101 @@ export interface operations {
             };
         };
     };
+    list_speech_corrections_v1_speech_corrections_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechCorrectionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_speech_correction_v1_speech_corrections__correction_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                correction_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_speech_correction_v1_speech_corrections__correction_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                correction_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeechCorrectionPatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechCorrectionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     shutdown_v1_system_shutdown_post: {
         parameters: {
             query?: never;
@@ -5294,7 +5681,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                step: "owner" | "own";
+                step: "owner" | "commands" | "own" | "stoptest" | "finish";
             };
             cookie?: never;
         };

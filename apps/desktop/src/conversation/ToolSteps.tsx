@@ -5,10 +5,27 @@ import { OpenButton } from "./Artifact";
 
 export { OpenButton };
 
-/** Live worker log in the message. File artifacts live in the Artifacts tile — never auto-opened. */
+function discreet(summary: string, label: string): string {
+  const s = summary.trim();
+  if (/^Clicked\s*\(\s*\d+/i.test(s) || /^Clicked the control/i.test(s)) return "Clicked a control";
+  if (/^Screen\s+\d+/i.test(s) || /^Looked at the screen/i.test(s)) return "Looked at the screen";
+  if (/^Need permission/i.test(s)) return s;
+  return s || label;
+}
+
+/** Live worker log in the message. File artifacts also render inline below (Claude-style). */
 export function ToolSteps({ steps, active }: { steps: readonly ToolStep[]; active: boolean }) {
   const sources = new Map(steps.flatMap((s) => s.sources.map((x) => [x.url, x.title] as const)));
   const shots = steps.filter((s) => s.file && s.image);
+  const files = (() => {
+    const seen = new Set<string>();
+    return steps.filter((s) => {
+      if (!s.file || s.image || s.state !== "ok") return false;
+      if (seen.has(s.file.path)) return false;
+      seen.add(s.file.path);
+      return true;
+    });
+  })();
   return (
     <div className="steps">
       <p className="steps-label muted">Worker log</p>
@@ -18,11 +35,16 @@ export function ToolSteps({ steps, active }: { steps: readonly ToolStep[]; activ
           return (
             <li key={s.id} className={running ? "step running" : `step ${s.state === "ok" ? "ok" : "failed"}`}>
               {running ? <Loader size={14} aria-hidden /> : s.state === "ok" ? <Check size={14} aria-hidden /> : <TriangleAlert size={14} aria-hidden />}
-              <span>{running ? `${s.label}\u2026` : s.state === "running" ? `${s.label}: stopped` : s.summary}</span>
+              <span>{running ? `${s.label}\u2026` : s.state === "running" ? `${s.label}: stopped` : discreet(s.summary, s.label)}</span>
             </li>
           );
         })}
       </ul>
+      {!active && files.length > 0 && (
+        <p className="artifact-chip muted">
+          {files.length === 1 ? files[0]?.file?.name : `${files.length} files`} in Artifacts
+        </p>
+      )}
       {shots.map((s) => (
         <Shot key={s.id} step={s} />
       ))}

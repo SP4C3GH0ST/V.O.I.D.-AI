@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Conversation } from "@void/contracts";
-import { activeRunId, addEvents, foldMessages, removeConversation, toMarkdown, type EventStore } from "../chat";
+import { activeRunId, addEvents, chatListChanged, foldMessages, removeConversation, toMarkdown, type EventStore } from "../chat";
 import { ArtifactRail } from "../conversation/ArtifactRail";
 import { ChatApprovals } from "../conversation/ChatApprovals";
 import { ChatPermissionsBar } from "../conversation/ChatPermissions";
@@ -14,8 +14,29 @@ import { TalkPanel } from "../conversation/TalkPanel";
 import { Thread } from "../conversation/Thread";
 import { useTalk } from "../conversation/useTalk";
 import { BrainPanel } from "../core/BrainPanel";
+import { Ide } from "./Ide";
+import { MAX_MESSAGE_CHARS } from "../../electron/bridge";
+import type { FilePreviewOut } from "../../electron/bridge";
 import type { Appearance } from "../settings";
 import type { VoidState } from "../useVoid";
+
+type Attached = { path: string; name: string; kind: FilePreviewOut["kind"]; text: string | null };
+
+function withAttachments(text: string, files: readonly Attached[]): string {
+  const parts: string[] = [];
+  if (text.trim()) parts.push(text.trim());
+  for (const file of files) {
+    parts.push(`Attached file: ${file.name}\nWorkspace path: ${file.path}`);
+    if (file.text) {
+      const used = parts.join("\n\n").length;
+      const room = Math.max(0, MAX_MESSAGE_CHARS - used - 8);
+      parts.push(file.text.slice(0, room));
+    } else {
+      parts.push(`[${file.kind} file saved in the VOID workspace]`);
+    }
+  }
+  return parts.join("\n\n").slice(0, MAX_MESSAGE_CHARS);
+}
 
 const NEW = "new";
 const SEARCH_DELAY_MS = 200;
@@ -85,12 +106,22 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
     setMatches((ms) => ms && ms.map((x) => (x.id === c.id ? c : x)));
   }, []);
 
+  const reloadList = useCallback(() => {
+    void window.void.listConversations().then((r) => {
+      if (r.ok) setConversations(r.value);
+    });
+  }, []);
+  const reloadRef = useRef(reloadList);
+  reloadRef.current = reloadList;
+
   useEffect(
     () =>
       state.subscribe((e) => {
         setStore((s) => addEvents(s, [e]));
         const id = e.conversation_id;
         if (e.type === "model.stream.completed" && id && id !== selectedRef.current) setUnread((u) => new Set(u).add(id));
+        // The ambient orb starts chats in another window. Reload so they appear in this list.
+        if (chatListChanged(e)) reloadRef.current();
       }),
     [state.subscribe],
   );
@@ -98,10 +129,14 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
   // The API can come up after this window does, so load the list whenever the event stream (re)connects.
   useEffect(() => {
     if (state.connection !== "connected") return;
-    void window.void.listConversations().then((r) => {
-      if (r.ok) setConversations(r.value);
-    });
-  }, [state.connection]);
+    reloadList();
+  }, [state.connection, reloadList]);
+
+  // Coming back to Home after talking to the orb should show those chats.
+  useEffect(() => {
+    if (!visible || state.connection !== "connected") return;
+    reloadList();
+  }, [visible, state.connection, reloadList]);
 
   useEffect(() => {
     const q = query.trim();
@@ -144,7 +179,9 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
 
   const submit = useCallback(
     async (text: string, spoken = false): Promise<string | null> => {
-      if (!text.trim() || sending.current) return null;
+      const files = spoken ? [] : attachmentsRef.current;
+      const outgoing = spoken ? text.trim() : withAttachments(text, files);
+      if (!outgoing || sending.current) return null;
       sending.current = true;
       setBusy(true);
       setNotice(null);
@@ -164,7 +201,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
             select(id);
           }
         }
-        const r = await window.void.sendMessage(id, text, {
+        const r = await window.void.sendMessage(id, outgoing, {
           model: mode.model,
           reasoning: mode.reasoning,
           spoken,
@@ -178,6 +215,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
         upsert(r.value.conversation);
         const sentTo = id;
         setDrafts((d) => (d[sentTo] === undefined || d[sentTo]?.trim() !== text.trim() ? d : { ...d, [sentTo]: "" }));
+        if (!spoken) setAttachments([]);
         if (selectedRef.current === id) setSends((n) => n + 1);
         return id;
       } finally {
@@ -205,10 +243,34 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
 
   const speak = useCallback(
     (text: string) => {
-      void window.void.speak(text).then((r) => {
-        if (!r.ok) setNotice(r.error);
-        else void state.refresh();
-      });
+      // Long research replies used to hit "speech text invalid" (4k cap). Speak in sentence chunks.
+      const limit = 7_500;
+      const chunks: string[] = [];
+      if (text.length <= limit) {
+        chunks.push(text);
+      } else {
+        const parts = text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [text];
+        let buf = "";
+        for (const p of parts) {
+          if ((buf + p).length > limit && buf) {
+            chunks.push(buf.trim());
+            buf = p;
+          } else {
+            buf += p;
+          }
+        }
+        if (buf.trim()) chunks.push(buf.trim());
+      }
+      void (async () => {
+        for (const chunk of chunks) {
+          const r = await window.void.speak(chunk);
+          if (!r.ok) {
+            setNotice(r.error);
+            return;
+          }
+        }
+        void state.refresh();
+      })();
     },
     [state],
   );
@@ -293,23 +355,116 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
   }, [visible, select]);
 
   const empty = selected === null;
-  return (
-    <div className="home" hidden={!visible}>
-      <Sidebar
-        conversations={matches ?? conversations}
-        selected={selected}
-        running={running}
-        unread={unread}
-        query={query}
-        setQuery={setQuery}
-        searchRef={search}
-        onNew={() => select(null)}
-        onSelect={select}
-        onRename={(id, title) => void change(id, { title })}
-        onPin={(id, pinned) => void change(id, { pinned })}
-        onDelete={(id) => void remove(id)}
-      />
+  const artifactCount = new Set(
+    messages.flatMap((m) => (m.steps ?? []).filter((s) => s.file && !s.image).map((s) => s.file!.path)),
+  ).size;
+  const [maxed, setMaxed] = useState(false);
+  const [workbench, setWorkbench] = useState<"chat" | "code">(() =>
+    localStorage.getItem("void.workbench.v1") === "code" ? "code" : "chat",
+  );
+  const [codeFile, setCodeFile] = useState<string | null>(null);
+  const [codeFiles, setCodeFiles] = useState<string[]>([]);
+  const [ideCommand, setIdeCommand] = useState<string | null>(null);
+  const clearIdeCommand = useCallback(() => setIdeCommand(null), []);
+  const [attachments, setAttachments] = useState<Attached[]>([]);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+  const setModeView = (next: "chat" | "code") => {
+    localStorage.setItem("void.workbench.v1", next);
+    setWorkbench(next);
+  };
+  const openInCode = (path: string) => {
+    setCodeFile(path);
+    setCodeFiles([path]);
+    setModeView("code");
+  };
+  const attachFiles = useCallback(async () => {
+    const r = await window.void.pickFiles();
+    if (!r.ok) {
+      setNotice(r.error);
+      return;
+    }
+    if (r.value.length === 0) return;
+    setModeView("chat");
+    setAttachments((cur) => {
+      const seen = new Set(cur.map((f) => f.path));
+      return [...cur, ...r.value.filter((f) => !seen.has(f.path)).map((f) => ({ path: f.path, name: f.name, kind: f.kind, text: f.text ?? null }))];
+    });
+  }, []);
+  const openPicked = useCallback(async () => {
+    const r = await window.void.pickFiles();
+    if (!r.ok) {
+      setNotice(r.error);
+      return;
+    }
+    if (r.value.length === 0) return;
+    const paths = r.value.map((f) => f.path);
+    setCodeFiles(paths);
+    setCodeFile(paths[0] ?? null);
+    setModeView("code");
+  }, []);
+  useEffect(() => {
+    const onMenu = (event: Event) => {
+      const cmd = (event as CustomEvent<string>).detail;
+      if (cmd === "view-chat") setModeView("chat");
+      else if (cmd === "view-code") setModeView("code");
+      else if (cmd === "attach-file") void attachFiles();
+      else if (cmd === "open-file") void openPicked();
+      else {
+        setModeView("code");
+        setIdeCommand(cmd);
+      }
+    };
+    window.addEventListener("void-menu", onMenu);
+    const onKey = (e: KeyboardEvent) => {
+      if (!visible || !e.ctrlKey || e.shiftKey || e.altKey) return;
+      if (e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        void openPicked();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("void-menu", onMenu);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [attachFiles, openPicked, visible]);
+  useEffect(() => {
+    const apply = (next: boolean) => setMaxed(next);
+    const fallback = () =>
+      apply(window.outerWidth >= screen.availWidth - 24 && window.outerHeight >= screen.availHeight - 24);
+    if (typeof window.void?.windowMaximized === "function") {
+      void window.void.windowMaximized().then((r) => {
+        if (r.ok) apply(r.value);
+        else fallback();
+      });
+      const off = window.void.onMaximized?.(apply);
+      window.addEventListener("resize", fallback);
+      return () => {
+        off?.();
+        window.removeEventListener("resize", fallback);
+      };
+    }
+    fallback();
+    window.addEventListener("resize", fallback);
+    return () => window.removeEventListener("resize", fallback);
+  }, []);
+  useEffect(() => {
+    void window.void.fitArtifacts(Boolean(visible && workbench === "chat" && artifactCount && !maxed));
+  }, [visible, workbench, artifactCount, maxed]);
+  const workbenchSwitch = (
+        <div className="workbench-switch" role="tablist" aria-label="Chat or Code">
+          <button type="button" className={workbench === "chat" ? "on" : ""} onClick={() => setModeView("chat")}>
+            Chat
+          </button>
+          <button type="button" className={workbench === "code" ? "on" : ""} onClick={() => setModeView("code")}>
+            Code
+          </button>
+        </div>
+  );
+  const chatPane = (
       <section className={empty ? "home-main empty" : "home-main"}>
+        {workbenchSwitch}
         {empty ? (
           <div className="hero">
             <h1>What's on your mind?</h1>
@@ -364,6 +519,9 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
             available={chatAvailable}
             busy={busy}
             running={runId !== null}
+            attachments={attachments}
+            onAttach={() => void attachFiles()}
+            onDetach={(path) => setAttachments((cur) => cur.filter((f) => f.path !== path))}
             onSend={() => {
               if (!runId) void submit(input.current?.value ?? "");
             }}
@@ -400,7 +558,41 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
           )}
         </div>
       </section>
-      {visible && <ArtifactRail steps={messages.flatMap((m) => m.steps ?? [])} />}
+  );
+
+  return (
+    <div
+      className={`home${artifactCount && workbench === "chat" ? " has-artifact" : ""}${maxed ? " maxed" : " compact"}${workbench === "code" ? " code-mode" : ""}`}
+      hidden={!visible}
+    >
+      <Sidebar
+        conversations={matches ?? conversations}
+        selected={selected}
+        running={running}
+        unread={unread}
+        query={query}
+        setQuery={setQuery}
+        searchRef={search}
+        onNew={() => select(null)}
+        onSelect={select}
+        onRename={(id, title) => void change(id, { title })}
+        onPin={(id, pinned) => void change(id, { pinned })}
+        onDelete={(id) => void remove(id)}
+      />
+      {workbench === "code" ? (
+        <Ide
+          openPath={codeFile}
+          openPaths={codeFiles}
+          menuCommand={ideCommand}
+          onMenuHandled={clearIdeCommand}
+          switcher={workbenchSwitch}
+        />
+      ) : (
+        chatPane
+      )}
+      {visible && workbench === "chat" && artifactCount > 0 && (
+        <ArtifactRail steps={messages.flatMap((m) => m.steps ?? [])} onOpenCode={openInCode} />
+      )}
       {visible && (
         <BrainPanel
           state={state}

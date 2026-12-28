@@ -2,8 +2,8 @@ import {
   Activity as ActivityIcon,
   Bot,
   BrainCircuit,
-  Database,
   FolderKanban,
+  KeyRound,
   MessageCircle,
   Settings as SettingsIcon,
   ShieldCheck,
@@ -17,15 +17,16 @@ import { Activity } from "./screens/Activity";
 import { Agents } from "./screens/Agents";
 import { Projects } from "./screens/Projects";
 import { Approvals } from "./screens/Approvals";
-import { Database as DatabaseScreen } from "./screens/Database";
 import { Home } from "./screens/Home";
 import { Memory } from "./screens/Memory";
+import { Permissions } from "./screens/Permissions";
 import { Tools } from "./screens/Tools";
 import { Settings } from "./screens/Settings";
 import { Workflows } from "./screens/Workflows";
 import { MemoryTags } from "./MemoryTags";
 import { NoticeBell, Notices } from "./Notices";
 import { LoadingScreen } from "./screens/Loading";
+import { AppMenu } from "./AppMenu";
 import { useAppearance } from "./settings";
 import { useVoid } from "./useVoid";
 
@@ -36,9 +37,9 @@ const SCREENS = [
   { id: "tools", label: "Tools", icon: Wrench },
   { id: "workflows", label: "Workflows", icon: Workflow },
   { id: "memory", label: "Memory", icon: BrainCircuit },
-  { id: "database", label: "Database", icon: Database },
   { id: "activity", label: "Activity", icon: ActivityIcon },
   { id: "approvals", label: "Approvals", icon: ShieldCheck },
+  { id: "permissions", label: "Permissions", icon: KeyRound },
   { id: "settings", label: "Settings", icon: SettingsIcon },
 ] as const;
 
@@ -50,13 +51,24 @@ export function App() {
   const [appearance, setAppearance] = useAppearance();
   const [screen, setScreen] = useState<ScreenId>("home");
   const [request, setRequest] = useState<{ text: string } | null>(null);
-  const [orbEnabled, setOrbEnabled] = useState(false);
+  const [orbEnabled, setOrbEnabled] = useState(true);
   const [stopNotice, setStopNotice] = useState<string | null>(null);
 
-  useEffect(() => window.void.onOrb(setOrbEnabled), []);
+  useEffect(() => {
+    void window.void.orbState().then((r) => {
+      if (r.ok) setOrbEnabled(r.value);
+    });
+    return window.void.onOrb(setOrbEnabled);
+  }, []);
+  useEffect(() => {
+    const onMenu = () => setScreen("home");
+    window.addEventListener("void-menu", onMenu);
+    return () => window.removeEventListener("void-menu", onMenu);
+  }, []);
   useEffect(() => {
     document.documentElement.dataset.palette = appearance.palette;
-  }, [appearance.palette]);
+    document.documentElement.style.setProperty("--intensity", String(appearance.intensity));
+  }, [appearance.palette, appearance.intensity]);
 
   const stopAll = useCallback(async () => {
     const r = await window.void.stopAll();
@@ -106,7 +118,8 @@ export function App() {
 
   const runtime = state.health?.components.find((c) => c.name === "runtime");
   const runtimeDown = runtime != null && runtime.status === "down";
-  const modelWarming = (state.ready?.warming?.length ?? 0) > 0 && state.ready?.chat !== true;
+  const warmingModels = state.ready?.warming ?? [];
+  const modelWarming = warmingModels.length > 0;
 
   if (booting && !state.apiError) {
     return (
@@ -126,6 +139,7 @@ export function App() {
           <img className="brand-icon" src="./icon.png" width={36} height={36} alt="" aria-hidden />
           <span className="name">V.O.I.D.</span>
         </div>
+        <AppMenu />
         <div className="status">
           <span className={`state-chip ${state.core.status}`} title={state.core.detail}>
             {STATUS_LABEL[state.core.status]}
@@ -168,7 +182,7 @@ export function App() {
       )}
       {!state.apiError && !runtimeDown && modelWarming && (
         <div className="banner recover" role="status">
-          Loading {state.ready?.warming?.join(", ") || "models"}… other services stay available.
+          Loading {warmingModels.join(", ")}… other services stay available.
         </div>
       )}
       {stopNotice && (
@@ -207,6 +221,7 @@ export function App() {
             />
           )}
           {screen === "approvals" && <Approvals state={state} />}
+          {screen === "permissions" && <Permissions />}
           {screen === "agents" && <Agents state={state} />}
           {screen === "activity" && <Activity state={state} />}
           {screen === "settings" && (
@@ -218,8 +233,7 @@ export function App() {
               setOrb={(v) => void setOrb(v)}
             />
           )}
-          {screen === "memory" && <Memory />}
-          {screen === "database" && <DatabaseScreen state={state} />}
+          {screen === "memory" && <Memory state={state} />}
           {screen === "projects" && <Projects state={state} />}
           {screen === "workflows" && <Workflows state={state} />}
         </main>

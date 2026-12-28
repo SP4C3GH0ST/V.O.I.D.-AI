@@ -136,6 +136,7 @@ export function makePerson(file: ArrayBuffer, _compact: boolean) {
     glow,
     eyeMat,
     wireMat,
+    clothMat,
     vertices: p.count,
     setShapes(weights: Record<string, number>): void {
       for (const { influence, names } of shaped) names.forEach((n, i) => (influence[i] = weights[n] ?? 0));

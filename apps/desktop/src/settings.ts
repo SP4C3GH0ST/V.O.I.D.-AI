@@ -1,5 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 
+export const PALETTES = ["amber", "cyan", "red", "green", "blue", "violet", "orange"] as const;
+export type Palette = (typeof PALETTES)[number];
+
+export const PALETTE_LABELS: Record<Palette, string> = {
+  amber: "Amber",
+  cyan: "Cyan",
+  red: "Red",
+  green: "Green",
+  blue: "Blue",
+  violet: "Violet",
+  orange: "Orange",
+};
+
 /** Appearance preferences. Stored in the renderer's local storage; they contain no personal data. */
 export interface Appearance {
   enable3d: boolean;
@@ -8,7 +21,7 @@ export interface Appearance {
   motion: "system" | "reduced" | "full";
   fps: 30 | 60;
   lowPowerDuringRuns: boolean;
-  palette: "cyan" | "amber";
+  palette: Palette;
   intensity: number;
 }
 
@@ -23,6 +36,10 @@ export const DEFAULT_APPEARANCE: Appearance = {
 };
 
 const KEY = "void.appearance.v2";
+
+function isPalette(value: unknown): value is Palette {
+  return typeof value === "string" && (PALETTES as readonly string[]).includes(value);
+}
 
 export function parseAppearance(raw: string | null): Appearance {
   if (!raw) return DEFAULT_APPEARANCE;
@@ -40,7 +57,7 @@ export function parseAppearance(raw: string | null): Appearance {
     motion: v.motion === "reduced" || v.motion === "full" || v.motion === "system" ? v.motion : d.motion,
     fps: v.fps === 60 ? 60 : v.fps === 30 ? 30 : d.fps,
     lowPowerDuringRuns: typeof v.lowPowerDuringRuns === "boolean" ? v.lowPowerDuringRuns : d.lowPowerDuringRuns,
-    palette: v.palette === "amber" || v.palette === "cyan" ? v.palette : d.palette,
+    palette: isPalette(v.palette) ? v.palette : d.palette,
     intensity:
       typeof v.intensity === "number" && Number.isFinite(v.intensity)
         ? Math.min(1, Math.max(0.2, v.intensity))

@@ -101,6 +101,11 @@ export function workspacePath(value: unknown): string {
   return value;
 }
 
+export function workspaceText(value: unknown): string {
+  if (typeof value !== "string" || value.length > 200_000) throw new InvalidInput("file text invalid");
+  return value;
+}
+
 export function speakText(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || value.length > MAX_SPEAK_CHARS) {
     throw new InvalidInput("speech text invalid");
@@ -209,9 +214,12 @@ export function agentRunInput(value: unknown): AgentRunIn {
   return out;
 }
 
-export function learnStep(value: unknown): "owner" | "own" {
-  if (value !== "owner" && value !== "own") throw new InvalidInput("invalid setup step");
-  return value;
+const LEARN_STEPS = ["owner", "commands", "own", "stoptest", "finish"] as const;
+export type LearnStep = (typeof LEARN_STEPS)[number];
+
+export function learnStep(value: unknown): LearnStep {
+  if (!LEARN_STEPS.includes(value as LearnStep)) throw new InvalidInput("invalid setup step");
+  return value as LearnStep;
 }
 
 export function voiceName(value: unknown): string {

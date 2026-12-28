@@ -43,6 +43,12 @@ import type {
   VoidEvent,
 } from "@void/contracts";
 
+export type { FilePreviewOut };
+
+export type FileTreeEntry = { path: string; name: string; kind: "file" | "dir" };
+export type FileTreeOut = { entries: FileTreeEntry[] };
+export type FileRunOut = { ok: boolean; code: number; stdout: string; stderr: string; name: string };
+
 export type SpeechCorrection = {
   id: string;
   heard: string;
@@ -158,6 +164,11 @@ export interface VoidBridge {
   revealFile(path: string): Promise<BridgeResult<FileRevealOut>>;
   previewFile(path: string): Promise<BridgeResult<FilePreviewOut>>;
   workspaceImage(path: string): Promise<BridgeResult<ImageOut>>;
+  listWorkspace(): Promise<BridgeResult<FileTreeOut>>;
+  writeFile(path: string, text: string): Promise<BridgeResult<FilePreviewOut>>;
+  makeFolder(path: string): Promise<BridgeResult<FileRevealOut>>;
+  runFile(path: string): Promise<BridgeResult<FileRunOut>>;
+  pickFiles(): Promise<BridgeResult<FilePreviewOut[]>>;
   /** Load a local model into VRAM now (Deep cold start from USB otherwise takes minutes). */
   warmModel(model: string): Promise<BridgeResult<ModelWarmOut>>;
   /** Remember which model to warm on the next boot. */
@@ -167,6 +178,34 @@ export interface VoidBridge {
   listApprovals(): Promise<BridgeResult<Approval[]>>;
   decideApproval(approvalId: string, approve: boolean): Promise<BridgeResult<Approval>>;
   revokeApproval(approvalId: string): Promise<BridgeResult<Approval>>;
+  /** Forever app access grants (Permissions tab). */
+  listAccessGrants(): Promise<BridgeResult<Array<{ app: string; forever: boolean; granted_at: number }>>>;
+  listAccessApps(): Promise<
+    BridgeResult<{
+      policy: {
+        require_grant: boolean;
+        focus_only_when_asked: boolean;
+        never_interrupt_fullscreen: boolean;
+      };
+      apps: Array<{ name: string; granted: boolean; granted_at: number; missing?: boolean }>;
+      granted_count: number;
+      installed_count: number;
+      granted_names: string[];
+    }>
+  >;
+  grantAccess(app: string, forever?: boolean): Promise<BridgeResult<{ app: string; forever: boolean; granted_at: number }>>;
+  revokeAccess(app: string): Promise<BridgeResult<{ revoked: boolean; app: string }>>;
+  setAccessPolicy(policy: {
+    require_grant?: boolean;
+    focus_only_when_asked?: boolean;
+    never_interrupt_fullscreen?: boolean;
+  }): Promise<
+    BridgeResult<{
+      require_grant: boolean;
+      focus_only_when_asked: boolean;
+      never_interrupt_fullscreen: boolean;
+    }>
+  >;
   voiceStatus(): Promise<BridgeResult<VoiceStatusOut>>;
   speak(text: string): Promise<BridgeResult<VoiceActionOut>>;
   stopSpeaking(): Promise<BridgeResult<VoiceActionOut>>;
@@ -177,8 +216,11 @@ export interface VoidBridge {
   voiceTurn(conversation: boolean): Promise<BridgeResult<TurnOut>>;
   voiceCancel(): Promise<BridgeResult<VoiceActionOut>>;
   setMuted(muted: boolean): Promise<BridgeResult<VoiceStatusOut>>;
-  /** Voice setup: "owner" while the owner reads aloud, then "own" while V.O.I.D. talks. */
-  voiceLearn(step: "owner" | "own"): Promise<BridgeResult<VoiceStatusOut>>;
+  /**
+   * Voice test, in order: "owner" (read the passage), "commands" (say the orders), "own" (V.O.I.D. hears itself),
+   * "stoptest" (talk over V.O.I.D.). "finish" is the Done button for a read in progress.
+   */
+  voiceLearn(step: "owner" | "commands" | "own" | "stoptest" | "finish"): Promise<BridgeResult<VoiceStatusOut>>;
   voiceForget(): Promise<BridgeResult<VoiceStatusOut>>;
   /** Add another allowed person: they read aloud for about a minute. */
   voiceAddPerson(name: string): Promise<BridgeResult<VoiceStatusOut>>;
@@ -219,7 +261,12 @@ export interface VoidBridge {
   reportFrames(report: FrameReport): Promise<BridgeResult<null>>;
   shellInfo(): Promise<BridgeResult<ShellInfo>>;
   setOrb(enabled: boolean): Promise<BridgeResult<boolean>>;
+  orbState(): Promise<BridgeResult<boolean>>;
   showMain(): Promise<BridgeResult<null>>;
+  /** Grow the unmaximized window to the right so Chat, Artifacts, and Brain fit together. */
+  fitArtifacts(open: boolean): Promise<BridgeResult<null>>;
+  windowMaximized(): Promise<BridgeResult<boolean>>;
+  onMaximized(listener: (maxed: boolean) => void): () => void;
   /** Current event-stream state; later changes arrive through onConnection. */
   connectionState(): Promise<BridgeResult<ConnectionState>>;
   onEvent(listener: (frame: EventFrame) => void): () => void;
@@ -260,12 +307,22 @@ export const CHANNELS = {
   fileImage: "void:files:image",
   fileReveal: "void:files:reveal",
   filePreview: "void:files:preview",
+  fileTree: "void:files:tree",
+  fileWrite: "void:files:write",
+  fileMkdir: "void:files:mkdir",
+  fileRun: "void:files:run",
+  filePick: "void:files:pick",
   modelsWarm: "void:models:warm",
   bootModel: "void:boot-model",
   ready: "void:ready",
   approvalsList: "void:approvals:list",
   approvalDecide: "void:approvals:decide",
   approvalRevoke: "void:approvals:revoke",
+  accessGrantsList: "void:access:list",
+  accessAppsList: "void:access:apps",
+  accessGrantsCreate: "void:access:create",
+  accessGrantsRevoke: "void:access:revoke",
+  accessPolicySet: "void:access:policy",
   voiceStatus: "void:voice:status",
   voiceSpeak: "void:voice:speak",
   voiceStop: "void:voice:stop",
@@ -310,7 +367,11 @@ export const CHANNELS = {
   reportFrames: "void:telemetry:frames",
   shellInfo: "void:shell:info",
   setOrb: "void:orb:set",
+  orbState: "void:orb:get",
   showMain: "void:window:show-main",
+  fitArtifacts: "void:window:fit-artifacts",
+  windowMaximized: "void:window:maximized",
+  maximized: "void:window:maximized-state",
   connectionState: "void:connection:get",
   event: "void:event",
   connection: "void:connection",
@@ -319,10 +380,11 @@ export const CHANNELS = {
   pointer: "void:pointer",
 } as const;
 
-export const MAX_MESSAGE_CHARS = 16_000;
+export const MAX_MESSAGE_CHARS = 48_000;
 export const MAX_TITLE_CHARS = 120;
 export const MAX_QUERY_CHARS = 200;
 export const MAX_COPY_CHARS = 2_000_000;
 export const RECENT_EVENTS = 300;
-export const MAX_SPEAK_CHARS = 4_000;
+/** Per speak() IPC chunk. Long replies are split in the renderer before calling speak. */
+export const MAX_SPEAK_CHARS = 8_000;
 export const MAX_TOOL_ARGS_CHARS = 64_000;

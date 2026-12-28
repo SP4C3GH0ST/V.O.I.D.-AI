@@ -1485,6 +1485,11 @@
       "MessageIn": {
         "additionalProperties": false,
         "properties": {
+          "deep": {
+            "default": false,
+            "title": "Deep",
+            "type": "boolean"
+          },
           "model": {
             "anyOf": [
               {
@@ -2593,7 +2598,7 @@
         "additionalProperties": false,
         "properties": {
           "text": {
-            "maxLength": 4000,
+            "maxLength": 8000,
             "minLength": 1,
             "title": "Text",
             "type": "string"
@@ -2603,6 +2608,61 @@
           "text"
         ],
         "title": "SpeakIn",
+        "type": "object"
+      },
+      "SpeechCorrectionOut": {
+        "additionalProperties": false,
+        "properties": {
+          "heard": {
+            "title": "Heard",
+            "type": "string"
+          },
+          "hits": {
+            "title": "Hits",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "meant": {
+            "title": "Meant",
+            "type": "string"
+          },
+          "source": {
+            "default": "owner",
+            "title": "Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "heard",
+          "meant",
+          "hits",
+          "updated_at"
+        ],
+        "title": "SpeechCorrectionOut",
+        "type": "object"
+      },
+      "SpeechCorrectionPatchIn": {
+        "additionalProperties": false,
+        "properties": {
+          "meant": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Meant",
+            "type": "string"
+          }
+        },
+        "required": [
+          "meant"
+        ],
+        "title": "SpeechCorrectionPatchIn",
         "type": "object"
       },
       "StopOut": {
@@ -3252,6 +3312,28 @@
             "title": "Can Learn",
             "type": "boolean"
           },
+          "check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check"
+          },
+          "check_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Ok"
+          },
           "knows_owner": {
             "title": "Knows Owner",
             "type": "boolean"
@@ -3319,6 +3401,173 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/access/apps": {
+      "get": {
+        "description": "Installed Start-menu apps with grant status \u2014 Permissions tab.",
+        "operationId": "list_access_apps_v1_access_apps_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Access Apps V1 Access Apps Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Access Apps"
+      }
+    },
+    "/v1/access/grants": {
+      "get": {
+        "operationId": "list_access_grants_v1_access_grants_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Access Grants V1 Access Grants Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Access Grants"
+      },
+      "post": {
+        "operationId": "create_access_grant_v1_access_grants_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Access Grant V1 Access Grants Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Access Grant"
+      }
+    },
+    "/v1/access/grants/{app_name}": {
+      "delete": {
+        "operationId": "delete_access_grant_v1_access_grants__app_name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_name",
+            "required": true,
+            "schema": {
+              "title": "App Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Access Grant V1 Access Grants  App Name  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Access Grant"
+      }
+    },
+    "/v1/access/policy": {
+      "patch": {
+        "operationId": "patch_access_policy_v1_access_policy_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Patch Access Policy V1 Access Policy Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Access Policy"
+      }
+    },
     "/v1/agent-runs": {
       "get": {
         "operationId": "list_agent_runs_ep_v1_agent_runs_get",
@@ -5949,6 +6198,133 @@
         "summary": "Activate Skill Ep"
       }
     },
+    "/v1/speech/corrections": {
+      "get": {
+        "operationId": "list_speech_corrections_v1_speech_corrections_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 400,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SpeechCorrectionOut"
+                  },
+                  "title": "Response List Speech Corrections V1 Speech Corrections Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Speech Corrections"
+      }
+    },
+    "/v1/speech/corrections/{correction_id}": {
+      "delete": {
+        "operationId": "delete_speech_correction_v1_speech_corrections__correction_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "correction_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Correction Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Speech Correction"
+      },
+      "patch": {
+        "operationId": "patch_speech_correction_v1_speech_corrections__correction_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "correction_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Correction Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpeechCorrectionPatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeechCorrectionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Speech Correction"
+      }
+    },
     "/v1/system/shutdown": {
       "post": {
         "operationId": "shutdown_v1_system_shutdown_post",
@@ -6608,7 +6984,7 @@
     },
     "/v1/voice/profile/{step}": {
       "post": {
-        "description": "Voice setup: first the owner reads aloud, then V.O.I.D. talks and hears itself.",
+        "description": "Voice test: the owner reads aloud, says the orders, V.O.I.D. hears itself, then the owner talks over it.\n\n`finish` is the Done button: it ends the read in progress once enough was heard.",
         "operationId": "voice_profile_learn_v1_voice_profile__step__post",
         "parameters": [
           {
@@ -6618,7 +6994,10 @@
             "schema": {
               "enum": [
                 "owner",
-                "own"
+                "commands",
+                "own",
+                "stoptest",
+                "finish"
               ],
               "title": "Step",
               "type": "string"

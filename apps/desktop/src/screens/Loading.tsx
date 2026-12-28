@@ -3,9 +3,8 @@
 export function LoadingScreen({ detail, warming }: { detail: string; warming: readonly string[] }) {
   const lines = [
     detail || "Loading models",
-    ...(warming.length ? warming.map((m) => `Warming ${m}`) : []),
+    ...(warming.length ? warming.map((m) => `Warming ${m}`) : ["Warming models"]),
     "Speech recognition",
-    "Chat model",
   ];
   return (
     <div className="boot-gate" role="status" aria-live="polite" data-testid="boot-loading">

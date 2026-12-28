@@ -13,7 +13,7 @@ export function ModelPick({
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const listId = useId();
-  const label = value.replace(/^ollama\//, "");
+  const label = value === "auto" ? "Auto" : value.replace(/^ollama\//, "");
 
   useEffect(() => {
     if (!open) return;
@@ -47,7 +47,7 @@ export function ModelPick({
       {open && (
         <ul id={listId} className="model-pick-list" role="listbox" aria-label="Models">
           {models.map((m) => {
-            const name = m.replace(/^ollama\//, "");
+            const name = m === "auto" ? "Auto" : m.replace(/^ollama\//, "");
             const active = m === value;
             return (
               <li key={m} role="option" aria-selected={active}>

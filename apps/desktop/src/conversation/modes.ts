@@ -41,13 +41,13 @@ export function useMode(
   installed: readonly string[],
   defaultModel: string,
 ): [Mode, (id: ModeId) => void, readonly { id: ModeId; label: string }[], string, (model: string) => void, readonly string[]] {
-  const models = installed.length > 0 ? [...installed] : [defaultModel];
+  const models = ["auto", ...(installed.length > 0 ? installed : [defaultModel])];
   const [id, setId] = useState<ModeId>(() => {
     const saved = localStorage.getItem(MODE_KEY);
     return saved === "quick" || saved === "balanced" || saved === "deep" ? saved : "balanced";
   });
-  const [picked, setPicked] = useState<string>(() => localStorage.getItem(MODEL_KEY) ?? defaultModel);
-  const answer = models.includes(picked) ? picked : models.includes(defaultModel) ? defaultModel : models[0]!;
+  const [picked, setPicked] = useState<string>(() => localStorage.getItem(MODEL_KEY) ?? "auto");
+  const answer = models.includes(picked) ? picked : "auto";
   // Same model for Deep lookup + answer. A second 14B on a 16 GB card evicts the answer model
   // mid-chat (USB reload looks like "API dead" / no reply).
   const researchModel = id === "deep" ? answer : null;
@@ -77,7 +77,7 @@ export function useMode(
     localStorage.setItem(MODEL_KEY, next);
     setPicked(next);
     // Background only. Never blocks the loading screen, and never becomes the boot model.
-    void window.void.warmModel(next);
+    if (next !== "auto") void window.void.warmModel(next);
   };
   return [mode, choose, CHOICES, answer, chooseModel, models];
 }

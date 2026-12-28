@@ -8,18 +8,17 @@ import { CoreErrorBoundary, type CoreProps } from "./NeuralCore";
 import { usePacedFrames } from "./pacing";
 import { makePerson, type Person } from "./person";
 import type { CoreStatus } from "./state";
-import { summarizeFrames, visualTarget } from "./visual";
+import { PALETTE_HEX, summarizeFrames, visualTarget } from "./visual";
 
-/** Maximized — original close-up framing. */
-export const PERSON_VIEW = { yaw: 0, pitch: 0, zoom: 1 } as const;
-/** Minimized tile — whole head fits, slightly closer than the old pullback. */
-export const PERSON_VIEW_FIT = { yaw: 0, pitch: 0.02, zoom: 0.9 } as const;
+/** Maximized — close-up framing, a little farther back than the tight crop. */
+export const PERSON_VIEW = { yaw: 0, pitch: 0, zoom: 1.0 } as const;
+/** Minimized tile — whole head fits, a little farther back than the close-up. */
+export const PERSON_VIEW_FIT = { yaw: 0, pitch: 0.02, zoom: 0.78 } as const;
 
 const STATS_WINDOW_MS = 10_000;
 const KEY = new THREE.Vector3(-1.2, 1.6, 3.4);
 const RIM_A = new THREE.Vector3(2.4, 1.0, -2.6);
 const RIM_B = new THREE.Vector3(-2.2, 0.6, -2.8);
-const EYE_NEON = new THREE.Color(0xc4a010);
 const { clamp } = THREE.MathUtils;
 
 /** VOID Persona: pure gold wire mesh (no shaded skin), lipsync + lids + gaze. */
@@ -31,7 +30,7 @@ export function PersonCore(props: CoreProps) {
         className="core-canvas"
         frameloop="demand"
         dpr={fit ? [1, 1.5] : [1, 2]}
-        camera={{ position: [0, 0.35, fit ? 6.45 : 6.1], fov: fit ? 30 : 23.5 }}
+        camera={{ position: [0, 0.32, fit ? 6.95 : 6.15], fov: fit ? 32 : 24 }}
         gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
         onCreated={({ gl }) => {
           gl.setClearColor(0x000000, 0);
@@ -96,6 +95,14 @@ function usePerson(compact: boolean): Person | null {
 
 function Scene({ status, settings, subscribe, view, compact = false, fit = false, onStats }: CoreProps) {
   const { invalidate, scene, camera } = useThree();
+  useEffect(() => {
+    camera.position.set(0, 0.32, fit ? 6.95 : 6.15);
+    if ("fov" in camera) {
+      (camera as THREE.PerspectiveCamera).fov = fit ? 32 : 24;
+      (camera as THREE.PerspectiveCamera).updateProjectionMatrix();
+    }
+    invalidate();
+  }, [camera, fit, invalidate]);
   const person = usePerson(compact);
   const lightDir = useMemo(() => new THREE.Vector3(), []);
   const lights = {
@@ -105,7 +112,14 @@ function Scene({ status, settings, subscribe, view, compact = false, fit = false
   };
   const colors = useMemo(() => {
     const t = visualTarget(status, settings.palette, 1);
-    return { cool: new THREE.Color(...t.hot), warm: new THREE.Color(1, 0.88, 0.08) };
+    const hex = PALETTE_HEX[settings.palette];
+    return {
+      cool: new THREE.Color(...t.hot),
+      warm: new THREE.Color(hex.accent),
+      accent: hex.accent,
+      deep: hex.deep,
+      bright: hex.bright,
+    };
   }, [status, settings.palette]);
   const [mouth] = useState(() => new MouthTrack());
   const [now] = useState(() => ({
@@ -130,7 +144,18 @@ function Scene({ status, settings, subscribe, view, compact = false, fit = false
   }, [view, invalidate]);
 
   useEffect(() => subscribe((e) => mouth.accept(e)), [subscribe, mouth]);
-  useEffect(() => invalidate(), [person, colors, settings.intensity, invalidate]);
+  useEffect(() => {
+    if (!person) return;
+    person.wireMat.uniforms.uAccent?.value.set(colors.accent);
+    person.wireMat.uniforms.uDeep?.value.set(colors.deep);
+    person.wireMat.uniforms.uBright?.value.set(colors.bright);
+    person.clothMat.uniforms.uAccent?.value.set(colors.accent);
+    person.clothMat.uniforms.uDeep?.value.set(colors.deep);
+    person.clothMat.uniforms.uBright?.value.set(colors.bright);
+    person.glow.value.set(colors.accent);
+    person.eyeMat.color.set(colors.accent);
+    invalidate();
+  }, [person, colors, settings.intensity, invalidate]);
   usePacedFrames(status === "speaking" ? 60 : settings.fps, settings.reducedMotion, invalidate, () => {
     frames.current.last = 0;
   });
@@ -212,8 +237,8 @@ function Scene({ status, settings, subscribe, view, compact = false, fit = false
     l.uRimAColor.value.lerp(colors.cool, ease(4));
     l.uRimBColor.value.lerp(colors.warm, ease(4));
     l.uLight.value = now.light;
-    person.glow.value.copy(EYE_NEON);
-    person.eyeMat.color.copy(EYE_NEON);
+    person.glow.value.set(colors.accent);
+    person.eyeMat.color.set(colors.accent);
     person.eyeMat.opacity = 0.85 + 0.1 * now.light;
     if (lights.key.current) lights.key.current.intensity = 0.35 * now.light;
     for (const [light, color, power] of [
@@ -241,7 +266,7 @@ function Scene({ status, settings, subscribe, view, compact = false, fit = false
       <ambientLight intensity={0.28} color="#12141a" />
       <directionalLight ref={lights.key} position={KEY} color="#f0ebe0" />
       <directionalLight ref={lights.a} position={RIM_A} color="#6a8098" />
-      <directionalLight ref={lights.b} position={RIM_B} color="#ffe014" />
+      <directionalLight ref={lights.b} position={RIM_B} color={colors.accent} />
       {person && <primitive object={person.group} dispose={null} />}
     </>
   );

@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Preferences } from "@void/contracts";
 import type { ShellInfo } from "../../electron/bridge";
 import { latestFrames, onFrames, type FrameSnapshot } from "../core/frames";
-import { usePrefersReducedMotion, type Appearance } from "../settings";
+import { PALETTE_LABELS, PALETTES, usePrefersReducedMotion, type Appearance } from "../settings";
 import type { VoidState } from "../useVoid";
 import { Unavailable } from "./Unavailable";
 import { VoiceSetup } from "./VoiceSetup";
@@ -49,9 +49,9 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
         <div className="form-grid">
           <label className="check">
             <input type="checkbox" checked={appearance.enable3d} onChange={(e) => setAppearance({ enable3d: e.target.checked })} />
-            3D display
+            3D brain view
           </label>
-          <span className="hint">Off shows status as text only and uses no GPU.</span>
+          <span className="hint">On at start. Off shows status as text only and uses no GPU.</span>
 
           <label htmlFor="display">Show</label>
           <select id="display" value={appearance.display} onChange={(e) => setAppearance({ display: e.target.value === "face" ? "face" : "brain" })}>
@@ -83,9 +83,16 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
           <span className="hint">30 fps and half the particles during runs, leaving the GPU to Ollama.</span>
 
           <label htmlFor="palette">Colour</label>
-          <select id="palette" value={appearance.palette} onChange={(e) => setAppearance({ palette: e.target.value === "amber" ? "amber" : "cyan" })}>
-            <option value="amber">Yellow</option>
-            <option value="cyan">Silver</option>
+          <select
+            id="palette"
+            value={appearance.palette}
+            onChange={(e) => setAppearance({ palette: e.target.value as Appearance["palette"] })}
+          >
+            {PALETTES.map((id) => (
+              <option key={id} value={id}>
+                {PALETTE_LABELS[id]}
+              </option>
+            ))}
           </select>
 
           <label htmlFor="intensity">Visual intensity</label>
@@ -101,7 +108,7 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
 
           <label className="check">
             <input type="checkbox" checked={orbEnabled} onChange={(e) => setOrb(e.target.checked)} />
-            Ambient orb (opens with V.O.I.D.; VOID Persona + Initiate link)
+            Ambient orb (opens with V.O.I.D.; follows Brain or Persona)
           </label>
           <span className="hint">A small always-on-top brain in the corner of the screen. Also in the tray menu.</span>
         </div>
@@ -122,7 +129,7 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
         ) : (
           <p className="muted">Unavailable while the API is unreachable.</p>
         )}
-        <p className="hint">Every installed local model is in the list under the message box. Quick and Balanced use that model. Deep looks things up with the default model, then writes the answer with the one you picked. Spoken conversations stay on the default model so they do not wait on a second load.</p>
+        <p className="hint">The list under the message box still lets you pick a model. Auto is the default: chat uses gemma4:12b, and webpages or code use gpt-oss:20b when it is installed, otherwise qwen3:14b. Spoken conversations stay on the chat model so they do not wait on a second load. Remote access is not on yet.</p>
       </section>
 
       <section className="card" aria-labelledby="companion-h">
@@ -191,6 +198,14 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
             <code>{info?.logDir ?? "-"}</code>
           </Row>
         </dl>
+      </section>
+
+      <section className="card" aria-labelledby="access-h">
+        <h2 id="access-h">App access</h2>
+        <p className="hint">
+          Installed apps, Grant / Revoke, and security policy live on the <strong>Permissions</strong> tab in the left
+          rail — not here. Default is deny; VOID will not open an app until you Grant it.
+        </p>
       </section>
 
       <section className="card" aria-labelledby="voice-h">

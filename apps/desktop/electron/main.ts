@@ -2,10 +2,12 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  dialog,
   ipcMain,
   Menu,
   nativeImage,
   nativeTheme,
+  protocol,
   screen,
   session,
   shell,
@@ -16,8 +18,8 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { ApiClient, EventStream, VOICE_TURN_TIMEOUT_MS } from "./api";
-import { CHANNELS, RECENT_EVENTS, type BridgeResult, type ConnectionState } from "./bridge";
+import { ApiClient, EventStream, VOICE_SETUP_TIMEOUT_MS, VOICE_TURN_TIMEOUT_MS } from "./api";
+import { CHANNELS, RECENT_EVENTS, type BridgeResult, type ConnectionState, type FilePreviewOut } from "./bridge";
 import { applyStaticIcon } from "./icon";
 import {
   agentAction,
@@ -44,6 +46,7 @@ import {
   trioTopic,
   uuid,
   workspacePath,
+  workspaceText,
 } from "./validate";
 
 // Must match scripts/make-shortcut.ps1 so pin/relaunch groups with V.O.I.D., not Electron.
@@ -53,6 +56,14 @@ if (process.platform === "win32") {
 // Keep the OS caption / title bar on the same pure black as the app shell.
 nativeTheme.themeSource = "dark";
 app.setName("V.O.I.D.");
+
+// Artifact pages are served on their own scheme so embedded CSS is not blocked by the app CSP.
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "void-artifact",
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+  },
+]);
 
 // The token arrives from scripts/dev.ps1 and is removed from the environment so no child process inherits it.
 const token = process.env.VOID_API_TOKEN ?? "";
@@ -93,6 +104,9 @@ let win: BrowserWindow | null = null;
 let orb: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let connection: ConnectionState = "connecting";
+/** Bounds before an artifact expanded the compact window to the right. */
+let compactBounds: Electron.Rectangle | null = null;
+const ARTIFACT_EXTRA = 460;
 
 function fromOurRenderer(event: IpcMainInvokeEvent): boolean {
   const ours = [win, orb].some((w) => w !== null && !w.isDestroyed() && event.sender === w.webContents);
@@ -205,9 +219,43 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.fileReveal, (file) => client.request("POST", "/v1/files/reveal", { path: workspacePath(file) }));
   handle(CHANNELS.filePreview, (file) => client.request("POST", "/v1/files/preview", { path: workspacePath(file) }));
   handle(CHANNELS.fileImage, (file) => client.request("POST", "/v1/files/image", { path: workspacePath(file) }));
+  handle(CHANNELS.fileTree, () => client.request("GET", "/v1/files/tree"));
+  handle(CHANNELS.fileWrite, (file, text) =>
+    client.request("POST", "/v1/files/write", { path: workspacePath(file), text: workspaceText(text) }),
+  );
+  handle(CHANNELS.fileMkdir, (file) => client.request("POST", "/v1/files/mkdir", { path: workspacePath(file) }));
+  handle(CHANNELS.fileRun, (file) => client.request("POST", "/v1/files/run", { path: workspacePath(file) }));
+  handle(CHANNELS.filePick, async () => {
+    const options = {
+      title: "Open file",
+      properties: ["openFile", "multiSelections"] as Array<"openFile" | "multiSelections">,
+    };
+    const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    if (picked.canceled || picked.filePaths.length === 0) return { ok: true, value: [] };
+    const imported: FilePreviewOut[] = [];
+    for (const file of picked.filePaths) {
+      const data = await fs.promises.readFile(file);
+      if (data.length > 8_000_000) return { ok: false, error: "this file is too large to attach" };
+      const result = await client.request<FilePreviewOut>(
+        "POST",
+        "/v1/files/import",
+        {
+          name: path.basename(file),
+          data_base64: data.toString("base64"),
+        },
+        60_000,
+      );
+      if (!result.ok) return result;
+      imported.push(result.value);
+    }
+    return { ok: true, value: imported };
+  });
   handle(CHANNELS.modelsWarm, (model) => {
     const name = typeof model === "string" && model.length <= 128 ? model : "";
     if (!name) throw new InvalidInput("model invalid");
+    if (name === "auto" || name === "ollama/auto") {
+      return Promise.resolve({ ok: true as const, value: { model: "auto", warming: false } });
+    }
     return client.request("POST", "/v1/models/warm", { model: name });
   });
   handle(CHANNELS.ready, () => client.request("GET", "/v1/ready"));
@@ -228,6 +276,20 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.approvalRevoke, (id) =>
     client.request("POST", `/v1/approvals/${uuid(id, "approval id")}/revoke`),
   );
+  handle(CHANNELS.accessGrantsList, () => client.request("GET", "/v1/access/grants"));
+  handle(CHANNELS.accessAppsList, () => client.request("GET", "/v1/access/apps"));
+  handle(CHANNELS.accessGrantsCreate, (app, forever) =>
+    client.request("POST", "/v1/access/grants", {
+      app: String(app ?? ""),
+      forever: forever !== false,
+    }),
+  );
+  handle(CHANNELS.accessGrantsRevoke, (app) =>
+    client.request("DELETE", `/v1/access/grants/${encodeURIComponent(String(app ?? ""))}`),
+  );
+  handle(CHANNELS.accessPolicySet, (policy) =>
+    client.request("PATCH", "/v1/access/policy", policy && typeof policy === "object" ? policy : {}),
+  );
   handle(CHANNELS.voiceStatus, () => client.request("GET", "/v1/voice/status"));
   handle(CHANNELS.voiceSpeak, (text) => client.request("POST", "/v1/voice/speak", { text: speakText(text) }));
   handle(CHANNELS.voiceStop, () => client.request("POST", "/v1/voice/stop"));
@@ -239,11 +301,11 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.voiceCancel, () => client.request("POST", "/v1/voice/cancel"));
   handle(CHANNELS.voiceMute, (muted) => client.request("POST", "/v1/voice/mute", { muted: bool(muted, "muted") }));
   handle(CHANNELS.voiceLearn, (step) =>
-    client.request("POST", `/v1/voice/profile/${learnStep(step)}`, undefined, VOICE_TURN_TIMEOUT_MS),
+    client.request("POST", `/v1/voice/profile/${learnStep(step)}`, undefined, VOICE_SETUP_TIMEOUT_MS),
   );
   handle(CHANNELS.voiceForget, () => client.request("DELETE", "/v1/voice/profile"));
   handle(CHANNELS.voiceAddPerson, (name) =>
-    client.request("POST", "/v1/voice/voices", { name: voiceName(name) }, VOICE_TURN_TIMEOUT_MS),
+    client.request("POST", "/v1/voice/voices", { name: voiceName(name) }, VOICE_SETUP_TIMEOUT_MS),
   );
   handle(CHANNELS.voiceRemovePerson, (name) =>
     client.request("DELETE", `/v1/voice/voices/${encodeURIComponent(voiceName(name))}`),
@@ -349,6 +411,7 @@ function registerIpc(client: ApiClient): void {
     value: { logDir, version: app.getVersion(), electron: process.versions.electron },
   }));
   handle(CHANNELS.setOrb, async (enabled) => ({ ok: true, value: setOrb(bool(enabled, "enabled")) }));
+  handle(CHANNELS.orbState, async () => ({ ok: true, value: Boolean(orb) }));
   handle(CHANNELS.watchPointer, async (on) => {
     watchPointer(bool(on, "on"));
     return { ok: true, value: null };
@@ -357,6 +420,11 @@ function registerIpc(client: ApiClient): void {
     showMain();
     return { ok: true, value: null };
   });
+  handle(CHANNELS.fitArtifacts, async (open) => {
+    fitArtifactsWindow(bool(open, "open"));
+    return { ok: true, value: null };
+  });
+  handle(CHANNELS.windowMaximized, async () => ({ ok: true, value: Boolean(win?.isMaximized()) }));
   handle(CHANNELS.connectionState, async () => ({ ok: true, value: connection }));
 }
 
@@ -387,12 +455,43 @@ async function stopAll(client: ApiClient): Promise<BridgeResult<unknown>> {
   return r;
 }
 
+const ARTIFACT_PAGE_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:;";
+
+function artifactError(message: string, status = 400): Response {
+  const safe = message.replace(/[<>&]/g, "");
+  return new Response(`<!DOCTYPE html><html><body style="background:#0b0d10;color:#ddd;font-family:Segoe UI,sans-serif;padding:24px">${safe}</body></html>`, {
+    status,
+    headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": ARTIFACT_PAGE_CSP },
+  });
+}
+
+function registerArtifactProtocol(client: ApiClient): void {
+  protocol.handle("void-artifact", async (request) => {
+    try {
+      const url = new URL(request.url);
+      const file = workspacePath(url.searchParams.get("path") ?? "");
+      if (!/\.html?$/i.test(file)) return artifactError("Only HTML artifacts can be rendered here.", 415);
+      const preview = await client.request<FilePreviewOut>("POST", "/v1/files/preview", { path: file });
+      if (!preview.ok || !preview.value.text) return artifactError(preview.ok ? "Preview is empty." : preview.error, 404);
+      return new Response(preview.value.text, {
+        headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": ARTIFACT_PAGE_CSP },
+      });
+    } catch (err) {
+      return artifactError(err instanceof Error ? err.message : "Could not render this artifact.", 400);
+    }
+  });
+}
+
 function harden(): void {
   const ses = session.defaultSession;
   ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   ses.setPermissionCheckHandler(() => false);
   ses.webRequest.onBeforeRequest((details, callback) => {
-    const allowed = details.url.startsWith("file://") || details.url.startsWith("devtools://");
+    const allowed =
+      details.url.startsWith("file://") ||
+      details.url.startsWith("devtools://") ||
+      details.url.startsWith("void-artifact://");
     callback({ cancel: !allowed });
   });
   app.on("web-contents-created", (_e, contents) => {
@@ -451,6 +550,11 @@ function createWindow(): BrowserWindow {
     webPreferences: WEB_PREFERENCES,
   });
   window.once("ready-to-show", () => window.show());
+  const sendMax = () => {
+    if (!window.isDestroyed()) window.webContents.send(CHANNELS.maximized, window.isMaximized());
+  };
+  window.on("maximize", sendMax);
+  window.on("unmaximize", sendMax);
   watchRenderer(window, "main");
   // The main window is the app: closing it quits, which tells dev.ps1 to stop the API.
   window.webContents.on("did-navigate", () => watchPointer(false));
@@ -513,6 +617,26 @@ function showMain(): void {
   win.focus();
 }
 
+/** Widen the compact window toward the right so Chat, Artifacts, and Brain share the row. */
+function fitArtifactsWindow(open: boolean): void {
+  if (!win || win.isDestroyed() || win.isMinimized() || win.isMaximized()) return;
+  if (!open) {
+    if (compactBounds) {
+      win.setBounds(compactBounds);
+      compactBounds = null;
+    }
+    return;
+  }
+  const bounds = win.getBounds();
+  const area = screen.getDisplayMatching(bounds).workArea;
+  const want = Math.min(area.width, Math.max(bounds.width + ARTIFACT_EXTRA, bounds.width));
+  if (want <= bounds.width + 8) return;
+  if (!compactBounds) compactBounds = { ...bounds };
+  let x = bounds.x;
+  if (x + want > area.x + area.width) x = Math.max(area.x, area.x + area.width - want);
+  win.setBounds({ x, y: bounds.y, width: want, height: bounds.height });
+}
+
 let trayClient: ApiClient | null = null;
 
 function refreshTray(): void {
@@ -551,6 +675,7 @@ if (!app.requestSingleInstanceLock()) {
     harden();
     Menu.setApplicationMenu(null);
     const client = new ApiClient(apiBase, token);
+    registerArtifactProtocol(client);
     registerIpc(client);
     win = createWindow();
     createTray(client);

@@ -22,21 +22,28 @@ interface Props {
   children: ReactNode;
 }
 
-/** True only when the window is clearly not maximized — maximized keeps original close-up zoom. */
+/** True whenever the window is not maximized — maximized keeps the close-up zoom. */
 function useSmallFrame(): boolean {
-  const measure = () => {
-    if (typeof window === "undefined") return false;
-    const maxed =
-      window.outerWidth >= screen.availWidth - 24 && window.outerHeight >= screen.availHeight - 24;
-    if (maxed) return false;
-    return window.innerHeight < 860 || window.innerWidth < 1280;
-  };
-  const [small, setSmall] = useState(measure);
+  const [small, setSmall] = useState(true);
   useEffect(() => {
-    const check = () => setSmall(measure());
-    check();
-    window.addEventListener("resize", check);
-    return () => window.removeEventListener("resize", check);
+    const apply = (maxed: boolean) => setSmall(!maxed);
+    const fallback = () =>
+      apply(window.outerWidth >= screen.availWidth - 24 && window.outerHeight >= screen.availHeight - 24);
+    if (typeof window.void?.windowMaximized === "function") {
+      void window.void.windowMaximized().then((r) => {
+        if (r.ok) apply(r.value);
+        else fallback();
+      });
+      const off = window.void.onMaximized?.(apply);
+      window.addEventListener("resize", fallback);
+      return () => {
+        off?.();
+        window.removeEventListener("resize", fallback);
+      };
+    }
+    fallback();
+    window.addEventListener("resize", fallback);
+    return () => window.removeEventListener("resize", fallback);
   }, []);
   return small;
 }

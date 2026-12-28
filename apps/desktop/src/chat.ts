@@ -33,6 +33,11 @@ export interface ChatMessage {
 /** Events per conversation keyed by seq: duplicates collapse and late history merges in order. */
 export type EventStore = ReadonlyMap<string, ReadonlyMap<number, VoidEvent>>;
 
+/** A spoken turn from the ambient orb creates or updates a chat this window did not start. */
+export function chatListChanged(e: VoidEvent): boolean {
+  return Boolean(e.conversation_id) && (e.type === "conversation.user_submitted" || e.type === "model.stream.completed");
+}
+
 export function addEvents(store: EventStore, events: readonly VoidEvent[]): EventStore {
   let next: Map<string, ReadonlyMap<number, VoidEvent>> | null = null;
   for (const e of events) {
@@ -138,7 +143,22 @@ export function foldMessages(events: ReadonlyMap<number, VoidEvent> | undefined)
       }
     }
   }
+  for (const message of messages) {
+    if (message.steps?.length) message.steps = collapseFileSteps(message.steps);
+  }
   return messages;
+}
+
+/** Keep the latest worker-log line for each created file so a rewrite is not counted twice. */
+export function collapseFileSteps(steps: readonly ToolStep[]): ToolStep[] {
+  const last = new Map<string, number>();
+  steps.forEach((step, index) => {
+    if (step.file && !step.image) last.set(step.file.path, index);
+  });
+  return steps.filter((step, index) => {
+    if (!step.file || step.image) return true;
+    return last.get(step.file.path) === index;
+  });
 }
 
 export function activeRunId(messages: readonly ChatMessage[]): string | null {

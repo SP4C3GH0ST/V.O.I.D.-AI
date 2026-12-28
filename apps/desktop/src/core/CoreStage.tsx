@@ -26,18 +26,18 @@ export function CoreStage({ state, appearance, compact, orb, fit, view, selected
   const systemReduced = usePrefersReducedMotion();
   const reduced = motionReduced(appearance, systemReduced);
   const core = state.core;
-  // Orb always shows the speaking persona with the same motion as the main window.
-  const face = orb || appearance.display === "face";
+  // Orb follows Settings: Brain or Persona, same as the main window.
+  const face = appearance.display === "face";
   const Display = face ? PersonCore : NeuralCore;
   const framed = Boolean(fit || (compact && !orb));
 
-  // Ambient orb: lock to the main-window persona framing (not the zoomed-out fit view).
+  // Ambient orb: lock framing to the chosen Brain or Persona view.
   useEffect(() => {
     if (!orb) return;
-    Object.assign(ownView, PERSON_VIEW);
+    Object.assign(ownView, face ? PERSON_VIEW : HOME_VIEW_FIT);
     ownView.resumeAt = 0;
     ownView.redraw();
-  }, [orb, ownView]);
+  }, [orb, face, ownView]);
 
   // Compact brain tile (not orb) — snap to zoomed-out framing when Brain / Persona switches.
   useEffect(() => {
@@ -57,6 +57,7 @@ export function CoreStage({ state, appearance, compact, orb, fit, view, selected
     >
       {appearance.enable3d || orb ? (
         <Display
+          key={face ? "face" : "brain"}
           status={core.status}
           runs={core.runs}
           fixture={state.caps?.runtime_is_fixture ?? false}

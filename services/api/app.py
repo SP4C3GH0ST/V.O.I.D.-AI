@@ -77,13 +77,13 @@ from void.domain.models import (
     utcnow,
 )
 from void.persistence import agent_repo, memory_repo, project_repo, repo, speech_repo, tool_repo
-from void.runtime.ops import memory_category
 from void.persistence.db import make_engine, make_sessionmaker
 from void.projects import ProjectPlanError, demo_report_plan, next_weekly_run, validate_dag
 from void.runtime.assistant import AssistantRuntime
 from void.runtime.base import AgentRuntime, RuntimeUnavailable
 from void.runtime.fixture import FixtureRuntime
 from void.runtime.openclaw import OpenClawRuntime
+from void.runtime.ops import memory_category
 from void.runtime.router import ModelRouter, ModelSpec
 from void.runtime.supervisor import GatewaySupervisor
 from void.security.paths import PathPolicyError, resolve_in_workspace
@@ -179,7 +179,7 @@ class ApprovalDecideIn(BaseModel):
 
 class SpeakIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    text: str = Field(min_length=1, max_length=4_000)
+    text: str = Field(min_length=1, max_length=8_000)
 
 
 class MuteIn(BaseModel):
@@ -343,6 +343,10 @@ class VoiceStatusOut(BaseModel):
     voices: list[str] = []
     """Allowed people. Always includes `owner` when knows_owner is true."""
     can_learn: bool
+    check: str | None = None
+    """What the last voice-test step found."""
+    check_ok: bool | None = None
+    """Whether that step went well."""
 
 
 class VoicePersonIn(BaseModel):
@@ -369,6 +373,22 @@ class FileIn(BaseModel):
     path: str = Field(min_length=1, max_length=400)
 
 
+class FileWriteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, max_length=400)
+    text: str = Field(max_length=200_000)
+
+
+class FileImportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=200)
+    data_base64: str = Field(min_length=1, max_length=12_000_000)
+
+
+class FileTreeOut(BaseModel):
+    entries: list[dict[str, str]]
+
+
 class FileOpenOut(BaseModel):
     opened: bool
 
@@ -385,6 +405,14 @@ class FilePreviewOut(BaseModel):
     kind: Literal["text", "image", "table", "office", "file"]
     text: str | None = None
     data_url: str | None = None
+
+
+class FileRunOut(BaseModel):
+    ok: bool
+    code: int
+    stdout: str
+    stderr: str
+    name: str
 
 
 class ImageOut(BaseModel):
@@ -634,7 +662,7 @@ def create_app(
 
     app = FastAPI(title="V.O.I.D. API", version=API_VERSION, lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOOPBACK_HOSTS)
-    app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_request_bytes)
+    app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_request_bytes, import_max=12_000_000)
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
@@ -996,7 +1024,8 @@ def _routes(app: FastAPI) -> None:
         scope = f"conversation:{conv.id}"
         model = body.model or st.settings.default_model
         usable = await _usable_models(st)
-        if model not in usable:
+        auto = model in {"auto", "ollama/auto"}
+        if not auto and model not in usable:
             await _audit(
                 st,
                 p.id,
@@ -1007,9 +1036,11 @@ def _routes(app: FastAPI) -> None:
                 f"model {model!r} is not installed locally",
             )
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "model is not installed locally")
+        if auto:
+            model = "auto"
         research = body.research_model
         # Spoken Deep must keep research — stripping it forced Quick labels and skipped lookups.
-        if research is not None and research not in usable:
+        if research is not None and research not in usable and research not in {"auto", "ollama/auto"}:
             research = None
         if len(body.text) > st.settings.max_message_chars:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "message too long")
@@ -1341,6 +1372,80 @@ def _routes(app: FastAPI) -> None:
             approval_id=used_approval,
         )
 
+    @app.get("/v1/files/tree", response_model=FileTreeOut)
+    async def list_workspace_tree(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.TOOL_READ))]
+    ) -> FileTreeOut:
+        st = _state(request)
+        entries = await asyncio.to_thread(documents.list_tree, st.settings.workspace_dir)
+        return FileTreeOut(entries=entries)
+
+    @app.post("/v1/files/write", response_model=FilePreviewOut)
+    async def write_workspace_file(
+        request: Request, body: FileWriteIn, p: Annotated[Principal, Depends(authorize(Action.TOOL_EXECUTE))]
+    ) -> FilePreviewOut:
+        st = _state(request)
+        try:
+            path = await asyncio.to_thread(
+                documents.write_workspace_file, st.settings.workspace_dir, body.path, body.text
+            )
+        except (ValueError, OSError) as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "this file cannot be saved") from e
+        kind, text = await asyncio.to_thread(documents.read_preview, path)
+        rel = str(path.relative_to(st.settings.workspace_dir.resolve())).replace("\\", "/")
+        await _audit(st, p.id, Action.TOOL_EXECUTE, "file:write", PolicyDecisionKind.ALLOW, "ok", f"save {path.suffix}")
+        return FilePreviewOut(path=rel, location=str(path), name=path.name, kind=kind, text=text)
+
+    @app.post("/v1/files/import", response_model=FilePreviewOut)
+    async def import_owner_file(
+        request: Request, body: FileImportIn, p: Annotated[Principal, Depends(authorize(Action.TOOL_EXECUTE))]
+    ) -> FilePreviewOut:
+        import base64
+
+        st = _state(request)
+        try:
+            raw = base64.b64decode(body.data_base64, validate=True)
+            path = await asyncio.to_thread(documents.import_owner_file, st.settings.workspace_dir, body.name, raw)
+        except (ValueError, OSError) as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "this file cannot be attached") from e
+        kind, text = await asyncio.to_thread(documents.read_preview, path)
+        rel = str(path.relative_to(st.settings.workspace_dir.resolve())).replace("\\", "/")
+        await _audit(st, p.id, Action.TOOL_EXECUTE, "file:import", PolicyDecisionKind.ALLOW, "ok", f"import {path.suffix}")
+        return FilePreviewOut(path=rel, location=str(path), name=path.name, kind=kind, text=text)
+
+    @app.post("/v1/files/run", response_model=FileRunOut)
+    async def run_workspace_file(
+        request: Request, body: FileIn, p: Annotated[Principal, Depends(authorize(Action.TOOL_EXECUTE))]
+    ) -> FileRunOut:
+        from void.control.scripts import ScriptError, run_file
+
+        st = _state(request)
+        path = _workspace_file(st, body.path)
+        try:
+            result = await asyncio.to_thread(run_file, st.settings.workspace_dir, path)
+        except ScriptError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
+        await _audit(st, p.id, Action.TOOL_EXECUTE, "file:run", PolicyDecisionKind.ALLOW, "ok", f"run {path.suffix}")
+        return FileRunOut(
+            ok=bool(result["ok"]),
+            code=int(result["code"]),
+            stdout=str(result["stdout"]),
+            stderr=str(result["stderr"]),
+            name=str(result["name"]),
+        )
+
+    @app.post("/v1/files/mkdir", response_model=FileRevealOut)
+    async def make_workspace_folder(
+        request: Request, body: FileIn, p: Annotated[Principal, Depends(authorize(Action.TOOL_EXECUTE))]
+    ) -> FileRevealOut:
+        st = _state(request)
+        try:
+            path = await asyncio.to_thread(documents.make_workspace_folder, st.settings.workspace_dir, body.path)
+        except (ValueError, OSError) as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "this folder cannot be created") from e
+        await _audit(st, p.id, Action.TOOL_EXECUTE, "file:mkdir", PolicyDecisionKind.ALLOW, "ok", "create folder")
+        return FileRevealOut(revealed=True, location=str(path))
+
     @app.post("/v1/files/open", response_model=FileOpenOut)
     async def open_workspace_file(
         request: Request, body: FileIn, p: Annotated[Principal, Depends(authorize(Action.TOOL_EXECUTE))]
@@ -1400,6 +1505,102 @@ def _routes(app: FastAPI) -> None:
         if path.suffix.lower() != ".png":
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "only VOID's PNG images can be shown")
         return ImageOut(data_url=await asyncio.to_thread(_preview_image, path))
+
+    @app.get("/v1/access/apps")
+    async def list_access_apps(
+        request: Request,
+        p: Annotated[Principal, Depends(authorize(Action.APPROVAL_READ))],
+    ) -> dict[str, object]:
+        """Installed Start-menu apps with grant status — Permissions tab."""
+        from void.control import access as access_ctl
+
+        _ = p
+        _ = request
+        return await asyncio.to_thread(access_ctl.list_installed_with_access)
+
+    @app.get("/v1/access/grants")
+    async def list_access_grants(
+        request: Request,
+        p: Annotated[Principal, Depends(authorize(Action.APPROVAL_READ))],
+    ) -> list[dict[str, object]]:
+        from void.control import access as access_ctl
+
+        _ = p
+        _ = request
+        return access_ctl.list_grants()  # type: ignore[return-value]
+
+    @app.patch("/v1/access/policy")
+    async def patch_access_policy(
+        request: Request,
+        body: dict[str, object],
+        p: Annotated[Principal, Depends(authorize(Action.APPROVAL_DECIDE))],
+    ) -> dict[str, object]:
+        from void.control import access as access_ctl
+
+        st = _state(request)
+        kwargs: dict[str, bool] = {}
+        for key in ("require_grant", "focus_only_when_asked", "never_interrupt_fullscreen"):
+            if key in body:
+                kwargs[key] = bool(body[key])
+        pol = access_ctl.set_policy(**kwargs) if kwargs else access_ctl.policy()
+        await _audit(
+            st,
+            p.id,
+            Action.APPROVAL_DECIDE,
+            "access:policy",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"updated access policy {pol}",
+        )
+        return pol
+
+    @app.post("/v1/access/grants")
+    async def create_access_grant(
+        request: Request,
+        body: dict[str, object],
+        p: Annotated[Principal, Depends(authorize(Action.APPROVAL_DECIDE))],
+    ) -> dict[str, object]:
+        from void.control import access as access_ctl
+
+        st = _state(request)
+        app_name = str(body.get("app") or "").strip()
+        if not app_name:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "app required")
+        forever = body.get("forever", True) is not False
+        granted = access_ctl.grant(app_name, forever=bool(forever))
+        await _audit(
+            st,
+            p.id,
+            Action.APPROVAL_DECIDE,
+            f"access:{granted['app']}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"granted forever access to {granted['app']}" if forever else f"granted access to {granted['app']}",
+        )
+        return granted
+
+    @app.delete("/v1/access/grants/{app_name}")
+    async def delete_access_grant(
+        request: Request,
+        app_name: str,
+        p: Annotated[Principal, Depends(authorize(Action.APPROVAL_DECIDE))],
+    ) -> dict[str, object]:
+        from void.control import access as access_ctl
+
+        st = _state(request)
+        ok = access_ctl.revoke(app_name)
+        if not ok:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "grant not found")
+        await _audit(
+            st,
+            p.id,
+            Action.APPROVAL_DECIDE,
+            f"access:{app_name}",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"revoked access to {app_name}",
+        )
+        return {"revoked": True, "app": app_name}
 
     @app.get("/v1/approvals", response_model=list[Approval])
     async def list_approvals(
@@ -1633,13 +1834,25 @@ def _routes(app: FastAPI) -> None:
     @app.post("/v1/voice/profile/{step}", response_model=VoiceStatusOut)
     async def voice_profile_learn(
         request: Request,
-        step: Literal["owner", "own"],
+        step: Literal["owner", "commands", "own", "stoptest", "finish"],
         p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))],
     ) -> VoiceStatusOut:
-        """Voice setup: first the owner reads aloud, then V.O.I.D. talks and hears itself."""
+        """Voice test: the owner reads aloud, says the orders, V.O.I.D. hears itself, then the owner talks over it.
+
+        `finish` is the Done button: it ends the read in progress once enough was heard.
+        """
         st = _state(request)
+        if step == "finish":
+            st.voice.finish_step()
+            return VoiceStatusOut(**st.voice.status())
+        steps = {
+            "owner": st.voice.learn_owner,
+            "commands": st.voice.learn_commands,
+            "own": st.voice.learn_own,
+            "stoptest": st.voice.stop_test,
+        }
         try:
-            done = await (st.voice.learn_owner() if step == "owner" else st.voice.learn_own())
+            done = await steps[step]()
         except (VoiceMuted, VoiceBusy) as e:
             raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
         except VoiceError as e:
@@ -2899,20 +3112,27 @@ def _routes(app: FastAPI) -> None:
         # After 20s, open anyway so a slow disk or Ollama update cannot trap the owner.
         gate = st.settings.default_model
         blocking = gate in st.warming_models and gate not in st.ready_models
-        warming = [gate.removeprefix("ollama/")] if blocking else []
+        warming_ids = {m.removeprefix("ollama/") for m in st.warming_models}
+        rt = st.runtime
+        if isinstance(rt, AssistantRuntime):
+            warming_ids |= {m.removeprefix("ollama/") for m in rt.loading_models}
+        warming = sorted(warming_ids)
         waited = time.monotonic() - st.boot_started_at if st.boot_started_at else 0.0
         # Soft-open quickly so an Ollama update / slow USB disk cannot trap the owner.
         soft = blocking and waited >= 8.0
         chat = not blocking
         ready = chat or soft
-        if chat and speech:
+        shown = " and ".join(warming)
+        if warming and chat:
+            detail = f"Loading {shown}"
+        elif chat and speech:
             detail = "Ready"
         elif chat:
             detail = "Ready · speech still warming"
         elif soft:
-            detail = f"Still loading {' and '.join(warming) or 'models'} — opened early"
+            detail = f"Still loading {shown or 'models'} — opened early"
         elif warming:
-            detail = f"Loading {' and '.join(warming)}"
+            detail = f"Loading {shown}"
         else:
             detail = "Loading models"
         return ReadyOut(ready=ready, chat=chat, speech=speech, warming=warming, detail=detail)
@@ -3206,16 +3426,18 @@ async def _project_lifecycle(
 
 
 class BodyLimitMiddleware:
-    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+    def __init__(self, app: ASGIApp, max_bytes: int, import_max: int = 12_000_000) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.import_max = import_max
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        limit = self.import_max if scope.get("path") == "/v1/files/import" else self.max_bytes
         declared = dict(scope.get("headers") or []).get(b"content-length")
-        if declared is not None and (not declared.isdigit() or int(declared) > self.max_bytes):
+        if declared is not None and (not declared.isdigit() or int(declared) > limit):
             await JSONResponse({"detail": "request body too large"}, status_code=413)(scope, receive, send)
             return
         seen = 0
@@ -3225,7 +3447,7 @@ class BodyLimitMiddleware:
             msg = await receive()
             if msg["type"] == "http.request":
                 seen += len(msg.get("body", b""))
-                if seen > self.max_bytes:
+                if seen > limit:
                     raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "request body too large")
             return msg
 

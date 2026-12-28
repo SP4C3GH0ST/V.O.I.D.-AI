@@ -12,6 +12,9 @@ describe("visual mapping", () => {
     expect(stopped.timeScale).toBeLessThan(0.1);
     expect(visualTarget("error", "cyan", 1).colorA[0]).toBeGreaterThan(visualTarget("error", "cyan", 1).colorA[2]);
     expect(visualTarget("idle", "amber", 1).hot).not.toEqual(idle.hot);
+    expect(visualTarget("idle", "cyan", 1).hot[2]).toBeGreaterThan(visualTarget("idle", "cyan", 1).hot[0]);
+    expect(visualTarget("idle", "red", 1).hot[0]).toBeGreaterThan(visualTarget("idle", "red", 1).hot[2]);
+    expect(visualTarget("idle", "green", 1).hot[1]).toBeGreaterThan(visualTarget("idle", "green", 1).hot[0]);
     expect(visualTarget("idle", "cyan", 0.2).brightness).toBeLessThan(idle.brightness);
   });
 

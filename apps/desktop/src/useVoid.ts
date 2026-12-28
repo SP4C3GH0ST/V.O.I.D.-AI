@@ -67,16 +67,16 @@ export function useVoid(): VoidState {
     return () => clearInterval(timer);
   }, [refresh]);
 
-  // Poll faster while models are still loading so the gate lifts as soon as they are ready.
+  // Poll faster while models are still loading so the banner lists every model that is actually warming.
   useEffect(() => {
-    if (ready?.ready) return;
+    const idle = Boolean(ready?.ready) && (ready?.warming?.length ?? 0) === 0;
     const timer = setInterval(() => {
       void window.void.ready().then((r) => {
         if (r.ok) setReady(r.value);
       });
-    }, READY_MS);
+    }, idle ? 1000 : READY_MS);
     return () => clearInterval(timer);
-  }, [ready?.ready]);
+  }, [ready?.ready, ready?.warming?.length]);
 
   useEffect(() => {
     const clock = setInterval(() => setNow(Date.now()), CLOCK_MS);

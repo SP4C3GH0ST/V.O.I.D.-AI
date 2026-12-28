@@ -1,4 +1,4 @@
-import { ArrowUp, Brain, Gauge, Mic, Square, Volume2, VolumeX, Zap } from "lucide-react";
+import { ArrowUp, Brain, Gauge, Mic, Paperclip, Square, Volume2, VolumeX, X, Zap } from "lucide-react";
 import { useLayoutEffect, type KeyboardEvent, type RefObject } from "react";
 import { MAX_MESSAGE_CHARS } from "../../electron/bridge";
 import { ModelPick } from "./ModelPick";
@@ -27,6 +27,9 @@ interface Props {
   onMicToggle: () => void;
   onMuteToggle: () => void;
   onStopSpeaking: () => void;
+  attachments: readonly { path: string; name: string }[];
+  onAttach: () => void;
+  onDetach: (path: string) => void;
 }
 
 export function Composer(p: Props) {
@@ -67,7 +70,22 @@ export function Composer(p: Props) {
         maxLength={MAX_MESSAGE_CHARS}
         rows={1}
       />
+      {p.attachments.length > 0 && (
+        <div className="composer-files">
+          {p.attachments.map((file) => (
+            <span key={file.path} className="composer-file">
+              {file.name}
+              <button type="button" className="icon-btn" aria-label={`Remove ${file.name}`} onClick={() => p.onDetach(file.path)}>
+                <X size={12} aria-hidden />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       <div className="composer-bar">
+        <button type="button" className="icon-btn" aria-label="Add file" title="Add a file of any format" onClick={p.onAttach}>
+          <Paperclip size={16} aria-hidden />
+        </button>
         <ModelPick models={p.models} value={p.model} onChange={p.setModel} />
         <fieldset className="modes">
           <legend className="sr-only">Reply mode</legend>
@@ -120,7 +138,7 @@ export function Composer(p: Props) {
             <Square size={14} fill="currentColor" aria-hidden />
           </button>
         ) : (
-          <button type="submit" className="send" aria-label="Send" title="Send (Enter)" disabled={!p.draft.trim() || p.busy}>
+          <button type="submit" className="send" aria-label="Send" title="Send (Enter)" disabled={(!p.draft.trim() && p.attachments.length === 0) || p.busy}>
             <ArrowUp size={18} aria-hidden />
           </button>
         )}

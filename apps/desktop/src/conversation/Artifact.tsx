@@ -22,12 +22,12 @@ export function OpenButton({ path }: { path: string }) {
       <button type="button" className="ghost small" disabled={busy} onClick={open}>
         {busy ? "Opening\u2026" : "Open"}
       </button>
-      {!perms.autoOpenFiles && (
+      {!perms.autoOpenFiles && /\.(xlsx|docx)$/i.test(path) && (
         <button
           type="button"
           className="ghost small"
           disabled={busy}
-          title="Open this file and remember for next time"
+          title="Open Office files automatically next time"
           onClick={() => {
             grantPermission("autoOpenFiles");
             open();
@@ -129,11 +129,6 @@ export function ArtifactCard({
           </p>
         )}
       </div>
-      {wantPreview && inline?.text && (
-        <pre className="artifact-inline" data-testid="artifact-inline">
-          {inline.text.length > 8_000 ? `${inline.text.slice(0, 8_000)}\n\n… (truncated — use Expand)` : inline.text}
-        </pre>
-      )}
       {preview && <ArtifactPreview path={path} onClose={() => setPreview(false)} />}
     </>
   );
@@ -156,6 +151,82 @@ function RevealButton({ path }: { path: string }) {
       <FolderOpen size={14} aria-hidden />
       {note ? note : "Folder"}
     </button>
+  );
+}
+
+/** Live render inside the Artifacts stage — HTML runs in a sandbox, docs stay formatted. */
+export function ArtifactView({
+  path,
+  name,
+  onOpenCode,
+}: {
+  path: string;
+  name?: string;
+  onOpenCode?: (path: string) => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const [body, setBody] = useState<FilePreviewOut | null>(null);
+  const label = name || path.split(/[/\\]/).pop() || path;
+  const isHtml = /\.html?$/i.test(label);
+
+  useEffect(() => {
+    let current = true;
+    void window.void.previewFile(path).then((r) => {
+      if (!current) return;
+      if (r.ok) setBody(r.value);
+      else setError(r.error);
+    });
+    return () => {
+      current = false;
+    };
+  }, [path]);
+
+  return (
+    <div className="artifact-stage" data-testid="artifact-stage">
+      <header className="artifact-head">
+        <div>
+          <h2>{body?.name ?? label}</h2>
+        </div>
+        <div className="file-actions">
+          {onOpenCode && (
+            <button type="button" className="ghost small" onClick={() => onOpenCode(path)}>
+              Open in Code
+            </button>
+          )}
+          <OpenButton path={path} />
+          <RevealButton path={path} />
+        </div>
+      </header>
+      <div className="artifact-body">
+        {error && <p className="muted">{error}</p>}
+        {!error && !body && <p className="muted">Loading…</p>}
+        {isHtml && body?.text && (
+          <iframe
+            title={label}
+            sandbox="allow-scripts"
+            src={`void-artifact://preview/?path=${encodeURIComponent(path)}`}
+          />
+        )}
+        {body?.kind === "image" && body.data_url && <img src={body.data_url} alt={body.name} />}
+        {!isHtml && body?.text && /\.(md|docx|pptx|xlsx|csv)$/i.test(label) && (
+          <div className="artifact-doc">
+            {body.text.split(/\n{2,}/).map((block, i) =>
+              block.startsWith("## ") || block.startsWith("Slide ") ? (
+                <h2 key={i}>{block.replace(/^##\s*/, "")}</h2>
+              ) : (
+                <p key={i}>{block}</p>
+              ),
+            )}
+          </div>
+        )}
+        {!isHtml && body?.text && !/\.(md|docx|pptx|xlsx|csv)$/i.test(label) && (
+          <pre className="artifact-text">{body.text}</pre>
+        )}
+        {body && !body.text && body.kind !== "image" && !isHtml && (
+          <p className="muted">Preview is not available for this type. Open it or show it in your folder.</p>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -204,9 +275,16 @@ function ArtifactPreview({ path, onClose }: { path: string; onClose: () => void 
           {error && <p className="muted">{error}</p>}
           {!error && !body && <p className="muted">Loading…</p>}
           {body?.kind === "image" && body.data_url && <img src={body.data_url} alt={body.name} />}
-          {(body?.kind === "text" || body?.kind === "table" || body?.kind === "office") && body.text != null && (
-            <pre className="artifact-text">{body.text}</pre>
+          {/\.html?$/i.test(path) && body?.text && (
+            <iframe
+              title={body.name}
+              sandbox="allow-scripts"
+              src={`void-artifact://preview/?path=${encodeURIComponent(path)}`}
+            />
           )}
+          {!/\.html?$/i.test(path) &&
+            (body?.kind === "text" || body?.kind === "table" || body?.kind === "office") &&
+            body.text != null && <pre className="artifact-text">{body.text}</pre>}
           {body && !body.text && body.kind !== "image" && (
             <p className="muted">Preview is not available for this type. Open it or show it in your folder.</p>
           )}

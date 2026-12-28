@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { VoidEvent } from "@void/contracts";
-import { activeRunId, addEvents, foldMessages, removeConversation, toMarkdown, type EventStore } from "./chat";
+import { activeRunId, addEvents, chatListChanged, collapseFileSteps, foldMessages, removeConversation, toMarkdown, type EventStore } from "./chat";
 import { replyOutcome } from "./conversation/useTalk";
 
 const CONV = "11111111-1111-1111-1111-111111111111";
@@ -116,6 +116,30 @@ describe("tool steps", () => {
     expect(steps([started, failed])?.[0]?.state).toBe("failed");
   });
 
+  it("keeps one worker-log line when the same page is rewritten", () => {
+    const file = { name: "index (6).html", path: "notes/index (6).html", location: "C:\\w\\notes\\index (6).html" };
+    const firstStart = ev(4, "tool.started", { call_id: "a", tool: "create_note", label: "Writing a note" });
+    const firstDone = ev(5, "tool.executed", {
+      call_id: "a",
+      tool: "create_note",
+      verified: true,
+      summary: "index (6).html: created (1308 words)",
+      detail: { file },
+    });
+    const secondStart = ev(6, "tool.started", { call_id: "b", tool: "create_note", label: "Designing the page" });
+    const secondDone = ev(7, "tool.executed", {
+      call_id: "b",
+      tool: "create_note",
+      verified: true,
+      summary: "index (6).html: created (2400 words)",
+      detail: { file },
+    });
+    const folded = steps([firstStart, firstDone, secondStart, secondDone]);
+    expect(folded).toHaveLength(1);
+    expect(folded?.[0]?.summary).toBe("index (6).html: created (2400 words)");
+    expect(collapseFileSteps(folded ?? [])).toHaveLength(1);
+  });
+
   it("links https sources only", () => {
     const sources = [{ title: "ok", url: "https://a.example" }, { title: "bad", url: "javascript:alert(1)" }];
     const done = ev(5, "tool.executed", { call_id: "c", tool: "x", verified: true, summary: "", detail: { sources } });
@@ -130,5 +154,12 @@ describe("voice conversation", () => {
     expect(replyOutcome(done, "other")).toBeNull();
     expect(replyOutcome(ev(4, "model.stream.delta", { delta: "He" }), CONV)).toBeNull();
     expect(replyOutcome(ev(7, "run.state.changed", { status: "failed" }), CONV)).toBe("ended");
+  });
+
+  it("reloads the chat list when the orb starts or finishes a turn", () => {
+    expect(chatListChanged(ev(1, "conversation.user_submitted", { text: "hello" }))).toBe(true);
+    expect(chatListChanged(ev(6, "model.stream.completed", { text: "Hello" }))).toBe(true);
+    expect(chatListChanged(ev(4, "model.stream.delta", { delta: "He" }))).toBe(false);
+    expect(chatListChanged({ ...ev(1, "conversation.user_submitted", { text: "hello" }), conversation_id: null })).toBe(false);
   });
 });

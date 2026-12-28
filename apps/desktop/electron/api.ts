@@ -5,6 +5,8 @@ import type { BridgeResult, ConnectionState } from "./bridge";
 const REQUEST_TIMEOUT_MS = 15_000;
 /** A hands-free turn holds its request while the owner speaks (60 s at most) and is transcribed. */
 export const VOICE_TURN_TIMEOUT_MS = 120_000;
+/** A voice-test read is never cut short; the API gives up after four minutes. */
+export const VOICE_SETUP_TIMEOUT_MS = 300_000;
 const MAX_BACKOFF_MS = 10_000;
 
 /** HTTP client for the local API. Lives only in the main process, which is the only holder of the token. */

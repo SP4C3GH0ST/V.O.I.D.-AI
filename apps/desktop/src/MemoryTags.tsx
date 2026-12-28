@@ -54,7 +54,8 @@ export function MemoryTags({ state }: { state: VoidState }) {
   return (
     <section className="memory-tags" aria-live="polite" aria-label="Memory updates">
       {tags.map((t) => (
-        <div key={t.id} className={`memory-tag cat-${t.category}`} role="status">
+        <div key={t.id} className={`memory-tag memory-hud cat-${t.category}`} role="status">
+          <span className="memory-tag-hud">VOID // MEM</span>
           <span className="memory-tag-label">{t.label}</span>
           {t.preview ? <span className="memory-tag-preview">{t.preview}</span> : null}
         </div>

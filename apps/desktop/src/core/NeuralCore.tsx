@@ -9,7 +9,7 @@ import type { ActiveRun, CoreStatus } from "./state";
 import { QualityGovernor, runSeed, satelliteColor, summarizeFrames, visualTarget, type FrameStats, type VisualTarget } from "./visual";
 
 export interface CoreSettings {
-  palette: "cyan" | "amber";
+  palette: import("../settings").Palette;
   intensity: number;
   fps: 30 | 60;
   reducedMotion: boolean;
@@ -27,10 +27,10 @@ export interface BrainView {
   redraw: () => void;
 }
 
-/** Maximized — original close-up framing. */
-export const HOME_VIEW = { yaw: -1.0, pitch: 0.2, zoom: 1 } as const;
+/** Maximized — close-up framing, a little farther back than the tight crop. */
+export const HOME_VIEW = { yaw: -1.0, pitch: 0.2, zoom: 1.0 } as const;
 /** Minimized tile — whole brain fits, slightly closer than the old pullback. */
-export const HOME_VIEW_FIT = { yaw: -0.35, pitch: 0.08, zoom: 0.92 } as const;
+export const HOME_VIEW_FIT = { yaw: -0.35, pitch: 0.08, zoom: 0.82 } as const;
 
 export function newBrainView(): BrainView {
   return { ...HOME_VIEW, held: false, resumeAt: 0, redraw: () => undefined };
@@ -71,7 +71,7 @@ export function NeuralCore(props: CoreProps) {
         className="core-canvas"
         frameloop="demand"
         dpr={fit ? [1, 1.5] : [1, 2]}
-        camera={{ position: [0, 0, fit ? 5.5 : 4.1], fov: fit ? 42 : 36 }}
+        camera={{ position: [0, 0, fit ? 5.85 : 4.15], fov: fit ? 44 : 35 }}
         gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
         onCreated={({ gl }) => {
           gl.setClearColor(0x000000, 0);
@@ -93,7 +93,15 @@ interface Pulse extends Signal {
 }
 
 function Scene({ status, runs, settings, fixture, subscribe, view, selected, labels, compact = false, fit = false, onStats }: CoreProps) {
-  const { invalidate } = useThree();
+  const { invalidate, camera } = useThree();
+  useEffect(() => {
+    camera.position.set(0, 0, fit ? 5.85 : 4.15);
+    if ("fov" in camera) {
+      (camera as THREE.PerspectiveCamera).fov = fit ? 44 : 35;
+      (camera as THREE.PerspectiveCamera).updateProjectionMatrix();
+    }
+    invalidate();
+  }, [camera, fit, invalidate]);
   const brain = getBrain(compact);
   const busy = status === "executing" || status === "planning";
   const fps = settings.lowPower && busy ? 30 : settings.fps;

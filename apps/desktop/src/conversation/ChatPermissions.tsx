@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 const KEY = "void.chat.permissions.v1";
 
 export interface ChatPermissions {
-  /** Newly created files may be opened in the native app without asking again. */
+  /** Newly created Office files (.xlsx/.docx) may open in the native app without asking again. Code/notes never auto-open. */
   autoOpenFiles: boolean;
   /** Remember project / agent / workflow actions after Allow once. */
   rememberProjectActions: boolean;
