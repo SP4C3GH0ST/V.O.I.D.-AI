@@ -10,8 +10,8 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import time
-import winreg
 from pathlib import Path
 
 from docx import Document
@@ -20,6 +20,9 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from void.control.windows import launch_notepad, list_visible_windows
+
+if sys.platform == "win32":
+    import winreg
 
 Cell = str | int | float | bool | None
 

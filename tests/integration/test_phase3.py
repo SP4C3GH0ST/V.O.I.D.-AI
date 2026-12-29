@@ -4,6 +4,7 @@ T17 approvals, voice mute, and a real local SAPI -> faster-whisper voice round t
 
 import asyncio
 import json
+import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,6 +26,8 @@ from void.voice.asr import asr_available, transcribe_wav
 from void.voice.tts import speak_to_wav
 
 pytestmark = pytest.mark.integration
+# GitHub runs this folder on Linux; these four drive the real Windows desktop and voice.
+windows_desktop = pytest.mark.skipif(sys.platform != "win32", reason="needs a Windows desktop")
 
 NOTEPAD: dict[str, Any] = {
     "tool": "windows.open_notepad",
@@ -66,6 +69,7 @@ async def _approved(api: Api, payload: dict[str, Any]) -> str:
     return approval_id
 
 
+@windows_desktop
 async def test_t04_notepad_writes_and_verifies(api: Api) -> None:
     preview = await _preview(api, NOTEPAD)
     approval_id = str(preview["approval"]["id"])
@@ -117,6 +121,7 @@ async def test_spreadsheet_write_and_verify(api: Api) -> None:
     assert outcome["verified"] is True and outcome["detail"]["rows"] == 2 and outcome["detail"]["bytes"] > 0
 
 
+@windows_desktop
 async def test_screenshot_needs_approval_and_verifies(api: Api) -> None:
     payload = {"tool": "windows.screenshot", "args": {"path": "shots/screen.png"}}
     preview = await _preview(api, payload)
@@ -132,6 +137,7 @@ async def test_screenshot_needs_approval_and_verifies(api: Api) -> None:
     )  # metadata only, never the image
 
 
+@windows_desktop
 async def test_r0_tools_run_without_approval(api: Api) -> None:
     r = await _execute(api, {"tool": "windows.list_windows", "args": {}})
     assert r.status_code == 200, r.text
@@ -171,6 +177,7 @@ async def test_voice_status_and_mute(api: Api) -> None:
     assert unmuted.json()["muted"] is False
 
 
+@windows_desktop
 @pytest.mark.skipif(not asr_available(), reason="faster-whisper/sounddevice not installed")
 def test_voice_round_trip_sapi_to_whisper(tmp_path: Path) -> None:
     wav = tmp_path / "speech.wav"

@@ -10,12 +10,14 @@ import os
 import re
 import sys
 import time
-import winreg
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import psutil
+
+if sys.platform == "win32":
+    import winreg
 
 _ROOT = Path(__file__).resolve().parents[2]
 # Local models are V.O.I.D.'s own work, and the compositor draws everyone's windows.
