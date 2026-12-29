@@ -51,12 +51,15 @@ export function ArtifactCard({
   location,
   name,
   expanded = false,
+  onExpand,
 }: {
   path: string;
   location?: string;
   name?: string;
   /** When true, load an inline preview under the card (opt-in; never auto-opens the file). */
   expanded?: boolean;
+  /** Lets a page own the preview, so it stays open when this card moves between lists. */
+  onExpand?: (path: string) => void;
 }) {
   const label = name || path.split(/[/\\]/).pop() || path;
   const [preview, setPreview] = useState(false);
@@ -108,7 +111,7 @@ export function ArtifactCard({
           </button>
         </div>
         <div className="file-actions">
-          <button type="button" className="ghost small" onClick={() => setPreview(true)}>
+          <button type="button" className="ghost small" onClick={() => (onExpand ? onExpand(path) : setPreview(true))}>
             Expand
           </button>
           <OpenButton path={path} />
@@ -230,7 +233,7 @@ export function ArtifactView({
   );
 }
 
-function ArtifactPreview({ path, onClose }: { path: string; onClose: () => void }) {
+export function ArtifactPreview({ path, onClose }: { path: string; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [body, setBody] = useState<FilePreviewOut | null>(null);
 

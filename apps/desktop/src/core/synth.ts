@@ -14,8 +14,8 @@ export function personaMaterial(): THREE.MeshPhysicalMaterial {
     emissive: new THREE.Color(0x0a0904),
     emissiveIntensity: 0.15,
   });
-  m.morphTargets = true;
-  m.morphNormals = true;
+  // Older three.js flags that its types no longer declare. Set exactly as before.
+  Object.assign(m, { morphTargets: true, morphNormals: true });
 
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader

@@ -1,6 +1,6 @@
 import type { ProjectPlan, ProjectRunRecord, ProjectSchedule } from "@void/contracts";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArtifactCard } from "../conversation/Artifact";
+import { ArtifactCard, ArtifactPreview } from "../conversation/Artifact";
 import type { VoidState } from "../useVoid";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -22,7 +22,7 @@ const SAVE_FOR: Record<Depth, SaveKind[]> = {
   brief: ["note", "docx"],
   medium: ["note", "docx", "sheet"],
   deep: ["note", "docx", "sheet", "ppt"],
-  full: ["artifact"],
+  full: ["artifact", "note", "docx", "sheet", "ppt"],
   thesis: ["artifact", "note", "docx", "sheet", "ppt"],
 };
 
@@ -55,6 +55,7 @@ export function Projects({ state }: { state: VoidState }) {
   const [minute, setMinute] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     const [p, r] = await Promise.all([window.void.listProjects(), window.void.listProjectRuns()]);
@@ -319,7 +320,6 @@ export function Projects({ state }: { state: VoidState }) {
                     role="radio"
                     className={depth === item.id ? "task-pick on" : "task-pick"}
                     aria-checked={depth === item.id}
-                    aria-pressed={depth === item.id}
                     disabled={blocked}
                     title={blocked ? "Thesis needs online research" : item.hint}
                     onClick={() => pickDepth(item.id)}
@@ -451,6 +451,7 @@ export function Projects({ state }: { state: VoidState }) {
                 name={byProject.get(r.project_id)?.name ?? r.id.slice(0, 8)}
                 onApprove={approveNode}
                 onCancel={cancelRun}
+                onExpand={setPreviewPath}
               />
             ))}
           </div>
@@ -534,7 +535,7 @@ export function Projects({ state }: { state: VoidState }) {
                         ))}
                       </ol>
                       {last && !LIVE.has(last.status) ? (
-                        <RunCard run={last} name={p.name} onApprove={approveNode} onCancel={cancelRun} />
+                        <RunCard run={last} name={p.name} onApprove={approveNode} onCancel={cancelRun} onExpand={setPreviewPath} />
                       ) : null}
                     </>
                   ) : null}
@@ -544,6 +545,7 @@ export function Projects({ state }: { state: VoidState }) {
           </div>
         )}
       </section>
+      {previewPath ? <ArtifactPreview key={previewPath} path={previewPath} onClose={() => setPreviewPath(null)} /> : null}
     </div>
   );
 }
@@ -553,11 +555,13 @@ function RunCard({
   name,
   onApprove,
   onCancel,
+  onExpand,
 }: {
   run: ProjectRunRecord;
   name: string;
   onApprove: (runId: string, nodeId: string, approve: boolean) => Promise<void>;
   onCancel: (runId: string) => Promise<void>;
+  onExpand: (path: string) => void;
 }) {
   return (
     <article className="run-card">
@@ -592,7 +596,7 @@ function RunCard({
           <p className="muted">Artifacts: {(run.artifacts ?? []).join(", ")}</p>
           <div className="artifact-stack">
             {(run.artifacts ?? []).map((a) => (
-              <ArtifactCard key={a} path={a} name={a.split(/[/\\]/).pop()} expanded />
+              <ArtifactCard key={a} path={a} name={a.split(/[/\\]/).pop()} expanded onExpand={onExpand} />
             ))}
           </div>
         </>

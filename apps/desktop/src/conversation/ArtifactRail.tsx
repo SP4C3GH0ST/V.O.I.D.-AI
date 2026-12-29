@@ -59,6 +59,8 @@ export function ArtifactRail({
             <button
               key={s.file!.path}
               type="button"
+              role="tab"
+              aria-selected={s.file!.path === current?.file?.path}
               className={s.file!.path === current?.file?.path ? "on" : ""}
               onClick={() => setActive(s.file!.path)}
             >

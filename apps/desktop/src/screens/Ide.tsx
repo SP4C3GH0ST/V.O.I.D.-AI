@@ -350,7 +350,7 @@ export function Ide({
           </aside>
         )}
         <div className="ide-editor">
-          <div className="ide-tabs" role="tablist">
+          <div className="ide-tabs" role="group" aria-label="Open files">
             {tabs.map((tab) => (
               <div key={tab.id} className={`ide-tab${tab.id === activeId ? " on" : ""}`}>
                 <button type="button" onClick={() => setActiveId(tab.id)}>

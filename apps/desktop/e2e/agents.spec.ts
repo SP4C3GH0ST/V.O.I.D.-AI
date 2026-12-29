@@ -21,8 +21,8 @@ test.afterAll(async () => {
 
 test("Tasks page creates work without a specialists factory", async () => {
   const { page } = main;
-  await page.getByRole("button", { name: "Tasks" }).click();
-  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Tasks", level: 1 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "New Task" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Specialists" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Create research trio" })).toHaveCount(0);
@@ -32,5 +32,5 @@ test("Tasks page creates work without a specialists factory", async () => {
 
   const result = await new AxeBuilder({ page }).setLegacyMode(true).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
   const blocking = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-  expect(blocking.map((v) => v.id), "accessibility violations on Tasks").toEqual([]);
+  expect(blocking.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(" ")} ${n.any[0]?.message ?? ""}`)), "accessibility violations on Tasks").toEqual([]);
 });

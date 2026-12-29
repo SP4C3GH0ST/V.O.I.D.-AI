@@ -21,12 +21,18 @@ test.afterAll(async () => {
 
 test("owner creates, activates, runs, and approves a durable project from the Projects screen", async () => {
   const { page } = main;
-  await page.getByRole("button", { name: "Tasks" }).click();
-  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Tasks", level: 1 })).toBeVisible();
 
   await expect(page.getByRole("heading", { name: "New Task" })).toBeVisible();
   await page.getByLabel("Project topic").fill("solar policy");
   await page.getByRole("radio", { name: "Full report" }).click();
+  const formats = page.getByRole("group", { name: "Save options" });
+  for (const name of ["Artifact", "Notepad", "Save as DOCX", "Spreadsheet", "PPT"]) {
+    await expect(formats.getByRole("button", { name })).toBeVisible();
+  }
+  await formats.getByRole("button", { name: "Notepad" }).click();
+  await shot(page, "new-task-full");
   await page.getByRole("button", { name: "Activate", exact: true }).click();
   await expect(page.getByText("Solar policy task").first()).toBeVisible();
 
@@ -40,6 +46,12 @@ test("owner creates, activates, runs, and approves a durable project from the Pr
   // Should complete with artifact and confirmed effects
   await expect(page.getByText(/Artifacts: projects\//)).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText(/artifact:confirmed/)).toBeVisible();
+  await expect(page.getByText(/Artifacts: .*write_artifact\.html/)).toBeVisible();
+  await expect(page.getByText(/Artifacts: .*write_note\.txt/)).toBeVisible();
+  await page.locator(".artifact-card", { hasText: "write_artifact.html" }).getByRole("button", { name: "Expand" }).click();
+  await expect(page.frameLocator(".artifact-modal iframe").getByRole("heading", { level: 1 })).toContainText("report");
+  await shot(page, "report-page");
+  await page.getByRole("button", { name: "Close preview" }).click();
 
   // A weekly schedule shows when it runs next, and can be turned off.
   await page.getByRole("button", { name: "Schedule weekly Solar policy task" }).click();
@@ -54,5 +66,5 @@ test("owner creates, activates, runs, and approves a durable project from the Pr
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
     .analyze();
   const blocking = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-  expect(blocking.map((v) => v.id), "accessibility violations on Projects").toEqual([]);
+  expect(blocking.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(" ")} ${n.any[0]?.message ?? ""}`)), "accessibility violations on Projects").toEqual([]);
 });

@@ -60,7 +60,7 @@ export function Approvals({ state }: { state: VoidState }) {
           </div>
         )}
         {items.length === 0 ? (
-          <p className="muted">No approvals yet. Previews from the Tools screen appear here. Pending writes also show in chat.</p>
+          <p className="muted">No approvals yet. Actions that need your approval appear here and in chat.</p>
         ) : (
           <table className="table">
             <thead>

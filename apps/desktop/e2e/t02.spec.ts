@@ -164,6 +164,16 @@ test("drafts, search, rename, pin and delete", async () => {
   await page.getByLabel("Chat title").fill("Marsupials");
   await page.keyboard.press("Enter");
   await expect(page.locator(".chat-head h1")).toHaveText("Marsupials");
+
+  // A double click renames in place, from the menu and from the chat title.
+  await page.locator(".conversation", { hasText: "Marsupials" }).dblclick();
+  await page.getByLabel("Chat title").fill("Wombats");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".chat-head h1")).toHaveText("Wombats");
+  await page.locator(".chat-head h1").dblclick();
+  await page.getByLabel("Chat title").fill("Marsupials");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".conversation", { hasText: "Marsupials" })).toHaveCount(1);
   await page.locator(".conversation-row", { hasText: "Marsupials" }).hover();
   await page.getByRole("button", { name: "Pin Marsupials", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Pinned" })).toBeVisible();
@@ -277,7 +287,8 @@ test("the brain fills the right half, turns, zooms, resets and explains its regi
   const view = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
   expect(box.x).toBeGreaterThan(view.w * 0.48);
   expect(box.y).toBeLessThan(view.h * 0.2);
-  expect((box.width * box.height) / (view.w * view.h)).toBeGreaterThan(0.3);
+  // Chats, conversation and brain share the width, so the tile takes about a sixth of the window.
+  expect((box.width * box.height) / (view.w * view.h)).toBeGreaterThan(0.15);
   await expect(page.locator(".home-main canvas")).toHaveCount(0);
 
   // Reduced motion, so that only the owner's input can change the picture.
@@ -303,7 +314,7 @@ test("the brain fills the right half, turns, zooms, resets and explains its regi
   await page.keyboard.press("ArrowRight");
   await expect.poll(at).not.toBe(home);
   await page.locator(".hub", { hasText: "Database" }).click();
-  await expect(page.locator(".hub-about")).toContainText("Postgres");
+  await expect(page.locator(".hub-detail")).toContainText("Postgres");
   await page.locator(".hub", { hasText: "Database" }).click();
   await page.getByRole("button", { name: "Settings" }).click();
   await page.locator("#motion").selectOption("full");
@@ -311,7 +322,7 @@ test("the brain fills the right half, turns, zooms, resets and explains its regi
 
 test("every screen renders and passes accessibility checks", async () => {
   const { page } = main;
-  for (const name of ["Home", "Projects", "Agents", "Tools", "Workflows", "Memory", "Activity", "Approvals", "Settings"]) {
+  for (const name of ["Home", "Tasks", "Memory", "Activity", "Approvals", "Permissions", "Settings"]) {
     const nav = page.getByRole("navigation", { name: "Screens" }).getByRole("button", { name: new RegExp(`^${name}\\b`) });
     await nav.click();
     await expect(nav).toHaveAttribute("aria-current", "page");
@@ -345,7 +356,7 @@ test("150% scaling at 1920x1080 keeps the layout usable", async () => {
     expect(await page.evaluate(() => devicePixelRatio)).toBe(1.5);
     await page.waitForTimeout(1200);
     await shot(page, "150pct-home");
-    for (const name of ["Agents", "Activity", "Settings"]) {
+    for (const name of ["Tasks", "Activity", "Settings"]) {
       await page.getByRole("button", { name, exact: true }).click();
       await page.waitForTimeout(300);
       await shot(page, `150pct-${name.toLowerCase()}`);

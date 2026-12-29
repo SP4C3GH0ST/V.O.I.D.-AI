@@ -46,6 +46,9 @@ export class TestApi {
         VOID_RUNTIME: this.runtime,
         VOID_API_PORT: String(this.port),
         VOID_DATA_DIR: this.dataDir,
+        VOID_PERSONAL_DIR: path.join(this.dataDir, "personal"),
+        // Never the owner's Downloads folder.
+        VOID_WORKSPACE_ROOT: path.join(this.dataDir, "workspace"),
         VOID_DB_NAME: "void_test",
         // Tests must not react to the owner's own notifications or games.
         VOID_COMPANION: "false",
@@ -113,7 +116,13 @@ export async function launchDesktop(api: TestApi, opts: { scale?: number } = {})
     args,
     env: { ...process.env, VOID_API_TOKEN: api.token, VOID_API_URL: api.url } as Record<string, string>,
   });
-  const page = await app.firstWindow();
+  await app.firstWindow();
+  // The ambient orb opens with the app, and either window can be first.
+  const isMain = (w: Page) => w.url().startsWith("file:") && !w.url().includes("#orb");
+  const deadline = Date.now() + 30_000;
+  while (!app.windows().some(isMain) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+  const page = app.windows().find(isMain);
+  if (!page) throw new Error("the main window did not open");
   // Playwright's input does not go through the OS, so the real mouse can be shut out: a stray click in these
   // visible windows would change what is being tested.
   await app.evaluate(({ app: electronApp, BrowserWindow }) => {
@@ -121,6 +130,8 @@ export async function launchDesktop(api: TestApi, opts: { scale?: number } = {})
     electronApp.on("browser-window-created", (_e, w) => w.setIgnoreMouseEvents(true));
   });
   await page.waitForSelector("[data-testid=core-stage]");
+  // Tests that need the orb open it themselves.
+  await page.evaluate(() => (window as unknown as { void: { setOrb(on: boolean): Promise<unknown> } }).void.setOrb(false));
   return { app, page };
 }
 

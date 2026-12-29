@@ -38,7 +38,7 @@ async function approvedViaApi(payload: unknown): Promise<string> {
 async function axe(page: Page, label: string): Promise<void> {
   const result = await new AxeBuilder({ page }).setLegacyMode(true).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
   const blocking = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-  expect(blocking.map((v) => v.id), `accessibility violations on ${label}`).toEqual([]);
+  expect(blocking.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`), `accessibility violations on ${label}`).toEqual([]);
 }
 
 test.beforeAll(async () => {
@@ -67,7 +67,7 @@ test("a pending approval puts the brain into its approval state", async () => {
 
 test("Tools is gone from the rail and everyday jobs stay in chat", async () => {
   const { page } = main;
-  await expect(page.getByRole("button", { name: "Tools" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Tools", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Home" }).click();
   await expect(page.getByRole("heading", { name: "What's on your mind?" })).toBeVisible();
   await shot(page, "1080p-tools");
@@ -110,8 +110,8 @@ test("an approved action can be revoked before it runs", async () => {
 test("Settings offer voice setup, low power and private notifications, and low power really switches", async () => {
   const { page } = main;
   await page.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByTestId("voice-setup")).toContainText("does not listen while it is talking");
-  await expect(page.getByRole("button", { name: /Start voice setup/ })).toBeVisible();
+  await expect(page.getByTestId("voice-setup")).toContainText("A four-part test");
+  await expect(page.getByRole("button", { name: /Start the voice test/ })).toBeVisible();
   // Other voices appear only after the owner has been taught.
   await expect(page.getByTestId("voice-others")).toHaveCount(0);
   const chip = page.locator(".topbar, header").getByText("Low power", { exact: true });

@@ -77,7 +77,8 @@ export function Activity({ state }: { state: VoidState }) {
       <header className="screen-head">
         <h1>Activity</h1>
         <p className="muted">The live event log, the audit trail, and a read-only list of open windows. Chat can list windows too.</p>
-        <div className="db-tabs" role="tablist" aria-label="Activity views">
+        <div className="db-tabs">
+          <div className="tab-group" role="tablist" aria-label="Activity views">
           {(["events", "audit", "windows"] as const).map((t) => (
             <button
               key={t}
@@ -91,6 +92,7 @@ export function Activity({ state }: { state: VoidState }) {
               {t === "events" ? "Events" : t === "audit" ? "Audit" : "Open windows"}
             </button>
           ))}
+          </div>
           <button
             className="ghost small"
             onClick={() => {

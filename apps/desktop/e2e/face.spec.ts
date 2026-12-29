@@ -34,7 +34,7 @@ test("the person replaces the brain only when chosen, and its mouth follows the 
   const stage = page.getByTestId("core-stage");
   const tile = page.locator(".brain-tile");
   await expect(stage).toHaveAttribute("data-display", "brain");
-  await page.getByRole("button", { name: "Show the person" }).click();
+  await page.getByRole("button", { name: "Show VOID Persona" }).click();
   await expect(stage).toHaveAttribute("data-display", "face");
   await expect(page.locator(".core-fallback")).toHaveCount(0);
   await page.waitForTimeout(2000);

@@ -462,10 +462,10 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
   }, [visible, workbench, artifactCount, maxed]);
   const workbenchSwitch = (
         <div className="workbench-switch" role="tablist" aria-label="Chat or Code">
-          <button type="button" className={workbench === "chat" ? "on" : ""} onClick={() => setModeView("chat")}>
+          <button type="button" role="tab" aria-selected={workbench === "chat"} className={workbench === "chat" ? "on" : ""} onClick={() => setModeView("chat")}>
             Chat
           </button>
-          <button type="button" className={workbench === "code" ? "on" : ""} onClick={() => setModeView("code")}>
+          <button type="button" role="tab" aria-selected={workbench === "code"} className={workbench === "code" ? "on" : ""} onClick={() => setModeView("code")}>
             Code
           </button>
         </div>

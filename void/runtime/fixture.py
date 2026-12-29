@@ -38,7 +38,7 @@ class FixtureRuntime:
         spoken: bool = False,
         research_model: str | None = None,
     ) -> AsyncIterator[Chunk]:
-        if model not in self._allowed:
+        if model != "auto" and model not in self._allowed:
             raise ModelNotAllowed(f"model {model!r} is not allowed in local_only mode")
         reply = f"{FIXTURE_PREFIX}echo: {text.split(STYLE)[0].rstrip()}"
         parts = reply.split(" ")
