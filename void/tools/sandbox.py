@@ -193,6 +193,9 @@ class SandboxRunner:
         (path / "tool").mkdir(parents=True)
         (path / "fixtures").mkdir(parents=True)
         (path / "out").mkdir(parents=True)
+        if os.name != "nt":
+            # Linux keeps the host's owner on a bind mount, so the container's own user could not write its report.
+            (path / "out").chmod(0o777)
         return path
 
     def _cleanup(self, run_id: str, workspace: Path | None) -> None:

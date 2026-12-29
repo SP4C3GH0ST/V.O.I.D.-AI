@@ -67,6 +67,8 @@ def _env() -> dict[str, str]:
         "PATH",
         "PROGRAMFILES",
         "PROGRAMFILES(X86)",
+        # Where PowerShell keeps its module index, when a PC sets it. Without it the index is built again each time.
+        "PSMODULEANALYSISCACHEPATH",
     )
     return {k: os.environ[k] for k in keep if k in os.environ}
 
