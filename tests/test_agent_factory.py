@@ -87,6 +87,12 @@ def test_trio_roles_and_tools() -> None:
         assert "untrusted" in spec.instruction or spec is not researcher
 
 
+def test_trio_names_stay_within_eighty_characters() -> None:
+    topic = "Acme Monitor Brightness Automation and a very long owner guideline title here"
+    trio = propose_trio(topic)
+    assert all(len(spec.name) <= 80 for spec in trio)
+
+
 def test_trio_rejects_empty_topic() -> None:
     with pytest.raises(ProposalRejected):
         propose_trio("  ")

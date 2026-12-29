@@ -285,8 +285,20 @@ async def list_project_runs(
     return [await _hydrate_run(s, r) for r in rows]
 
 
+async def lock_plan(s: AsyncSession, *, principal_id: str, project_id: UUID) -> ProjectPlan | None:
+    """Lock a plan row so two starts cannot both see an idle project."""
+    row = await s.scalar(
+        select(ProjectPlanRow)
+        .where(ProjectPlanRow.id == project_id, ProjectPlanRow.principal_id == principal_id)
+        .with_for_update()
+    )
+    if row is None:
+        return None
+    return _plan(row)
+
+
 async def has_active_run(s: AsyncSession, *, project_id: UUID) -> bool:
-    """Overlap prevention for the durable scheduler."""
+    """Overlap prevention for starts, chat re-runs, and the durable scheduler."""
     active = [NodeStatus.QUEUED.value, NodeStatus.RUNNING.value, NodeStatus.WAITING_APPROVAL.value]
     found = await s.scalar(
         select(ProjectRunRow.id)
@@ -364,6 +376,20 @@ async def set_run_status(
         row.artifacts = [*row.artifacts, add_artifact]
     await s.flush()
     return True
+
+
+async def cancel_open_checkpoints(s: AsyncSession, *, run_id: UUID) -> None:
+    """A cancelled run must not keep an approval button that can start work again."""
+    open_status = [
+        NodeStatus.QUEUED.value,
+        NodeStatus.RUNNING.value,
+        NodeStatus.WAITING_APPROVAL.value,
+    ]
+    await s.execute(
+        update(ProjectCheckpointRow)
+        .where(ProjectCheckpointRow.project_run_id == run_id, ProjectCheckpointRow.status.in_(open_status))
+        .values(status=NodeStatus.CANCELLED.value, error="cancelled", updated_at=utcnow())
+    )
 
 
 async def update_checkpoint(

@@ -191,3 +191,149 @@ def demo_report_plan(topic: str) -> tuple[str, str, list[ProjectNodeSpec], list[
     ]
     validate_dag(nodes, edges)
     return title, desc, nodes, edges
+
+
+DEPTHS = ("brief", "medium", "deep", "full", "thesis")
+SAVES = ("note", "docx", "sheet", "ppt", "artifact")
+SAVE_FOR_DEPTH: dict[str, tuple[str, ...]] = {
+    "brief": ("note", "docx"),
+    "medium": ("note", "docx", "sheet"),
+    "deep": ("note", "docx", "sheet", "ppt"),
+    "full": ("artifact",),
+    "thesis": ("artifact", "note", "docx", "sheet", "ppt"),
+}
+_SAVE_NODE = {
+    "note": ("write_note", "Save a Notepad file", "save_note"),
+    "docx": ("write_docx", "Save a Word document", "save_docx"),
+    "sheet": ("write_sheet", "Save a spreadsheet", "save_sheet"),
+    "ppt": ("write_ppt", "Save a slide deck", "save_ppt"),
+    "artifact": ("write_artifact", "Write cited report to workspace", "write_report"),
+}
+_DEPTH_RESEARCH = {
+    "brief": "Write a short brief of about 250 words with the main facts.",
+    "medium": "Write a medium brief of about 600 words, with named sources and dates.",
+    "deep": "Write a detailed brief with sections, dates, named sources, and where claims disagree.",
+    "full": "Write a substantial cited report of at least 800 words with headings and every source URL.",
+    "thesis": (
+        "Do the fullest research pass you can: history, current state, competing claims, gaps, and every "
+        "source URL. Write the longest accurate brief the evidence supports."
+    ),
+}
+
+
+def task_marker(*, depth: str, online: bool) -> str:
+    return f"[[void depth={depth} online={1 if online else 0}]]"
+
+
+def parse_task_marker(prompt: str) -> tuple[str | None, bool | None, str]:
+    """Return depth, online flag, and the prompt with the marker removed."""
+    text = prompt or ""
+    match = re.match(r"^\[\[void depth=(brief|medium|deep|full|thesis) online=([01])\]\]\s*", text)
+    if not match:
+        return None, None, text
+    return match.group(1), match.group(2) == "1", text[match.end() :]
+
+
+def default_saves(depth: str) -> list[str]:
+    if depth in {"brief", "medium", "deep"}:
+        return ["note", "docx"]
+    return ["artifact"]
+
+
+def task_plan(
+    topic: str,
+    *,
+    online: bool = True,
+    depth: str = "full",
+    saves: list[str] | None = None,
+) -> tuple[str, str, list[ProjectNodeSpec], list[ProjectEdgeSpec]]:
+    """Cited task DAG. Depth, online research, and save formats change the steps that actually run."""
+    clean = topic.strip() or "solar policy"
+    if len(clean) > 120 or looks_like_secret(clean):
+        raise ProjectPlanError("topic is invalid")
+    if depth not in DEPTHS:
+        raise ProjectPlanError("depth must be brief, medium, deep, full, or thesis")
+    if depth == "thesis" and not online:
+        raise ProjectPlanError("thesis depth needs online research")
+    chosen = list(saves) if saves else default_saves(depth)
+    allowed = SAVE_FOR_DEPTH[depth]
+    picked: list[str] = []
+    for item in chosen:
+        if item not in SAVES:
+            raise ProjectPlanError(f"unknown save format {item!r}")
+        if item not in allowed:
+            raise ProjectPlanError(f"{item} is not available at {depth} depth")
+        if item not in picked:
+            picked.append(item)
+    if not picked:
+        picked = default_saves(depth)
+
+    title = f"{clean[0].upper()}{clean[1:]} task"
+    mode = "online research" if online else "offline research"
+    desc = f"{depth} {mode} on {clean}, with owner approval before saving."
+    marker = task_marker(depth=depth, online=online)
+    source_line = (
+        "Use web search, news search, encyclopedia article reads, and page reads. Keep every source URL."
+        if online
+        else "Use only the local model's own knowledge. Do not search the web or open pages."
+    )
+    research_title = "Research public sources" if online else "Research from local knowledge"
+    nodes = [
+        ProjectNodeSpec(
+            id="research",
+            kind=NodeKind.AGENT,
+            title=research_title,
+            prompt=(
+                f"{marker}\nResearch {clean}. {source_line} {_DEPTH_RESEARCH[depth]} "
+                "Every material claim needs a source when one exists. Do not return only a title."
+            ),
+            max_retries=1,
+        ),
+        ProjectNodeSpec(
+            id="review",
+            kind=NodeKind.AGENT,
+            title="Review claims and citations",
+            prompt=(
+                f"{marker}\nRewrite the research into a clear report the owner can keep. "
+                f"{_DEPTH_RESEARCH[depth]} Keep every source URL. Output the full report body."
+            ),
+            max_retries=1,
+        ),
+        ProjectNodeSpec(
+            id="approve_publish",
+            kind=NodeKind.APPROVAL,
+            title="Owner approval before saving",
+            prompt="Review the researched and checked brief before writing the chosen files.",
+            max_retries=0,
+        ),
+    ]
+    edges = [
+        ProjectEdgeSpec(source="research", target="review"),
+        ProjectEdgeSpec(source="review", target="approve_publish"),
+    ]
+    for item in picked:
+        node_id, node_title, effect = _SAVE_NODE[item]
+        nodes.append(
+            ProjectNodeSpec(
+                id=node_id,
+                kind=NodeKind.ARTIFACT,
+                title=node_title,
+                prompt=f"{clean} report",
+                max_retries=0,
+                effect_key=effect,
+            )
+        )
+        edges.append(ProjectEdgeSpec(source="approve_publish", target=node_id))
+        edges.append(ProjectEdgeSpec(source=node_id, target="notify_done"))
+    nodes.append(
+        ProjectNodeSpec(
+            id="notify_done",
+            kind=NodeKind.NOTIFY,
+            title="Record completion in timeline",
+            prompt="Report completed and saved to workspace.",
+            max_retries=0,
+            effect_key="notify_owner",
+        )
+    )
+    validate_dag(nodes, edges)
+    return title, desc, nodes, edges

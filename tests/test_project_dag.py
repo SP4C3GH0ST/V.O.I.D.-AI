@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import pytest
 
 from void.domain.models import NodeKind, ProjectEdgeSpec, ProjectNodeSpec
-from void.projects.dag import ProjectPlanError, demo_report_plan, next_weekly_run, validate_dag
+from void.projects.dag import ProjectPlanError, demo_report_plan, next_weekly_run, task_plan, validate_dag
 
 
 def test_validate_dag_orders_topologically() -> None:
@@ -60,6 +60,20 @@ def test_demo_report_plan_is_valid_five_node_dag() -> None:
         "write_artifact",
         "notify_done",
     ]
+
+
+def test_task_plan_depth_saves_and_offline_thesis() -> None:
+    _name, desc, nodes, edges = task_plan("solar policy", online=True, depth="medium", saves=["note", "docx", "sheet"])
+    assert "medium" in desc
+    ids = [n.id for n in nodes]
+    assert ids[:3] == ["research", "review", "approve_publish"]
+    assert "write_note" in ids and "write_docx" in ids and "write_sheet" in ids
+    assert "write_ppt" not in ids
+    validate_dag(nodes, edges)
+    with pytest.raises(ProjectPlanError, match="thesis"):
+        task_plan("solar policy", online=False, depth="thesis")
+    with pytest.raises(ProjectPlanError, match="not available"):
+        task_plan("solar policy", online=True, depth="brief", saves=["artifact"])
 
 
 def test_next_weekly_run_handles_dst_and_invalid_timezone() -> None:

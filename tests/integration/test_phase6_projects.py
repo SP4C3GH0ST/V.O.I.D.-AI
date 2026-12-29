@@ -189,6 +189,10 @@ async def test_scheduler_prevents_overlapping_runs(api: Api) -> None:
     started2 = await st.projects.tick_schedules(now=utcnow())
     assert started2 == []
 
+    # A manual or chat start must not open a second run while approval is waiting.
+    again = await api.http.post(f"/v1/projects/{plan_id}/runs")
+    assert again.status_code == 409
+
 
 class _Steps:
     """A model whose steps take as long as the test wants."""

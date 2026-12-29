@@ -31,6 +31,10 @@ KNOWN_TOOLS: frozenset[str] = frozenset(SPECS) - {
     "browser_click",
     "browser_type",
     "set_volume",
+    "read_peripherals",
+    "set_brightness",
+    "set_microphone",
+    "revert_peripheral",
     "steam_page",
     "audacity_new",
     "screen_see",
@@ -45,6 +49,11 @@ KNOWN_TOOLS: frozenset[str] = frozenset(SPECS) - {
     "download_file",
     "view_image",
     "run_script",
+    "save_personal_script",
+    "list_personal_scripts",
+    "run_personal_script",
+    "save_personal_adapter",
+    "list_personal_adapters",
 }
 """Private notifications and PC control are for the owner's own chat, never for a specialist."""
 READ_ONLY_TOOLS: frozenset[str] = frozenset({"web_search", "news_search", "read_article", "read_page"})
@@ -220,6 +229,10 @@ def propose_trio(topic: str) -> list[ProposalSpec]:
     clean_topic = _clean_text(topic, "topic", 120)
     scope = f"project:{_slug(clean_topic)}"
     title = clean_topic[0].upper() + clean_topic[1:] if len(clean_topic) > 1 else clean_topic.upper()
+    # "{title} Researcher" must stay within the 80-character name limit.
+    room = MAX_NAME_CHARS - len(" Researcher")
+    if len(title) > room:
+        title = title[:room].rstrip()
     return [
         validate_proposal(
             name=f"{title} Researcher",

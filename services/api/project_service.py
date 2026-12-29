@@ -17,6 +17,8 @@ from uuid import UUID, uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.api.events import EventWriter
+from void.control.documents import write_document, write_spreadsheet
+from void.control.pptx import write_presentation
 from void.domain.models import (
     EffectStatus,
     Event,
@@ -30,7 +32,7 @@ from void.domain.models import (
     utcnow,
 )
 from void.persistence import project_repo, repo
-from void.projects.dag import dependencies_of, next_weekly_run, validate_dag
+from void.projects.dag import dependencies_of, next_weekly_run, parse_task_marker, validate_dag
 from void.runtime.base import AgentRuntime, Completed, Delta, RuntimeError_, RuntimeUnavailable
 
 log = logging.getLogger("void.projects")
@@ -39,6 +41,33 @@ ACTOR_VOID = "void"
 LEASE_SECONDS = 30
 SCHEDULER_POLL_S = 15.0
 MAX_NODE_TIMEOUT_S = 300
+DEPTH_PROFILE = {
+    "brief": {"steps": 4, "timeout": 180, "models": ("ollama/qwen3:8b",)},
+    "medium": {"steps": 6, "timeout": 240, "models": ("ollama/gemma4:12b",)},
+    "deep": {"steps": 8, "timeout": 360, "models": ("ollama/qwen3:14b", "ollama/gemma4:12b")},
+    "full": {"steps": 10, "timeout": 480, "models": ("ollama/qwen3:14b", "ollama/gpt-oss:20b")},
+    "thesis": {"steps": 12, "timeout": 600, "models": ("ollama/gpt-oss:20b", "ollama/qwen3:14b")},
+}
+ONLINE_TOOLS = {"web_search", "news_search", "read_article", "read_page"}
+
+
+def _sheet_rows(body: str) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for raw in body.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            rows.append([line.lstrip("#").strip()[:80], ""])
+            continue
+        if ":" in line and len(line) < 240:
+            left, right = line.split(":", 1)
+            rows.append([left.strip()[:80], right.strip()[:400]])
+        else:
+            rows.append([f"Point {len(rows) + 1}", line[:400]])
+        if len(rows) >= 80:
+            break
+    return rows or [["Report", body[:400]]]
 
 
 class ProjectRunRejected(ValueError):
@@ -108,7 +137,16 @@ class ProjectService:
             raise ProjectRunRejected(f"project {plan.name!r} is {plan.status.value}, not active")
 
         async def tx(s: AsyncSession) -> tuple[ProjectRunRecord, list[Event]]:
-            run = await project_repo.create_project_run(s, principal_id=principal_id, plan=plan)
+            locked = await project_repo.lock_plan(s, principal_id=principal_id, project_id=plan.id)
+            if locked is None:
+                raise ProjectRunRejected("project not found")
+            if locked.status is not ProjectStatus.ACTIVE:
+                raise ProjectRunRejected(f"project {locked.name!r} is {locked.status.value}, not active")
+            if await project_repo.has_active_run(s, project_id=plan.id):
+                raise ProjectRunRejected(
+                    f"{locked.name} already has a run in progress. Approve, deny, or cancel that run instead of starting another."
+                )
+            run = await project_repo.create_project_run(s, principal_id=principal_id, plan=locked)
             ev = await repo.append_event(
                 s,
                 EventType.PROJECT_RUN_STARTED,
@@ -117,7 +155,7 @@ class ProjectService:
                 payload={
                     "project_run_id": str(run.id),
                     "project_id": str(plan.id),
-                    "project_name": plan.name,
+                    "project_name": locked.name,
                     "status": run.status.value,
                 },
             )
@@ -149,6 +187,8 @@ class ProjectService:
             run = await project_repo.get_project_run(s, principal_id=principal_id, run_id=run_id)
             if run is None:
                 raise ProjectRunRejected("project run not found")
+            if run.status.terminal or run.status is not NodeStatus.WAITING_APPROVAL:
+                raise ProjectRunRejected(f"project run is {run.status.value}, not waiting for approval")
             node = next((n for n in run.node_states if n.node_id == node_id), None)
             if node is None:
                 raise ProjectRunRejected(f"node {node_id!r} not found in run")
@@ -251,7 +291,12 @@ class ProjectService:
                     await project_repo.advance_schedule(s, schedule_id=sched.id, next_run_at=next_at)
                 continue
 
-            run = await self.start_run(principal_id=sched.principal_id, plan=plan)
+            try:
+                run = await self.start_run(principal_id=sched.principal_id, plan=plan)
+            except ProjectRunRejected:
+                async with self._writer.sm.begin() as s:
+                    await project_repo.advance_schedule(s, schedule_id=sched.id, next_run_at=next_at)
+                continue
             started.append(run.id)
             async with self._writer.sm.begin() as s:
                 await project_repo.advance_schedule(
@@ -458,20 +503,26 @@ class ProjectService:
         # AGENT node: bounded retries on transient failure
         max_attempts = 1 + node.max_retries
         last_err = "unknown error"
+        depth, online, clean_prompt = parse_task_marker(node.prompt)
+        profile = DEPTH_PROFILE.get(depth or "", None)
+        timeout_s = int(profile["timeout"]) if profile else MAX_NODE_TIMEOUT_S
+        steps = int(profile["steps"]) if profile else 6
+        tools = set() if online is False else ONLINE_TOOLS
+        model = await self._pick_model(depth)
         for attempt in range(prior_attempts + 1, max_attempts + 1):
             await self._set_node(run_id, node.id, NodeStatus.RUNNING, attempts=attempt)
-            prompt = node.prompt if not upstream_context else f"{node.prompt}\n\n{upstream_context}"
+            prompt = clean_prompt if not upstream_context else f"{clean_prompt}\n\n{upstream_context}"
             try:
                 out_chunks: list[str] = []
-                async with asyncio.timeout(MAX_NODE_TIMEOUT_S):
+                async with asyncio.timeout(timeout_s):
                     stream = self._runtime.stream(
                         session_ref=f"project-run-{run_id}-{node.id}",
-                        model=self._default_model,
+                        model=model,
                         text=prompt,
                         reasoning=True,
-                        allowed_tools={"web_search", "news_search", "read_article", "read_page"},
+                        allowed_tools=tools,
                         extra_instruction=f"You are executing project step '{node.title}'.",
-                        max_steps=6,
+                        max_steps=steps,
                     )
                     async for chunk in stream:
                         if isinstance(chunk, Delta):
@@ -487,6 +538,34 @@ class ProjectService:
                 last_err = str(e)
             await self._set_node(run_id, node.id, NodeStatus.FAILED, attempts=attempt, error=last_err)
         return "", None, last_err
+
+    async def _pick_model(self, depth: str | None) -> str:
+        """Use a stronger installed model for deeper research, and fall back to the default."""
+        profile = DEPTH_PROFILE.get(depth or "")
+        candidates = list(profile["models"]) if profile else []
+        candidates.append(self._default_model)
+        allows = getattr(self._runtime, "allows", None)
+        allowed = getattr(self._runtime, "_allowed", None)
+        seen: set[str] = set()
+        for model in candidates:
+            if model in seen:
+                continue
+            seen.add(model)
+            if model == self._default_model:
+                return model
+            if callable(allows):
+                try:
+                    if await allows(model):
+                        return model
+                except Exception:
+                    log.debug("model %s is not usable for this task", model, exc_info=True)
+                    continue
+            elif allowed is not None:
+                if model in allowed:
+                    return model
+            else:
+                return model
+        return self._default_model
 
     async def _run_effect_node(
         self, *, run_id: UUID, node: ProjectNodeSpec, upstream_context: str
@@ -522,9 +601,6 @@ class ProjectService:
 
         if node.kind is NodeKind.ARTIFACT:
             slug = re.sub(r"[^a-z0-9_-]+", "-", node.id.lower()).strip("-") or "artifact"
-            rel = f"projects/{str(run_id)[:8]}-{slug}.md"
-            dest = self._workspace_dir / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
             title = (node.prompt or node.title).strip() or "Project report"
             body = upstream_context.strip()
             stub = body.lower() in {"approved by owner.", "approved by owner", "approved.", ""}
@@ -561,7 +637,7 @@ class ProjectService:
                 body = f"# {title}\n\n{body}\n"
             else:
                 body = f"{body.rstrip()}\n"
-            dest.write_text(body, encoding="utf-8")
+            rel = self._write_saved_file(run_id, slug, node.effect_key or "write_report", title, body)
             summary = f"Wrote artifact {rel} ({len(body)} chars)"
             async with self._writer.sm.begin() as s:
                 await project_repo.record_effect(
@@ -592,6 +668,31 @@ class ProjectService:
             )
         await self._set_node(run_id, node.id, NodeStatus.SUCCEEDED, attempts=1, output_text=summary)
         return summary, None, None
+
+    def _write_saved_file(self, run_id: UUID, slug: str, effect_key: str, title: str, body: str) -> str:
+        """Write the chosen save format into the workspace and return the relative path."""
+        kind = {
+            "save_note": ".txt",
+            "save_docx": ".docx",
+            "save_sheet": ".xlsx",
+            "save_ppt": ".pptx",
+            "write_report": ".md",
+        }.get(effect_key, ".md")
+        rel = f"projects/{str(run_id)[:8]}-{slug}{kind}"
+        dest = self._workspace_dir / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if kind == ".txt":
+            dest.write_text(body, encoding="utf-8")
+        elif kind == ".docx":
+            write_document(dest, title[:120], body)
+        elif kind == ".xlsx":
+            rows = _sheet_rows(body)
+            write_spreadsheet(dest, "Report", ["Item", "Detail"], rows)
+        elif kind == ".pptx":
+            write_presentation(dest, title[:120], body)
+        else:
+            dest.write_text(body, encoding="utf-8")
+        return rel
 
     async def _set_node(
         self,

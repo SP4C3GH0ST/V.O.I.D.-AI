@@ -5,6 +5,8 @@ from void.projects.dag import (
     demo_report_plan,
     dependencies_of,
     next_weekly_run,
+    parse_task_marker,
+    task_plan,
     validate_dag,
 )
 
@@ -13,5 +15,7 @@ __all__ = [
     "demo_report_plan",
     "dependencies_of",
     "next_weekly_run",
+    "parse_task_marker",
+    "task_plan",
     "validate_dag",
 ]
