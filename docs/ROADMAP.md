@@ -2,7 +2,7 @@
 
 Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each ends at a gate that needs evidence in [`acceptance/`](acceptance/) and the owner's approval.
 
-**Phases 0 to 7 are pushed; hardening through 28 Dec 2026 is pushed; Phase 8 is next.** "Pushed" means the code is on `main` with a passing test run. It does not by itself mean that the gate passed.
+**Phases 0 to 7 are pushed; hardening through 29 Dec 2026 is pushed; Phase 8 is next.** "Pushed" means the code is on `main`; test results for each push are in [`PROGRESS.md`](PROGRESS.md). It does not by itself mean that the gate passed.
 
 | Phase | Scope | Gate tests | Commit | Status |
 |---|---|---|---|---|

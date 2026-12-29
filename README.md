@@ -4,7 +4,7 @@ A personal assistant that runs on one Windows PC: chat and voice, a 3D brain or 
 
 ## Where the project stands
 
-**Phases 0 to 7 are pushed. Phase 8 is next.** Last updated 28 December 2026. Hardening through that date is on `main`; see [`docs/PROGRESS.md`](docs/PROGRESS.md).
+**Phases 0 to 7 are pushed. Phase 8 is next.** Last updated 29 December 2026. Hardening through that date is on `main`; see [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 | Phase | What it adds | Status |
 |---|---|---|

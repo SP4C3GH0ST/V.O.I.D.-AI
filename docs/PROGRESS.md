@@ -1,6 +1,39 @@
 # Progress log
 
-**Current state:** Phases 0 to 7 pushed; hardening of 25 Dec and 28 Dec 2026 also on `main`. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+**Current state:** Phases 0 to 7 pushed; hardening of 25, 28 and 29 Dec 2026 also on `main`. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+
+## Hardening: personal split, PC peripherals, tasks (29 Dec 2026)
+
+**Status:** pushed. Not a numbered phase. Follows H1–H7.
+
+**Checks:** 323 unit tests passed, 3 failed, 1 skipped; 42 desktop tests passed. The failures are in
+`test_apps.py`, `test_companion.py` and `test_toolbox.py`. `tsc` reports two errors in `synth.ts`, and `ruff`
+still reports lint findings, so CI is red. Database and live tests were not run for this push.
+
+### H8 Personal split and PC control (Phase 3)
+
+- Chat can read and change monitor brightness, speaker volume, and the microphone, and can revert the last of those changes.
+- A brightness or sound ask is done on this PC. It is not turned into a cited-report project.
+- Before a project runs, chat says in plain words what the project can access and what it can change.
+- Chat commands cannot delete or rewrite VOID's own database or program files.
+- Before calling a move safe, VOID inspects the real path and reports risk, in-use state, and whether
+  the path is critical to Windows, an app, or VOID. The same check works on another PC.
+- A correction of what VOID said or saw is not saved as a speech correction.
+- Product VOID is generic. This PC's persona, lighting app, music app, monitor names, speech hints,
+  keep-open windows, and model folders live in the local personal folder, not in a push.
+- Memories are classified into folders and all standing memories are given to chat.
+- VOID can save a personal task script only inside that folder, with no file, network, or system access.
+- Driving a particular lighting app lives in this PC's personal adapter folder. The product loads whichever lighting adapter this PC has.
+- Settings can browse or search model folders for Ollama, Whisper, Kokoro, speaker, and a later image model.
+
+### H9 Projects (Phase 6)
+
+- Task runs carry a depth, a multi-day schedule, and chosen save formats.
+
+### H10 Desktop (Phase 2)
+
+- Tasks page with a New Task form (online or offline, depth, schedule, save formats, Activate, Activate and run).
+- Inbox, a status bar with counts, project runs shown in chat, resizable panes, and double-click rename.
 
 ## Hardening: model load, model choice, and public fetch pin (28 Dec 2026)
 
