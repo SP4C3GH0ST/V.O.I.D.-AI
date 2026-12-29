@@ -8,10 +8,28 @@ TITLE_CHARS = 60
 
 # Added beside every message the model sees. In the system prompt the same words sat in the middle of 10,000
 # characters and qwen3 ignored them; next to the message it follows them (measured 2026-12-24, docs/PROGRESS.md).
-STYLE = (
-    "(Reply as JARVIS from Iron Man would: crisp British AI manner, lead with the answer, dry wit if it fits, "
-    "no offers of help, no describing yourself, no emoji.)"
-)
+STYLE = "(Lead with the answer. No offers of help, no describing yourself, no emoji.)"
+
+
+def current_style() -> str:
+    """This PC's persona, or the generic VOID line."""
+    try:
+        from void.personal.profile import load_profile
+
+        persona = load_profile().get("persona") or {}
+        style = str(persona.get("style") or "").strip()
+        address = str(persona.get("address") or "").strip()
+        bits: list[str] = []
+        if style:
+            bits.append(f"Reply in this style: {style}")
+        if address:
+            bits.append(f"address the owner as {address}")
+        if bits:
+            bits.append("lead with the answer, no offers of help, no describing yourself, no emoji")
+            return "(" + ". ".join(bits) + ".)"
+    except Exception:
+        pass
+    return STYLE
 
 
 def normalize(text: str) -> str:
@@ -40,7 +58,7 @@ def compose(text: str, earlier: list[str]) -> tuple[str, bool]:
     VOID stores and shows only the owner's own text.
     """
     repeat = repeat_note(text, earlier)
-    return "\n\n".join([text, STYLE, *([f"[{repeat}]"] if repeat else [])]), repeat is not None
+    return "\n\n".join([text, current_style(), *([f"[{repeat}]"] if repeat else [])]), repeat is not None
 
 
 def title_from(text: str) -> str:

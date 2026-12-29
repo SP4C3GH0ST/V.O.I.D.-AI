@@ -22,7 +22,7 @@ from void.domain.models import RunStatus
 from void.persistence import repo
 from void.persistence.tables import AuditRow
 from void.runtime.fixture import FIXTURE_PREFIX, FixtureRuntime
-from void.runtime.prompting import STYLE
+from void.runtime.prompting import current_style
 from void.settings import RuntimeKind, Settings
 
 pytestmark = pytest.mark.integration
@@ -313,7 +313,8 @@ async def test_repeated_message_asks_for_a_fresh_answer(
     # What VOID adds for the model never appears in the owner's history.
     typed = [e["payload"]["text"] for e in shown if e["type"] == "conversation.user_submitted"]
     assert typed == ["Hi there", "hi there!", "bye"]
-    assert all(STYLE in text for _, text in calls) and STYLE not in str(shown)
+    style = current_style()
+    assert all(style in text for _, text in calls) and style not in str(shown)
 
 
 async def test_health_and_capabilities_label_fixture(api: Api) -> None:

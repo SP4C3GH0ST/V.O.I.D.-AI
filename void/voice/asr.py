@@ -43,8 +43,6 @@ _UNBELIEVED = 0.1
 _BASE_PROMPT = (
     "Hey VOID. Clear conversational English for a desktop assistant named VOID. "
     "Hi. How are you? I like you. Thank you. Stop. Wait. Enough. Cancel. Hold on. "
-    "Open Microsoft Word. Write about computers and PCs. Create a project. Propose agents. "
-    "Make a spreadsheet. Show it in the folder. Research Formula 1 and MotoGP. "
     "Remember that. Search the news. Run the next step."
 )
 
@@ -52,7 +50,16 @@ _BASE_PROMPT = (
 def _prompt() -> str:
     from void.voice.lexicon import prompt_addon
 
-    return _BASE_PROMPT + prompt_addon()
+    extra = ""
+    try:
+        from void.personal.profile import speech_hints
+
+        hints = speech_hints()
+        if hints:
+            extra = " " + " ".join(hints)
+    except Exception:
+        extra = ""
+    return _BASE_PROMPT + extra + prompt_addon()
 
 
 Heard = tuple[str, float, float, float]

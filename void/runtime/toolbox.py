@@ -25,7 +25,9 @@ from void.control import (
     desktop,
     documents,
     volume,
+    peripherals,
     inventory,
+    move_risk,
     notices,
     search,
     steam,
@@ -71,6 +73,20 @@ _SCREEN_TOOLS = {
 _WANTS_STEAM = re.compile(r"\bsteam\b", re.IGNORECASE)
 _WANTS_VOLUME = re.compile(
     r"\b(volume|louder|quieter|mute|unmute|turn (it |the sound )?(up|down)|sound up|sound down)\b",
+    re.IGNORECASE,
+)
+_WANTS_BRIGHTNESS = re.compile(
+    r"\b(brightness|brighter|dimmer|brighten|dim)\b",
+    re.IGNORECASE,
+)
+_WANTS_MIC = re.compile(r"\b(microphone|mic)\b", re.IGNORECASE)
+_WANTS_PERIPHERAL_READ = re.compile(
+    r"\b(peripherals?|what('?s| is) the (brightness|volume)|how bright|brightness of)\b",
+    re.IGNORECASE,
+)
+_WANTS_REVERT = re.compile(
+    r"\b(revert|undo|put (it|that|them) back)\b.{0,40}\b(brightness|volume|sound|speaker|microphone|mic|peripheral|monitor)\b|"
+    r"\b(brightness|volume|sound|speaker|microphone|mic)\b.{0,40}\b(revert|undo|back)\b",
     re.IGNORECASE,
 )
 _WANTS_OPEN = re.compile(
@@ -337,6 +353,14 @@ SPECS: dict[str, dict[str, Any]] = {
         {"path": _TEXT},
         [],
     ),
+    "assess_move": _spec(
+        "assess_move",
+        "Check whether a file or folder is safe to move on this PC. Pass `path` and optional "
+        "`destination`. Reports risk, whether it is in use, and whether it is critical to Windows, "
+        "an app, or VOID. Does not move anything. Call this before saying a move is safe.",
+        {"path": _TEXT, "destination": _TEXT},
+        [],
+    ),
     "check_notifications": _spec(
         "check_notifications",
         "See which apps have Windows notifications. When the owner asks who one is from or what it says, this also "
@@ -370,9 +394,8 @@ SPECS: dict[str, dict[str, Any]] = {
     ),
     "set_lighting": _spec(
         "set_lighting",
-        "Set GREENTEK lighting from the owner's words: Dynamic Theme plus Spring/Summer/Autumn/Winter, "
-        "warm/cool, or Music mode. VOID finds the labels on the GREENTEK window and verifies the result. "
-        "Use this for lighting — do not invent a script and do not click at random.",
+        "Set this PC's lighting app from the owner's words. VOID uses the personal lighting adapter for that app "
+        "and verifies the result from the live window. Use this for lighting — do not invent a script.",
         {},
         [],
     ),
@@ -414,8 +437,37 @@ SPECS: dict[str, dict[str, Any]] = {
         "set_volume",
         "Change the PC speaker volume. `percent` sets 0-100. `delta` raises or lowers by that many points "
         "(+10 louder, -10 quieter). `mute` true or false. Call this when they say louder, quieter, volume, or mute. "
-        "Report the volume Windows reads back.",
+        "Report the volume Windows reads back. The previous volume is saved so revert_peripheral can undo it.",
         {"percent": {"type": "integer"}, "delta": {"type": "integer"}, "mute": {"type": "boolean"}},
+        [],
+    ),
+    "read_peripherals": _spec(
+        "read_peripherals",
+        "Read the basic PC peripherals: each monitor's name, size, and brightness, plus speaker volume and "
+        "microphone level. Use this before changing a screen, or when they ask what the brightness or volume is.",
+        {},
+        [],
+    ),
+    "set_brightness": _spec(
+        "set_brightness",
+        "Change one monitor's brightness. `target` names the screen: its brand, second, vertical, ultrawide, "
+        "primary, or TV. `percent` sets 0-100. `delta` raises or lowers (+10 brighter, -10 dimmer). "
+        "Only that monitor changes. The previous level is saved so revert_peripheral can undo it. "
+        "Report the brightness Windows reads back.",
+        {"target": _TEXT, "percent": {"type": "integer"}, "delta": {"type": "integer"}},
+        [],
+    ),
+    "set_microphone": _spec(
+        "set_microphone",
+        "Change the PC microphone. `percent` sets 0-100. `delta` raises or lowers. `mute` true or false. "
+        "Report the level Windows reads back.",
+        {"percent": {"type": "integer"}, "delta": {"type": "integer"}, "mute": {"type": "boolean"}},
+        [],
+    ),
+    "revert_peripheral": _spec(
+        "revert_peripheral",
+        "Undo the last brightness, speaker, or microphone change and read the restored value back.",
+        {},
         [],
     ),
     "audacity_new": _spec(
@@ -505,8 +557,10 @@ SPECS: dict[str, dict[str, Any]] = {
     ),
     "correct_speech": _spec(
         "correct_speech",
-        "Teach VOID a speech mishearing. `heard` is what recognition wrote; `meant` is what the owner actually said. "
-        "Use when they say you misheard, 'I said X not Y', or 'correction: …'. Saves to the speech database.",
+        "Teach VOID a speech mishearing only. `heard` is what recognition wrote; "
+        "`meant` is what the owner actually said. Use only when they correct what you heard, "
+        "such as 'I said X not Y' or 'you misheard'. Do not use this when they correct "
+        "what you said, saw, or claimed. Saves to the speech database.",
         {"heard": _TEXT, "meant": _TEXT},
         ["heard", "meant"],
     ),
@@ -538,7 +592,8 @@ SPECS: dict[str, dict[str, Any]] = {
     ),
     "list_projects": _spec(
         "list_projects",
-        "List project plans with status and step titles. Use when the owner asks about projects or workflows.",
+        "List project plans with status, step titles, and what each project can access. "
+        "Use when the owner asks about projects or workflows.",
         {},
         [],
     ),
@@ -550,7 +605,8 @@ SPECS: dict[str, dict[str, Any]] = {
     ),
     "run_project": _spec(
         "run_project",
-        "Start a run of an active project. `project_id` is the UUID.",
+        "Start a run of an active project from this chat. `project_id` is the UUID. "
+        "The result says in plain words what the project can access.",
         {"project_id": _TEXT},
         ["project_id"],
     ),
@@ -578,6 +634,39 @@ SPECS: dict[str, dict[str, Any]] = {
         {"agent_id": _TEXT},
         ["agent_id"],
     ),
+    "save_personal_script": _spec(
+        "save_personal_script",
+        "Save a personal task script for this PC only. Use for a repeated owner-specific task that the normal "
+        "tools cannot cover. The script may use only json, re, math, datetime, and statistics. It cannot touch "
+        "files, VOID, Windows, or the network. `name` is a short id. `source` is the Python. `purpose` says when to use it.",
+        {"name": _TEXT, "source": _TEXT, "purpose": _TEXT},
+        ["name", "source"],
+    ),
+    "list_personal_scripts": _spec(
+        "list_personal_scripts",
+        "List personal task scripts stored for this PC.",
+        {},
+        [],
+    ),
+    "run_personal_script": _spec(
+        "run_personal_script",
+        "Run a saved personal task script by name. Use only when the owner asked for that personal task.",
+        {"name": _TEXT},
+        ["name"],
+    ),
+    "save_personal_adapter": _spec(
+        "save_personal_adapter",
+        "Save a personal app adapter for this PC, such as a lighting or desktop-app driver. It may use VOID's "
+        "hands and OCR helpers. It cannot use the network, start programs, or touch VOID or Windows system files.",
+        {"name": _TEXT, "source": _TEXT, "purpose": _TEXT},
+        ["name", "source"],
+    ),
+    "list_personal_adapters": _spec(
+        "list_personal_adapters",
+        "List personal app adapters stored for this PC.",
+        {},
+        [],
+    ),
 }
 
 LABELS = {
@@ -599,6 +688,7 @@ LABELS = {
     "browser_type": "Typing in the browser",
     "pc_inventory": "Reading PC hardware",
     "folder_size": "Measuring folder size",
+    "assess_move": "Checking whether a move is safe",
     "reveal_file": "Showing in folder",
     "running_apps": "Checking what is running",
     "check_notifications": "Checking notifications",
@@ -606,13 +696,17 @@ LABELS = {
     "screen_read": "Reading the app window",
     "screen_click": "Pressing a control",
     "screen_type": "Typing in the app",
-    "set_lighting": "Setting GREENTEK lighting",
+    "set_lighting": "Setting lighting",
     "screen_see": "Looking at the screen",
     "screen_click_at": "Clicking on screen",
     "screen_keys": "Typing on screen",
     "screen_press": "Pressing a key",
     "steam_page": "Opening the Steam store page",
     "set_volume": "Changing the volume",
+    "read_peripherals": "Reading screens and sound",
+    "set_brightness": "Changing monitor brightness",
+    "set_microphone": "Changing the microphone",
+    "revert_peripheral": "Undoing the last screen or sound change",
     "run_python": "Running code",
     "run_shell": "Running a command",
     "download_file": "Downloading a file",
@@ -636,6 +730,11 @@ LABELS = {
     "propose_agents": "Proposing agents",
     "list_agents": "Listing agents",
     "activate_agent": "Activating an agent",
+    "save_personal_script": "Saving a personal script",
+    "list_personal_scripts": "Listing personal scripts",
+    "run_personal_script": "Running a personal script",
+    "save_personal_adapter": "Saving a personal adapter",
+    "list_personal_adapters": "Listing personal adapters",
 }
 
 
@@ -673,6 +772,7 @@ class Toolbox:
         history: list[Any] | None = None,
         force_notice_text: bool = False,
         force_folder_size: bool = False,
+        force_move_risk: bool = False,
     ) -> None:
         from void.runtime.notice_intent import wants_notice_text, wants_notifications
 
@@ -687,7 +787,13 @@ class Toolbox:
                 re.IGNORECASE,
             )
         )
-        self._volume_asked = bool(_WANTS_VOLUME.search(owner_text))
+        self._volume_asked = bool(_WANTS_VOLUME.search(owner_text)) and not bool(_WANTS_MIC.search(owner_text))
+        self._brightness_asked = bool(_WANTS_BRIGHTNESS.search(owner_text))
+        self._mic_asked = bool(_WANTS_MIC.search(owner_text))
+        self._peripheral_read = bool(
+            _WANTS_PERIPHERAL_READ.search(owner_text) or self._brightness_asked or self._mic_asked
+        )
+        self._revert_asked = bool(_WANTS_REVERT.search(owner_text))
         self._steam_asked = bool(_WANTS_STEAM.search(owner_text))
         self._notices_asked = bool(
             wants_notifications(owner_text, history) or _ABOUT_NOTICES.search(owner_text) or force_notice_text
@@ -714,9 +820,24 @@ class Toolbox:
             )
         )
         macro_task = bool(re.search(r"macro\s*deck|macrodeck|\btile\b", owner_text, re.IGNORECASE))
-        # Lighting-only stays on GREENTEK. Lighting + YouTube Music may use both.
+        try:
+            from void.personal.profile import lighting_app
+
+            light_name = lighting_app()
+        except Exception:
+            light_name = ""
+        if light_name and light_name.casefold() in owner_text.casefold():
+            lighting_task = True
+        # Lighting-only stays on the lighting app. Lighting + music may use both.
         self._local_work = ((lighting_task or macro_task) and not music_task) or self._chatgpt_app
         self._lighting_asked = lighting_task
+        self._personal_script_asked = bool(
+            re.search(
+                r"\b(personal script|task script|personal adapter|save (a |the )?script|run (my |the )?script)\b",
+                owner_text,
+                re.I,
+            )
+        )
         self._used_apps: list[str] = []
         self._explicit_web = bool(
             re.search(
@@ -750,6 +871,9 @@ class Toolbox:
             force_folder_size
             or _WANTS_FOLDER_SIZE.search(owner_text)
             or storage.owner_wants_size(owner_text, history)
+        )
+        self._move_risk_asked = bool(
+            force_move_risk or move_risk.owner_wants_move_risk(owner_text)
         )
         self._reveal_asked = bool(_WANTS_REVEAL.search(owner_text))
         from void.runtime.pc_intent import requested_close, requested_edge_search
@@ -811,13 +935,29 @@ class Toolbox:
             and (name != "check_notifications" or self._notices_asked or self._inventory_asked)
             and (name != "pc_inventory" or self._inventory_asked)
             and (name != "folder_size" or self._folder_size_asked)
+            and (name != "assess_move" or self._move_risk_asked)
             and (name not in _OPENS or self._open_asked or self._browser_asked)
             and (name not in _BROWSER_TOOLS or (self._browser_asked and not self._local_work))
             and (name != "web_search" or not self._lighting_asked or self._explicit_web)
             and (name != "open_website" or not self._local_work)
             and (name != "set_lighting" or self._lighting_asked)
+            and (
+                name
+                not in {
+                    "save_personal_script",
+                    "list_personal_scripts",
+                    "run_personal_script",
+                    "save_personal_adapter",
+                    "list_personal_adapters",
+                }
+                or self._personal_script_asked
+            )
             and (name not in _SCREEN_TOOLS or self._screen_asked)
             and (name != "set_volume" or self._volume_asked)
+            and (name != "read_peripherals" or self._peripheral_read or self._revert_asked)
+            and (name != "set_brightness" or self._brightness_asked)
+            and (name != "set_microphone" or self._mic_asked)
+            and (name != "revert_peripheral" or self._revert_asked or self._brightness_asked or self._volume_asked or self._mic_asked)
             and (name != "steam_page" or self._steam_asked)
             and (name != "list_windows" or self._windows_asked or self._open_asked)
             and (name != "focus_window" or self._windows_asked or self._open_asked or self._close_asked)
@@ -878,6 +1018,8 @@ class Toolbox:
                     result = self._inventory()
                 case "folder_size" if self._folder_size_asked:
                     result = self._folder_size(args)
+                case "assess_move" if self._move_risk_asked:
+                    result = self._assess_move(args)
                 case "list_windows" if self._windows_asked or self._open_asked:
                     result = self._list_windows()
                 case "focus_window" if self._windows_asked or self._open_asked or self._close_asked:
@@ -930,6 +1072,14 @@ class Toolbox:
                     result = self._audacity_new()
                 case "set_volume" if self._volume_asked:
                     result = self._volume(args)
+                case "read_peripherals" if self._peripheral_read or self._revert_asked:
+                    result = self._read_peripherals()
+                case "set_brightness" if self._brightness_asked:
+                    result = self._brightness(args)
+                case "set_microphone" if self._mic_asked:
+                    result = self._microphone(args)
+                case "revert_peripheral" if self._revert_asked or self._brightness_asked or self._volume_asked or self._mic_asked:
+                    result = self._revert_peripheral()
                 case "steam_page" if self._steam_asked:
                     result = self._steam_page(args)
                 case "set_lighting" if self._lighting_asked:
@@ -983,6 +1133,14 @@ class Toolbox:
             case "remember_routine":
                 text = self._ops.remember_routine(_str(args, "content", 2_000))
             case "correct_speech":
+                from void.voice.lexicon import owner_teaching_speech
+
+                if not owner_teaching_speech(self._owner_text):
+                    raise ToolRefused(
+                        "that was not a speech correction. Save a heard-to-meant pair only when "
+                        "the owner says you misheard them. A correction of what you said or saw "
+                        "is not stored as speech."
+                    )
                 text = self._ops.correct_speech(_str(args, "heard", 500), _str(args, "meant", 500))
             case "list_speech_corrections":
                 text = self._ops.list_speech_corrections()
@@ -990,6 +1148,52 @@ class Toolbox:
                 text = self._ops.recall(_str(args, "query", 500))
             case "list_memories":
                 text = self._ops.list_memories()
+            case "save_personal_script":
+                from void.personal.scripts import PersonalScriptError, save_script
+
+                try:
+                    saved = save_script(
+                        _str(args, "name", 40),
+                        _str(args, "source", 20_000),
+                        purpose=str(args.get("purpose") or ""),
+                    )
+                except PersonalScriptError as e:
+                    raise ToolRefused(str(e)) from e
+                text = f"Saved personal script {saved['name']}."
+            case "list_personal_scripts":
+                from void.personal.scripts import list_scripts
+
+                rows = list_scripts()
+                text = "No personal scripts yet." if not rows else "\n".join(
+                    f"- {r['name']}: {r['purpose'] or 'personal task'}" for r in rows
+                )
+            case "save_personal_adapter":
+                from void.personal.adapters import AdapterError, save_adapter
+
+                try:
+                    saved = save_adapter(
+                        _str(args, "name", 40),
+                        _str(args, "source", 40_000),
+                        purpose=str(args.get("purpose") or ""),
+                    )
+                except AdapterError as e:
+                    raise ToolRefused(str(e)) from e
+                text = f"Saved personal adapter {saved['name']}."
+            case "list_personal_adapters":
+                from void.personal.adapters import list_adapters
+
+                rows = list_adapters()
+                text = "No personal adapters yet." if not rows else "\n".join(
+                    f"- {r['name']}: {r['purpose'] or 'personal adapter'}" for r in rows
+                )
+            case "run_personal_script":
+                from void.personal.scripts import PersonalScriptError, run_script
+
+                try:
+                    done = run_script(_str(args, "name", 40))
+                except PersonalScriptError as e:
+                    raise ToolRefused(str(e)) from e
+                text = f"Personal script {done['name']} finished: {done['result']}"
             case "create_project":
                 text = self._ops.create_guided_project(
                     _str(args, "topic", 120),
@@ -1082,6 +1286,20 @@ class Toolbox:
             True,
             "Hardware inventory (quote only these facts — do not invent specs):\n\n" + text,
             {"inventory": data},
+        )
+
+    def _assess_move(self, args: dict[str, Any]) -> ToolResult:
+        try:
+            path = move_risk.resolve_asked_path(str(args.get("path") or ""), self._owner_text)
+            data = move_risk.assess(path, destination=str(args.get("destination") or ""))
+        except (FileNotFoundError, OSError) as e:
+            raise ToolRefused(str(e)) from e
+        risk = str(data.get("risk") or "unknown")
+        return ToolResult(
+            f"Move risk {risk}",
+            True,
+            move_risk.report(data),
+            {"move_risk": data},
         )
 
     def _folder_size(self, args: dict[str, Any]) -> ToolResult:
@@ -1650,36 +1868,46 @@ class Toolbox:
         return ToolResult(done, True, f"Done. {done} in {app}.")
 
     def _set_lighting(self) -> ToolResult:
-        from void.control import greentek
+        from void.control import lighting
+        from void.personal.profile import lighting_app
 
-        if "GREENTEK" not in self._used_apps:
-            self._used_apps.append("GREENTEK")
+        app = lighting_app()
+        if not app:
+            raise ToolRefused("no lighting app is set for this PC")
+        if app not in self._used_apps:
+            self._used_apps.append(app)
         try:
-            report = greentek.apply(self._owner_text)
+            report = lighting.apply(self._owner_text)
         except Exception as e:
             raise ToolRefused(str(e)) from e
         ok = bool(report) and "unknown" not in report
-        want = greentek.wanted(self._owner_text)
+        want = lighting.wanted(self._owner_text)
         season = want.get("season")
         if season and f"theme {season}" not in (report or ""):
             ok = False
         return ToolResult(
-            f"GREENTEK reports {report}",
+            f"{app} reports {report}",
             ok,
-            f"Done. GREENTEK reports {report}." if ok else f"FAILED: GREENTEK reports {report}.",
+            f"Done. {app} reports {report}." if ok else f"FAILED: {app} reports {report}.",
         )
 
     def _screen_see(self) -> ToolResult:
         focus = self._screen_focus()
         image, note, width, height = hands.see(focus)
         summary = "Looked at the screen"
-        if focus == "GREENTEK":
-            from void.control import greentek
+        try:
+            from void.personal.profile import lighting_app
 
-            theme = greentek.live_status() or greentek.status()
+            light_name = lighting_app()
+        except Exception:
+            light_name = ""
+        if light_name and focus == light_name:
+            from void.control import lighting
+
+            theme = lighting.live_status() or lighting.status()
             if theme:
-                note += f" GREENTEK reports {theme}."
-                summary = f"Looked at GREENTEK — reports {theme}"
+                note += f" {light_name} reports {theme}."
+                summary = f"Looked at {light_name} — reports {theme}"
         return ToolResult(
             summary,
             True,
@@ -1693,7 +1921,12 @@ class Toolbox:
             r"green\s*te[ck]|greentek|green\s*deck|lighting|summer|winter|autumn|spring|dynamic|warm|cool",
             text,
         ):
-            return "GREENTEK"
+            try:
+                from void.personal.profile import lighting_app
+
+                return lighting_app() or None
+            except Exception:
+                return None
         if re.search(r"macro\s*deck|macrodeck|tile", text):
             return "Macro Deck"
         if "audacity" in text:
@@ -1731,7 +1964,60 @@ class Toolbox:
         ok = "not confirmed" not in done
         return ToolResult(done, ok, ("Done. " if ok else "NOT CONFIRMED: ") + done)
 
+    def _read_peripherals(self) -> ToolResult:
+        try:
+            text = peripherals.snapshot()
+        except peripherals.PeripheralError as e:
+            return ToolResult("Could not read the screens or sound", False, str(e))
+        return ToolResult("Read screens and sound", True, text)
+
+    def _brightness(self, args: dict[str, Any]) -> ToolResult:
+        target = str(args.get("target") or self._owner_text)
+        percent = args.get("percent") if isinstance(args.get("percent"), int) else None
+        delta = args.get("delta") if isinstance(args.get("delta"), int) else None
+        if percent is None and delta is None:
+            parsed = peripherals.request_from_text(self._owner_text)
+            percent = parsed["percent"]
+            delta = parsed["delta"]
+        try:
+            text = peripherals.set_brightness(target, percent=percent, delta=delta)
+        except peripherals.PeripheralError as e:
+            return ToolResult("Brightness was not changed", False, str(e))
+        return ToolResult(text.split(".")[0], True, text)
+
+    def _microphone(self, args: dict[str, Any]) -> ToolResult:
+        text_l = self._owner_text.lower()
+        try:
+            if isinstance(args.get("mute"), bool) and "percent" not in args and "delta" not in args:
+                text = peripherals.set_microphone(mute=bool(args["mute"]))
+            elif isinstance(args.get("percent"), int):
+                text = peripherals.set_microphone(percent=int(args["percent"]))
+            elif isinstance(args.get("delta"), int):
+                text = peripherals.set_microphone(delta=int(args["delta"]))
+            elif re.search(r"\bunmute\b", text_l):
+                text = peripherals.set_microphone(mute=False)
+            elif re.search(r"\bmute\b", text_l):
+                text = peripherals.set_microphone(mute=True)
+            elif re.search(r"\b(lower|decrease|quieter|down)\b", text_l):
+                text = peripherals.set_microphone(delta=-10)
+            else:
+                text = peripherals.set_microphone(delta=10)
+        except peripherals.PeripheralError as e:
+            return ToolResult("Microphone was not changed", False, str(e))
+        return ToolResult(text.split(".")[0], True, text)
+
+    def _revert_peripheral(self) -> ToolResult:
+        try:
+            text = peripherals.revert()
+        except peripherals.PeripheralError as e:
+            return ToolResult("Nothing was reverted", False, str(e))
+        return ToolResult(text.split(".")[0], True, text)
+
     def _volume(self, args: dict[str, Any]) -> ToolResult:
+        try:
+            peripherals.remember_volume()
+        except Exception:
+            pass
         if "mute" in args and isinstance(args.get("mute"), bool) and "percent" not in args and "delta" not in args:
             level, muted = volume.set_mute(bool(args["mute"]))
         elif isinstance(args.get("percent"), int):

@@ -1,0 +1,162 @@
+"""Find and store model folders on this PC. Product defaults stay generic."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+KINDS = ("ollama", "whisper", "kokoro", "speaker", "image")
+
+_MARKERS = {
+    "whisper": ("model.bin", "config.json", "tokenizer.json"),
+    "kokoro": ("kokoro-v1.0.onnx", "voices-v1.0.bin"),
+    "speaker": ("speaker.onnx", "embedding.onnx", "model.onnx"),
+    "ollama": ("blobs", "manifests"),
+    "image": ("model.safetensors", "model.onnx", "diffusion_pytorch_model.safetensors"),
+}
+
+
+def _data_dir() -> Path:
+    override = os.environ.get("VOID_PERSONAL_DIR")
+    if override:
+        return Path(override).parent if Path(override).name == "personal" else Path(override)
+    return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "VOID"
+
+
+def models_path() -> Path:
+    override = os.environ.get("VOID_PERSONAL_DIR")
+    folder = Path(override) if override else _data_dir() / "personal"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / "models.json"
+
+
+def _looks_like(kind: str, folder: Path) -> bool:
+    if not folder.is_dir():
+        return False
+    markers = _MARKERS.get(kind, ())
+    if kind == "whisper":
+        return any((folder / name).exists() for name in ("large-v3-turbo", "small.en", "base")) or any(
+            folder.glob("**/model.bin")
+        )
+    if kind == "image":
+        return any((folder / name).exists() for name in markers)
+    return any((folder / name).exists() for name in markers) or any(folder.iterdir())
+
+
+def candidates() -> list[Path]:
+    home = Path.home()
+    found: list[Path] = []
+    env = os.environ.get("OLLAMA_MODELS")
+    extras = [
+        Path(env) if env else None,
+        _data_dir() / "models",
+        home / ".ollama" / "models",
+    ]
+    for item in extras:
+        if item and item.exists() and item not in found:
+            found.append(item)
+    for drive in "CDEFG":
+        root = Path(f"{drive}:/ollama-models")
+        if root.exists() and root not in found:
+            found.append(root)
+    return found
+
+
+def discover() -> dict[str, str]:
+    """Guess folders from this PC. Empty string means VOID should ask."""
+    roots = candidates()
+    out = {kind: "" for kind in KINDS}
+    ollama = next((str(p) for p in roots if _looks_like("ollama", p) or (p / "whisper").exists()), "")
+    if not ollama and roots:
+        ollama = str(roots[0])
+    out["ollama"] = ollama
+    base = Path(ollama) if ollama else None
+    for kind in ("whisper", "kokoro", "speaker", "image"):
+        options = []
+        if base:
+            options.extend([base / kind, base])
+        options.append(_data_dir() / "models" / kind)
+        for option in options:
+            if _looks_like(kind, option):
+                out[kind] = str(option)
+                break
+    return out
+
+
+def load_models() -> dict[str, str]:
+    path = models_path()
+    data: dict[str, Any] = {}
+    if path.is_file():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                data = raw
+        except (OSError, json.JSONDecodeError):
+            data = {}
+    guessed = discover()
+    out = {}
+    for kind in KINDS:
+        value = str(data.get(kind) or guessed.get(kind) or "").strip()
+        out[kind] = value
+    return out
+
+
+def save_models(patch: dict[str, str]) -> dict[str, str]:
+    current = load_models()
+    for kind, value in patch.items():
+        if kind not in KINDS:
+            continue
+        text = str(value or "").strip()
+        if text:
+            folder = Path(text)
+            if not folder.exists():
+                raise ValueError(f"{kind} folder was not found: {text}")
+            current[kind] = str(folder)
+        else:
+            current[kind] = ""
+    models_path().write_text(json.dumps(current, indent=2), encoding="utf-8")
+    return current
+
+
+def folder_for(kind: str) -> Path | None:
+    value = load_models().get(kind) or ""
+    return Path(value) if value else None
+
+
+def status() -> dict[str, Any]:
+    stored = load_models()
+    rows = []
+    for kind in KINDS:
+        path = stored.get(kind) or ""
+        folder = Path(path) if path else None
+        rows.append(
+            {
+                "kind": kind,
+                "path": path,
+                "exists": bool(folder and folder.exists()),
+                "hint": _hint(kind),
+            }
+        )
+    return {
+        "instruction": (
+            "Point each model type at the folder that holds its files. "
+            "Ollama is the chat-model store. Whisper is speech recognition. "
+            "Kokoro is speech output. Speaker is the voiceprint. "
+            "Image is reserved for a later image model. "
+            "Use Browse to pick a folder from File Explorer, or Search to look on this PC."
+        ),
+        "folders": rows,
+        "candidates": [str(p) for p in candidates()],
+    }
+
+
+def _hint(kind: str) -> str:
+    return {
+        "ollama": "The folder Ollama uses for language models, often named ollama-models.",
+        "whisper": "The folder that contains the Whisper speech model directories.",
+        "kokoro": "The folder that contains kokoro-v1.0.onnx and voices-v1.0.bin.",
+        "speaker": "The folder that contains the speaker voiceprint model.",
+        "image": "Optional. Leave empty until an image model is installed.",
+    }.get(kind, "Choose the folder that holds these model files.")

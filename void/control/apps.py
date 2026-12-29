@@ -330,9 +330,19 @@ def open_app(
     named = bool(core & words(owner_text)) or _compact(name) in _compact(owner_text)
     if not named:
         spoken = _compact(owner_text)
-        # Lighting asks mean GREENTEK even when they only said "warm lighting" / "dynamic theme".
-        named = _compact(name) == "greentek" and (
-            any(a in spoken for a in ("greentech", "greendeck", "greentek"))
+        # Lighting asks mean this PC's lighting app even when they only said "warm lighting".
+        light_name = ""
+        aliases: list[str] = []
+        try:
+            from void.personal.profile import lighting_app, load_profile
+
+            light_name = lighting_app()
+            aliases = [str(x) for x in (load_profile().get("lighting") or {}).get("aliases") or []]
+        except Exception:
+            light_name = ""
+        named = bool(light_name) and name.casefold() == light_name.casefold() and (
+            _compact(light_name) in spoken
+            or any(_compact(alias) in spoken for alias in aliases if alias)
             or bool(
                 re.search(
                     r"\b(lighting|warm\s+light|cool\s+light|dynamic(\s+\w+){0,2}\s+themes?|music\s+sync|"

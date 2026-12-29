@@ -22,14 +22,13 @@ PUB = ROOT / "apps" / "desktop" / "public"
 DIST = ROOT / "apps" / "desktop" / "dist"
 SRC_CANDIDATES = [
     OUT / "_mesh_source.jpg",
-    Path(r"C:\Users\pc\.cursor\projects\d-Personal-AI\assets\void-brain-icon.jpg"),
 ]
 
 
 def _load_src() -> tuple[Path, np.ndarray]:
     src = next((p for p in SRC_CANDIDATES if p.is_file()), None)
     if src is None:
-        raise SystemExit("mesh source missing — expected _mesh_source.jpg or void-brain-icon.jpg")
+        raise SystemExit("mesh source missing — expected _mesh_source.jpg")
     arr = np.asarray(Image.open(src).convert("RGBA")).astype(np.float32)
     return src, arr
 

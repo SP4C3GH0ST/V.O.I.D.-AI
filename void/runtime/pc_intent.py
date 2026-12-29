@@ -39,9 +39,52 @@ def is_pc_assessment(text: str) -> bool:
     return bool(_ASSESS.search(text))
 
 
+_BRIGHT = re.compile(r"\b(brightness|brighter|dimmer|brighten|dim)\b", re.I)
+_BRIGHT_CHANGE = re.compile(
+    r"\b(increase|raise|lower|decrease|reduce|set|brighter|dimmer|brighten|dim|up|down|percent|%)\b",
+    re.I,
+)
+_MIC = re.compile(r"\b(microphone|mic)\b", re.I)
+_REVERT = re.compile(r"\b(revert|undo|put (it|that|them) back)\b", re.I)
+_PERIPH_READ = re.compile(
+    r"\b(peripherals?|what('?s| is) the (brightness|volume)|brightness of|how bright)\b",
+    re.I,
+)
+
+
+def is_peripheral_ask(text: str) -> bool:
+    """Brightness, speakers, microphone, or undo of those changes."""
+    return bool(
+        _BRIGHT.search(text)
+        or _MIC.search(text)
+        or (
+            _REVERT.search(text)
+            and re.search(r"\b(brightness|volume|sound|speaker|microphone|mic|peripheral)\b", text, re.I)
+        )
+        or _PERIPH_READ.search(text)
+        or re.search(r"\b(volume|louder|quieter|mute|unmute)\b", text, re.I)
+    )
+
+
 def requested_pc_tools(owner_text: str) -> list[str]:
     """PC tools this turn must call before answering (order preserved)."""
     out: list[str] = []
+    if _REVERT.search(owner_text) and (
+        _BRIGHT.search(owner_text)
+        or _MIC.search(owner_text)
+        or re.search(r"\b(volume|sound|speaker|brightness|peripheral)\b", owner_text, re.I)
+    ):
+        out.append("revert_peripheral")
+    elif _BRIGHT.search(owner_text) and _BRIGHT_CHANGE.search(owner_text):
+        out.append("set_brightness")
+    elif _BRIGHT.search(owner_text) or _PERIPH_READ.search(owner_text):
+        out.append("read_peripherals")
+    if _MIC.search(owner_text) and re.search(
+        r"\b(mute|unmute|set|raise|lower|increase|decrease|volume|percent|%)\b", owner_text, re.I
+    ):
+        out.append("set_microphone")
+    elif _MIC.search(owner_text):
+        out.append("read_peripherals")
     assess = is_pc_assessment(owner_text)
     full = bool(_FULL.search(owner_text))
     if full or _WINDOWS.search(owner_text):

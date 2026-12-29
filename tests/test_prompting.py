@@ -1,4 +1,4 @@
-from void.runtime.prompting import STYLE, TITLE_CHARS, compose, repeat_note, title_from
+from void.runtime.prompting import TITLE_CHARS, compose, current_style, repeat_note, title_from
 
 
 def test_note_only_when_the_owner_repeats_themselves() -> None:
@@ -10,10 +10,11 @@ def test_note_only_when_the_owner_repeats_themselves() -> None:
 
 
 def test_compose_keeps_the_owner_text_first() -> None:
-    assert compose("hello", []) == (f"hello\n\n{STYLE}", False)
+    style = current_style()
+    assert compose("hello", []) == (f"hello\n\n{style}", False)
     again, repeated = compose("hello", ["Hello!"])
     assert repeated
-    assert again.startswith(f"hello\n\n{STYLE}\n\n[") and "1 time(s)" in again
+    assert again.startswith(f"hello\n\n{style}\n\n[") and "1 time(s)" in again
 
 
 def test_titles() -> None:

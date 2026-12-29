@@ -1,0 +1,274 @@
+"""This PC's personal VOID profile: persona, apps, monitors, speech hints, keep-open windows."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from void.personal.models import discover, save_models
+
+_CACHE: dict[str, Any] | None = None
+
+
+def personal_dir() -> Path:
+    override = os.environ.get("VOID_PERSONAL_DIR")
+    folder = Path(override) if override else (
+        Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "VOID" / "personal"
+    )
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "scripts").mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def profile_path() -> Path:
+    return personal_dir() / "profile.json"
+
+
+def _blank() -> dict[str, Any]:
+    return {
+        "persona": {
+            "style": "",
+            "address": "",
+            "voice": "",
+        },
+        "speech_hints": [],
+        "lighting": {"app": "", "aliases": []},
+        "music": {"app": "", "aliases": []},
+        "monitor_aliases": {},
+        "keep_open": [],
+        "instructions": [],
+    }
+
+
+def load_profile() -> dict[str, Any]:
+    global _CACHE
+    if _CACHE is not None:
+        return _CACHE
+    path = profile_path()
+    data = _blank()
+    if path.is_file():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                data.update(raw)
+        except (OSError, json.JSONDecodeError):
+            pass
+    _CACHE = data
+    return data
+
+
+def save_profile(data: dict[str, Any]) -> dict[str, Any]:
+    global _CACHE
+    merged = _blank()
+    merged.update(data)
+    profile_path().write_text(json.dumps(merged, indent=2), encoding="utf-8")
+    _CACHE = merged
+    return merged
+
+
+def clear_cache() -> None:
+    global _CACHE
+    _CACHE = None
+
+
+def lighting_app() -> str:
+    return str((load_profile().get("lighting") or {}).get("app") or "").strip()
+
+
+def music_app() -> str:
+    return str((load_profile().get("music") or {}).get("app") or "").strip()
+
+
+def monitor_aliases() -> dict[str, str]:
+    raw = load_profile().get("monitor_aliases") or {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k).casefold(): str(v) for k, v in raw.items() if str(k).strip() and str(v).strip()}
+
+
+def personal_words() -> dict[str, list[str]]:
+    """Names from this PC's profile, grouped by the memory folder they belong to."""
+    data = load_profile()
+
+    def names(section: str) -> list[str]:
+        block = data.get(section) or {}
+        return [str(block.get("app") or ""), *(str(x) for x in block.get("aliases") or [])]
+
+    # A monitor's full name has a space in it; "main" or "second" alone says nothing about screens.
+    screens = [name for name in monitor_aliases() if " " in name]
+    groups = {
+        "displays": screens + [name.split()[0] for name in screens],
+        "music": names("music"),
+        "lighting": names("lighting"),
+        "apps": [str(x) for x in data.get("keep_open") or []],
+    }
+    return {folder: [w.strip() for w in words if w.strip()] for folder, words in groups.items()}
+
+
+def speech_hints() -> list[str]:
+    hints = load_profile().get("speech_hints") or []
+    return [str(x).strip() for x in hints if str(x).strip()]
+
+
+def prompt_overlay() -> str:
+    data = load_profile()
+    lines: list[str] = []
+    persona = data.get("persona") or {}
+    style = str(persona.get("style") or "").strip()
+    address = str(persona.get("address") or "").strip()
+    if style:
+        lines.append(f"Speak in this style: {style}.")
+    if address:
+        lines.append(f"Address the owner as {address} when it fits.")
+    lighting = lighting_app()
+    if lighting:
+        aliases = ", ".join(str(x) for x in (data.get("lighting") or {}).get("aliases") or [])
+        extra = f" Also treat these names as that app: {aliases}." if aliases else ""
+        lines.append(
+            f"The lighting app on this PC is {lighting}.{extra} "
+            "Use set_lighting for lighting. Confirm only from that app's report."
+        )
+    music = music_app()
+    if music:
+        lines.append(f"The preferred music app on this PC is {music}.")
+    aliases = monitor_aliases()
+    if aliases:
+        named = "; ".join(f"{k} = {v}" for k, v in aliases.items())
+        lines.append(f"Monitor names on this PC: {named}. Change only the named screen.")
+    keep = [str(x) for x in (data.get("keep_open") or []) if str(x).strip()]
+    if keep:
+        lines.append("After a task, leave these open: " + ", ".join(keep) + ".")
+    for item in data.get("instructions") or []:
+        text = str(item).strip()
+        if text:
+            lines.append(text)
+    if not lines:
+        return ""
+    return "# This PC\n" + "\n".join(f"- {line}" for line in lines)
+
+
+def ensure_seeded() -> dict[str, Any]:
+    """Create this PC's personal files once. Later boots reuse them."""
+    clear_cache()
+    path = profile_path()
+    from void.personal.models import models_path
+
+    if not models_path().is_file():
+        guessed = discover()
+        save_models({k: v for k, v in guessed.items() if v})
+    (personal_dir() / "adapters").mkdir(parents=True, exist_ok=True)
+    if path.is_file():
+        return load_profile()
+    data = _blank()
+    data.update(_inspect_this_pc())
+    return save_profile(data)
+
+
+def _inspect_this_pc() -> dict[str, Any]:
+    found: dict[str, Any] = {}
+    aliases: dict[str, str] = {}
+    try:
+        from void.control.peripherals import list_monitors
+
+        screens = list_monitors()
+    except Exception:
+        screens = []
+    portraits = [m for m in screens if m.portrait]
+    primary = next((m for m in screens if m.primary), None)
+    sides = [m for m in screens if not m.primary and not m.portrait]
+    if primary:
+        aliases["primary"] = primary.hardware_id
+        aliases["main"] = primary.hardware_id
+        aliases[primary.name] = primary.hardware_id
+        if primary.width >= 3000:
+            aliases["ultrawide"] = primary.hardware_id
+    if len(portraits) == 1:
+        aliases["second"] = portraits[0].hardware_id
+        aliases["vertical"] = portraits[0].hardware_id
+        aliases[portraits[0].name] = portraits[0].hardware_id
+    if len(sides) == 1:
+        aliases["tv"] = sides[0].hardware_id
+        aliases["third"] = sides[0].hardware_id
+        aliases[sides[0].name] = sides[0].hardware_id
+    if aliases:
+        found["monitor_aliases"] = aliases
+
+    installed = _installed_names()
+    lighting = _first_installed(installed, ("OpenRGB", "SignalRgb", "Armoury Crate"))
+    if lighting:
+        found["lighting"] = {
+            "app": lighting,
+            "aliases": [],
+        }
+        found.setdefault("instructions", []).append(
+            f"{lighting} is the lighting app on this PC. Warm or cool lighting uses that app, not a video site."
+        )
+    music = _first_installed(installed, ("YouTube Music", "Spotify", "Apple Music"))
+    if music:
+        found["music"] = {"app": music, "aliases": ["yt music"] if "youtube" in music.casefold() else []}
+
+    policy = _window_policy()
+    keep = [str(x) for x in (policy.get("keep_open") or []) if str(x).strip()]
+    if keep:
+        found["keep_open"] = keep
+
+    # Hints name only what this PC has. The owner's own topics are added to profile.json, never here.
+    hints = [f"Open {music}."] if music else []
+    if lighting:
+        hints.append(f"Set {lighting} lighting.")
+    if hints:
+        found["speech_hints"] = hints
+    return found
+
+
+def seed_persona_from_memories(contents: list[str]) -> None:
+    data = load_profile()
+    persona = dict(data.get("persona") or {})
+    blob = " ".join(contents).lower()
+    changed = False
+    if not persona.get("style") and "jarvis" in blob:
+        persona["style"] = "JARVIS from Iron Man: composed, precise, dry wit, British butler-engineer"
+        changed = True
+    if not persona.get("address") and re_sir(blob):
+        persona["address"] = "sir"
+        changed = True
+    if not persona.get("voice") and persona.get("style"):
+        persona["voice"] = "bm_george"
+        changed = True
+    if changed:
+        data["persona"] = persona
+        save_profile(data)
+
+
+def re_sir(blob: str) -> bool:
+    return "call me sir" in blob or " as sir" in blob or blob.strip().startswith("sir")
+
+
+def _installed_names() -> list[str]:
+    try:
+        from void.control.apps import installed
+
+        return list(installed())
+    except Exception:
+        return []
+
+
+def _first_installed(names: list[str], wanted: tuple[str, ...]) -> str:
+    lower = {n.casefold(): n for n in names}
+    for item in wanted:
+        if item.casefold() in lower:
+            return lower[item.casefold()]
+    return ""
+
+
+def _window_policy() -> dict[str, Any]:
+    path = personal_dir().parent / "window-policy.json"
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}

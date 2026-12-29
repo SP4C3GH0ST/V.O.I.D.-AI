@@ -1,6 +1,6 @@
 """Speech lexicon: parse corrections and apply learned rewrites."""
 
-from void.voice.lexicon import apply, load, parse_correction
+from void.voice.lexicon import apply, load, owner_teaching_speech, parse_correction
 
 
 def test_parse_i_said_not() -> None:
@@ -21,3 +21,10 @@ def test_apply_learned_phrase() -> None:
 
 def test_ignore_non_correction() -> None:
     assert parse_correction("Open Word and write about computers.") is None
+
+
+def test_window_correction_is_not_speech_teaching() -> None:
+    text = "The window on my right screen is not file explorer. It is YouTube music."
+    assert parse_correction(text) is None
+    assert owner_teaching_speech(text) is False
+    assert owner_teaching_speech("I said YouTube Music not file explorer.") is True

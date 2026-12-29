@@ -24,7 +24,21 @@ from void.control.windows import launch_notepad, list_visible_windows
 Cell = str | int | float | bool | None
 
 OPENABLE = frozenset(
-    {".xlsx", ".docx", ".txt", ".md", ".csv", ".json", ".png", ".py", ".js", ".ts", ".html", ".css"}
+    {
+        ".xlsx",
+        ".docx",
+        ".pptx",
+        ".txt",
+        ".md",
+        ".csv",
+        ".json",
+        ".png",
+        ".py",
+        ".js",
+        ".ts",
+        ".html",
+        ".css",
+    }
 )
 PREVIEW_TEXT = frozenset(
     {
@@ -172,7 +186,7 @@ def write_document(path: Path, title: str, body: str) -> bool:
     return bool(reopened.paragraphs) and reopened.paragraphs[0].text == title
 
 
-_APPS = {".xlsx": "excel.exe", ".docx": "winword.exe"}
+_APPS = {".xlsx": "excel.exe", ".docx": "winword.exe", ".pptx": "powerpnt.exe"}
 
 
 def _installed_app(exe: str) -> Path | None:

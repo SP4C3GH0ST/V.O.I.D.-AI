@@ -61,6 +61,7 @@ from void.domain.models import (
     MemoryItem,
     MemoryKind,
     MemoryPrivacy,
+    NodeKind,
     NodeStatus,
     PolicyDecisionKind,
     ProjectEdgeSpec,
@@ -78,7 +79,8 @@ from void.domain.models import (
 )
 from void.persistence import agent_repo, memory_repo, project_repo, repo, speech_repo, tool_repo
 from void.persistence.db import make_engine, make_sessionmaker
-from void.projects import ProjectPlanError, demo_report_plan, next_weekly_run, validate_dag
+from void.memory import looks_like_secret
+from void.projects import ProjectPlanError, demo_report_plan, next_weekly_run, task_plan, validate_dag
 from void.runtime.assistant import AssistantRuntime
 from void.runtime.base import AgentRuntime, RuntimeUnavailable
 from void.runtime.fixture import FixtureRuntime
@@ -281,6 +283,11 @@ class ProjectPatchIn(BaseModel):
 class ProjectDemoIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     topic: str = Field(default="solar policy", min_length=1, max_length=120)
+    guidelines: str = Field(default="", max_length=3_500)
+    name: str = Field(default="", max_length=120)
+    online: bool | None = None
+    depth: str | None = Field(default=None, max_length=16)
+    saves: list[str] | None = None
 
 
 class ProjectScheduleIn(BaseModel):
@@ -518,6 +525,12 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        try:
+            from void.personal.profile import ensure_seeded
+
+            ensure_seeded()
+        except Exception:
+            log.exception("personal profile seed failed")
         engine = make_engine(settings, db_password, db_name)
         sm = make_sessionmaker(engine)
         rt, supervisor = (
@@ -609,6 +622,26 @@ def create_app(
                 lex_rows = await speech_repo.list_corrections(lex_s, limit=400)
             speech_lexicon.load([(r["heard"], r["meant"], r["hits"]) for r in lex_rows])
             voice.teach_speech = ops.correct_speech
+            try:
+                from void.personal.profile import ensure_seeded, seed_persona_from_memories
+
+                ensure_seeded()
+                from void.personal.classify import classify_memory
+
+                async with sm() as mem_s:
+                    memories = await memory_repo.list_memories(mem_s, principal_id="owner", limit=500)
+                    seed_persona_from_memories([m.content for m in memories])
+                    for item in memories:
+                        folder = classify_memory(
+                            item.content, kind=item.kind.value, scope=item.scope, use_model=False
+                        )
+                        if folder != item.scope:
+                            await memory_repo.update_memory(
+                                mem_s, principal_id="owner", memory_id=item.id, scope=folder
+                            )
+                    await mem_s.commit()
+            except Exception:
+                log.exception("personal profile setup failed")
         settings.workspace_dir.mkdir(parents=True, exist_ok=True)
         app.state.void = state
         warming: asyncio.Task[None] | None = None
@@ -1972,11 +2005,13 @@ def _routes(app: FastAPI) -> None:
         st = _state(request)
 
         async def tx(s: AsyncSession) -> tuple[MemoryItem, list[Event]]:
+            from void.personal.classify import folder_for
+
             item = await memory_repo.create_memory(
                 s,
                 principal_id=p.id,
                 content=body.content,
-                scope=body.scope,
+                scope=folder_for(body.content, kind=body.kind.value, scope=body.scope),
                 kind=body.kind,
                 source=body.source,
                 privacy=body.privacy,
@@ -2760,7 +2795,44 @@ def _routes(app: FastAPI) -> None:
     ) -> ProjectPlan:
         st = _state(request)
         try:
-            name, desc, nodes, edges = demo_report_plan(body.topic)
+            configured = body.online is not None or body.depth is not None or body.saves is not None
+            if configured:
+                name, desc, nodes, edges = task_plan(
+                    body.topic,
+                    online=True if body.online is None else body.online,
+                    depth=body.depth or "full",
+                    saves=body.saves,
+                )
+            else:
+                name, desc, nodes, edges = demo_report_plan(body.topic)
+            guide = body.guidelines.strip()
+            if guide:
+                if looks_like_secret(guide):
+                    raise ProjectPlanError("guidelines are invalid")
+                desc = f"{desc} Owner guidelines: {guide[:500]}"
+                rebuilt: list[ProjectNodeSpec] = []
+                for node in nodes:
+                    if node.kind is NodeKind.AGENT:
+                        room = max(0, 4_000 - len(node.prompt) - 24)
+                        rebuilt.append(
+                            ProjectNodeSpec(
+                                id=node.id,
+                                kind=node.kind,
+                                title=node.title,
+                                prompt=f"{node.prompt}\n\n# Owner guidelines\n{guide[:room]}",
+                                max_retries=node.max_retries,
+                                effect_key=node.effect_key,
+                            )
+                        )
+                    else:
+                        rebuilt.append(node)
+                nodes = rebuilt
+                validate_dag(nodes, edges)
+            custom = body.name.strip()
+            if custom:
+                if looks_like_secret(custom):
+                    raise ProjectPlanError("name is invalid")
+                name = custom
         except ProjectPlanError as e:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
 
@@ -2928,6 +3000,7 @@ def _routes(app: FastAPI) -> None:
             await project_repo.set_run_status(
                 s, run_id=run_id, status=NodeStatus.CANCELLED, error="cancelled"
             )
+            await project_repo.cancel_open_checkpoints(s, run_id=run_id)
         return await _owned_project_run(st, run_id, p)
 
     @app.post("/v1/project-runs/{run_id}/approve/{node_id}", response_model=ProjectRunRecord)
@@ -3038,6 +3111,50 @@ def _routes(app: FastAPI) -> None:
         if updated is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "schedule not found")
         return updated
+
+    @app.get("/v1/personal/models")
+    async def personal_models(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
+    ) -> dict[str, Any]:
+        from void.personal.models import status
+
+        return status()
+
+    @app.put("/v1/personal/models")
+    async def personal_models_save(
+        request: Request,
+        body: dict[str, str],
+        p: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))],
+    ) -> dict[str, Any]:
+        from void.personal.models import save_models, status
+
+        try:
+            save_models(body)
+        except ValueError as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+        await _audit(
+            _state(request),
+            p.id,
+            Action.SETTINGS_WRITE,
+            "personal:models",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            "model folders updated",
+        )
+        out = status()
+        out["restart_required"] = True
+        return out
+
+    @app.post("/v1/personal/models/search")
+    async def personal_models_search(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
+    ) -> dict[str, Any]:
+        from void.personal.models import discover, status
+
+        found = discover()
+        out = status()
+        out["suggested"] = found
+        return out
 
     @app.get("/v1/models", response_model=ModelCatalogOut)
     async def list_models(

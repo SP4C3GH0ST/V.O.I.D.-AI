@@ -1,4 +1,4 @@
-"""After a task, minimize apps VOID used — except YouTube Music and Macro Deck, until the owner says otherwise."""
+"""After a task, minimize apps VOID used, except windows the owner asked to leave open."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import re
 from ctypes import wintypes
 from pathlib import Path
 
-_KEEP_DEFAULT = ("youtube music", "macro deck", "v.o.i.d", "cursor")
+_KEEP_DEFAULT = ("v.o.i.d", "void", "cursor")
 _SKIP_PROCESS = {
     "explorer.exe",
     "searchhost.exe",
@@ -35,7 +35,7 @@ def policy() -> dict[str, object]:
                 return data
         except json.JSONDecodeError:
             pass
-    data = {"minimize_after_task": True, "keep_open": ["YouTube Music", "Macro Deck"]}
+    data = {"minimize_after_task": True, "keep_open": []}
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     return data
 
@@ -48,22 +48,46 @@ def remember_from_ask(asked: str) -> str | None:
         data["minimize_after_task"] = False
         _store().write_text(json.dumps(data, indent=2), encoding="utf-8")
         return "Do not minimize apps after a task until asked again."
-    if re.search(r"\bminimi[sz]e\b.{0,40}\b(after|when).{0,20}\b(task|done|finish)", text) or re.search(
-        r"\bexcept music and macro\s*deck\b", text
-    ):
+    keep_match = re.search(
+        r"\b(?:leave|keep)\s+(.+?)\s+(?:open|maximized|untouched)\b|\bexcept\s+(.+)$",
+        text,
+    )
+    if re.search(r"\bminimi[sz]e\b.{0,40}\b(after|when).{0,20}\b(task|done|finish)", text) or keep_match:
         data["minimize_after_task"] = True
-        data["keep_open"] = ["YouTube Music", "Macro Deck"]
+        keep = [str(x) for x in (data.get("keep_open") or []) if str(x).strip()]
+        if keep_match:
+            raw = keep_match.group(1) or keep_match.group(2) or ""
+            for part in re.split(r",| and ", raw):
+                name = part.strip(" .")
+                if name and name not in keep and name not in {"void", "cursor", "them", "it"}:
+                    keep.append(name)
+        data["keep_open"] = keep
         _store().write_text(json.dumps(data, indent=2), encoding="utf-8")
-        return "After a task, minimize apps except YouTube Music and Macro Deck."
+        try:
+            from void.personal.profile import load_profile, save_profile
+
+            profile = load_profile()
+            profile["keep_open"] = keep
+            save_profile(profile)
+        except Exception:
+            pass
+        kept = ", ".join(keep) or "VOID"
+        return f"After a task, minimize apps except {kept}."
     return None
 
 
 def after_task(used: list[str] | None = None) -> str:
-    """Minimize windows VOID used this turn, leaving YouTube Music and Macro Deck open."""
+    """Minimize windows VOID used this turn, leaving the owner's keep-open apps alone."""
     data = policy()
     if not data.get("minimize_after_task", True):
         return ""
-    keep = [str(x).lower() for x in (data.get("keep_open") or ["YouTube Music", "Macro Deck"])]
+    keep = [str(x).lower() for x in (data.get("keep_open") or [])]
+    try:
+        from void.personal.profile import load_profile
+
+        keep.extend(str(x).lower() for x in (load_profile().get("keep_open") or []))
+    except Exception:
+        pass
     keep.extend(_KEEP_DEFAULT)
     needles = [n.lower() for n in (used or []) if n]
     if not needles:

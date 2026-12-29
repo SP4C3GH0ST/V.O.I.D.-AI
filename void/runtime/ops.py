@@ -24,6 +24,7 @@ from void.domain.models import (
 )
 from void.persistence import agent_repo, memory_repo, project_repo, speech_repo
 from void.projects.dag import ProjectPlanError, demo_report_plan, validate_dag
+from void.runtime.disclosure import is_pc_control_topic, with_access
 from void.voice import lexicon
 
 log = logging.getLogger("void.ops")
@@ -96,7 +97,10 @@ class ChatOps:
             "routine": MemoryKind.DECISION,
         }
         mem_kind = kinds.get((kind or "fact").strip().lower(), MemoryKind.FACT)
-        use_scope = "routine" if (kind or "").lower() == "routine" else (scope or "global")
+        from void.personal.classify import classify_memory
+
+        asked_scope = "routine" if (kind or "").lower() == "routine" else (scope or "global")
+        use_scope = classify_memory(content, kind=kind or "fact", scope=asked_scope, use_model=True)
 
         async def go() -> str:
             async with self._sm() as s:
@@ -212,7 +216,7 @@ class ChatOps:
 
         return self._run(go())
 
-    def list_memories(self, *, limit: int = 12) -> str:
+    def list_memories(self, *, limit: int = 100) -> str:
         async def go() -> str:
             async with self._sm() as s:
                 items = await memory_repo.list_memories(s, principal_id=PRINCIPAL, limit=limit)
@@ -223,12 +227,20 @@ class ChatOps:
         return self._run(go())
 
     def relevant_memories(self, query: str, *, limit: int = 6) -> list[str]:
-        """For prompt injection — empty list on failure."""
+        """Standing memories for every turn, grouped later by folder. Query is kept for callers."""
 
         async def go() -> list[str]:
             async with self._sm() as s:
-                items = await memory_repo.search_memories(s, principal_id=PRINCIPAL, query=query, limit=limit)
-            return [m.content for m in items if m.content.strip()]
+                items = await memory_repo.list_memories(s, principal_id=PRINCIPAL, limit=200)
+            grouped: dict[str, list[str]] = {}
+            for item in items:
+                if item.content.strip():
+                    grouped.setdefault(item.scope or "notes", []).append(item.content.strip())
+            lines: list[str] = []
+            for folder, rows in grouped.items():
+                lines.append(f"[{folder}]")
+                lines.extend(f"- {row}" for row in rows)
+            return lines
 
         try:
             return self._run(go())
@@ -236,10 +248,42 @@ class ChatOps:
             log.exception("memory recall for prompt failed")
             return []
 
+    def classify_memories(self) -> int:
+        """Move memories that still sit in the catch-all folder into the folder that fits."""
+        from void.personal.classify import classify_memory
+
+        async def go() -> int:
+            changed = 0
+            async with self._sm() as s:
+                items = await memory_repo.list_memories(s, principal_id=PRINCIPAL, limit=500)
+                for item in items:
+                    folder = classify_memory(
+                        item.content, kind=item.kind.value, scope=item.scope, use_model=False
+                    )
+                    if folder != item.scope:
+                        await memory_repo.update_memory(
+                            s, principal_id=PRINCIPAL, memory_id=item.id, scope=folder
+                        )
+                        changed += 1
+                if changed:
+                    await s.commit()
+            return changed
+
+        try:
+            return self._run(go())
+        except Exception:
+            log.exception("memory classification failed")
+            return 0
+
     def create_guided_project(self, topic: str, guidelines: str) -> str:
         """Draft a cited-report project whose research/review prompts include the owner's specs."""
         clean = topic.strip() or "project"
         guide = guidelines.strip()
+        if is_pc_control_topic(f"{clean} {guide}"):
+            return (
+                "FAILED: brightness, sound, and microphone are PC controls, not a research report. "
+                "Use read_peripherals, set_brightness, set_volume, or set_microphone."
+            )
         try:
             name, desc, nodes, edges = demo_report_plan(clean)
         except ProjectPlanError as e:
@@ -279,9 +323,9 @@ class ChatOps:
                         edges=edges,
                     )
                     await s.commit()
-                    return (
+                    return with_access(
                         f"Draft project '{plan.name}' (id {plan.id}). "
-                        "Activate it, then run it — or ask me to activate and run it."
+                        "You can activate and run it from this chat."
                     )
                 except Exception:
                     await s.rollback()
@@ -303,7 +347,7 @@ class ChatOps:
             for p in plans:
                 steps = " → ".join(n.title for n in p.nodes[:6])
                 lines.append(f"- {p.name} [{p.status.value}] id={p.id}\n  {steps}")
-            return "\n".join(lines)
+            return with_access("\n".join(lines))
 
         return self._run(go())
 
@@ -323,7 +367,7 @@ class ChatOps:
                     raise
             if plan is None:
                 return "FAILED: project not found or cannot activate from its current status"
-            return f"Activated '{plan.name}'."
+            return with_access(f"Activated '{plan.name}'. You can run it from this chat.")
 
         try:
             return self._run(go())
@@ -344,11 +388,18 @@ class ChatOps:
             if plan.status is not ProjectStatus.ACTIVE:
                 return f"FAILED: project is {plan.status.value}; activate it first"
             run = await self._projects.start_run(principal_id=PRINCIPAL, plan=plan)
-            return f"Started run {run.id} for '{plan.name}' (status {run.status.value})."
+            return with_access(
+                f"Started run {run.id} for '{plan.name}' (status {run.status.value}). "
+                "Approval, if needed, appears in this chat."
+            )
 
         try:
             return self._run(go())
         except Exception as e:
+            from services.api.project_service import ProjectRunRejected
+
+            if isinstance(e, ProjectRunRejected):
+                return f"FAILED: {e}"
             return f"FAILED: {e}"
 
     def list_workflows(self) -> str:
@@ -376,12 +427,18 @@ class ChatOps:
                 "Recent runs:",
                 *run_lines,
             ]
-            return "\n".join(parts)
+            return with_access("\n".join(parts))
 
         return self._run(go())
 
     def propose_agent_trio(self, topic: str) -> str:
         from void.agents.factory import ProposalRejected
+
+        if is_pc_control_topic(topic):
+            return (
+                "FAILED: brightness, sound, and microphone are PC controls, not a research team. "
+                "Use read_peripherals, set_brightness, set_volume, or set_microphone."
+            )
 
         try:
             specs = propose_trio(topic)
@@ -408,10 +465,10 @@ class ChatOps:
                 except Exception:
                     await s.rollback()
                     raise
-            return (
+            return with_access(
                 "Proposed agent trio as drafts:\n"
                 + "\n".join(f"- {n}" for n in names)
-                + "\nActivate them or ask me to create a project and run the research now."
+                + "\nYou can activate them from this chat, or ask me to create the project and run it."
             )
 
         try:

@@ -151,13 +151,24 @@ def tool_nudge(text: str, *, has_ops: bool) -> str | None:
             "Use `list_projects`, `list_workflows`, `list_agents`, or `list_memories` as fits the ask — "
             "do not invent the list."
         )
+    from void.runtime.pc_intent import is_peripheral_ask
+
+    peripheral = is_peripheral_ask(text)
+    if peripheral:
+        notes.append(
+            "This is basic PC control (brightness, sound, or microphone). Call `read_peripherals`, "
+            "`set_brightness`, `set_volume`, `set_microphone`, or `revert_peripheral`. "
+            "Name the one monitor. Do not create a research project or propose agents for this. "
+            "Tell the owner in plain words what was read or changed, and that they can say revert."
+        )
     wants_agents = bool(
         re.search(
             r"\b(propose|create|make|start|set\s+up)\b.{0,40}\bagents?\b|\bagentic\b|\bagentec\b",
             text,
             re.I,
         )
-    )
+    ) and not peripheral
+    project = project and not peripheral
     if has_ops and wants_agents:
         notes.append(
             "Call `propose_agents` for the topic (or each side of a comparison), then `create_project` "

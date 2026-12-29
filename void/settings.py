@@ -70,19 +70,17 @@ class Settings(BaseSettings):
     max_concurrent_runs: int = 2
     max_request_bytes: int = 64_000
 
-    # Local speech recognition (Phase 3). The model files live outside the repo, on the owner's
-    # models drive by default; see `asr_root`.
+    # Local speech recognition (Phase 3). Folders come from Settings on this PC; see `asr_root`.
     asr_model: str = "large-v3-turbo"
     # Runs on the processor, while the GPU is needed elsewhere.
     asr_low_power_model: str = "small.en"
-    asr_model_root: Path = Path(r"E:\ollama-models\whisper")
+    asr_model_root: Path | None = None
     # Kokoro speech output; without its files the Windows voices are used. See scripts/setup_voice.py.
     # Kokoro voices joined with "+" are blended.
-    # British male Kokoro mix — closest local stand-in for a composed Jarvis register.
     tts_voice: str = "bm_george"
-    tts_model_root: Path = Path(r"E:\ollama-models\kokoro")
+    tts_model_root: Path | None = None
     # Tells the owner's voice from V.O.I.D.'s own. See scripts/setup_voice.py.
-    speaker_model_root: Path = Path(r"E:\ollama-models\speaker")
+    speaker_model_root: Path | None = None
 
     @field_validator("bind")
     @classmethod
@@ -136,26 +134,30 @@ class Settings(BaseSettings):
         """Owner-visible artifacts (docs, sheets, notes). Defaults to Downloads\\VOID."""
         return self.workspace_root or _default_workspace_dir()
 
+    def _model_root(self, kind: str, override: Path | None) -> Path:
+        if override is not None:
+            return override
+        try:
+            from void.personal.models import folder_for
+
+            found = folder_for(kind)
+            if found is not None:
+                return found
+        except Exception:
+            pass
+        return self.data_dir / "models" / kind
+
     @property
     def asr_root(self) -> Path:
-        candidate = self.asr_model_root
-        if candidate.exists() or candidate.parent.exists():
-            return candidate
-        return self.data_dir / "models" / "whisper"
+        return self._model_root("whisper", self.asr_model_root)
 
     @property
     def tts_root(self) -> Path:
-        candidate = self.tts_model_root
-        if candidate.exists() or candidate.parent.exists():
-            return candidate
-        return self.data_dir / "models" / "kokoro"
+        return self._model_root("kokoro", self.tts_model_root)
 
     @property
     def speaker_root(self) -> Path:
-        candidate = self.speaker_model_root
-        if candidate.exists() or candidate.parent.exists():
-            return candidate
-        return self.data_dir / "models" / "speaker"
+        return self._model_root("speaker", self.speaker_model_root)
 
     @property
     def voice_profile_path(self) -> Path:
@@ -164,4 +166,13 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    settings = Settings()
+    try:
+        from void.personal.profile import load_profile
+
+        voice = str((load_profile().get("persona") or {}).get("voice") or "").strip()
+        if voice:
+            settings.tts_voice = voice
+    except Exception:
+        pass
+    return settings

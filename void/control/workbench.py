@@ -16,6 +16,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlparse
 
+from void.control.guard import refuse_if_unsafe
 from void.control.web import WebToolError, pinned_client, validate_public_url
 
 TIMEOUT_S = 180
@@ -122,6 +123,10 @@ def run_python(workspace: Path, code: str, *, timeout_s: float = TIMEOUT_S) -> d
         raise WorkbenchError("no code to run")
     if len(code) > MAX_CODE:
         raise WorkbenchError("that code is too long to run")
+    try:
+        refuse_if_unsafe(code)
+    except ValueError as e:
+        raise WorkbenchError(str(e)) from e
     folder = work_dir(workspace)
     script = folder / f"step_{uuid.uuid4().hex[:8]}.py"
     script.write_text(code, encoding="utf-8")
@@ -137,6 +142,10 @@ def run_shell(workspace: Path, command: str, *, timeout_s: float = TIMEOUT_S) ->
         raise WorkbenchError("no command to run")
     if len(command) > MAX_CODE:
         raise WorkbenchError("that command is too long to run")
+    try:
+        refuse_if_unsafe(command)
+    except ValueError as e:
+        raise WorkbenchError(str(e)) from e
     return _run(
         [_powershell(), "-NoProfile", "-NonInteractive", "-Command", command],
         work_dir(workspace),

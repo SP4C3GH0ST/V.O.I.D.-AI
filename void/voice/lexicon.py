@@ -87,6 +87,23 @@ def apply(text: str) -> str:
     return out
 
 
+_SPEECH_TEACH = re.compile(
+    r"\b(misheard|mishear|you heard|i said|i meant|heard (me )?wrong|"
+    r"speech (map|correction)|not what i said)\b|correction\s*:",
+    re.I,
+)
+
+
+def owner_teaching_speech(text: str) -> bool:
+    """True only when the owner is correcting what VOID heard, not what it said or saw."""
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    if parse_correction(raw):
+        return True
+    return bool(_SPEECH_TEACH.search(raw))
+
+
 def parse_correction(text: str) -> tuple[str, str] | None:
     """If the owner is teaching a mishearing, return (heard_wrong, meant)."""
     raw = (text or "").strip()
