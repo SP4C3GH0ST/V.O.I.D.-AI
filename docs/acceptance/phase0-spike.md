@@ -62,7 +62,7 @@ Not run. The spec requires an isolated Windows test account or VM; neither exist
 | Client timeout raised | PASS | PASS |
 | Unknown model | HTTP 404 | HTTP 404 |
 
-Model files live on `E:\ollama-models` (`OLLAMA_MODELS`, user scope).
+Model files live on `<models folder>` (`OLLAMA_MODELS`, user scope).
 
 ## 5. Render benchmark
 
@@ -81,4 +81,4 @@ Preliminary: measured in Edge, not the Electron shell; inference throughput whil
 
 ## Environment changes made during Phase 0
 
-Installed via winget with owner approval: Git, uv, Ollama, Node.js LTS 26.15.1 (upgraded from 24.14.1), Docker Desktop. WSL installed (elevated). `OLLAMA_MODELS=E:\ollama-models` set for the user; the first 8B download was moved there from `C:`. Reboot still required for WSL/Docker.
+Installed via winget with owner approval: Git, uv, Ollama, Node.js LTS 26.15.1 (upgraded from 24.14.1), Docker Desktop. WSL installed (elevated). `OLLAMA_MODELS=<models folder>` set for the user; the first 8B download was moved there from `C:`. Reboot still required for WSL/Docker.

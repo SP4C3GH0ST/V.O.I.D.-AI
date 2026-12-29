@@ -7,7 +7,7 @@
 | Node.js | 26.15.1 | Required by OpenClaw (>=26.1.0) and Hermes |
 | uv | 0.14.0 | Manages pinned Python 3.12 for project environments |
 | Git | 2.56.1 | |
-| Ollama | 0.40.25 | Models in `E:\ollama-models` (`OLLAMA_MODELS`, user env) |
+| Ollama | 0.40.25 | Models in `<models folder>` (`OLLAMA_MODELS`, user env) |
 | Docker Desktop | 29.10.2 | Needs a reboot after WSL install before first start |
 | WSL | 3.0.5 | No Linux distribution installed |
 
@@ -64,10 +64,10 @@ Ollama is started if it is not running. `gemma4:12b`, `qwen3:8b` and `qwen3:14b`
 
 ## Using voice and tools
 
-- **Tools screen:** the fixed registry — List windows and Read a public page (read-only, no approval), Open a note in Notepad and Write a spreadsheet (approval), Screenshot (approval; whole screen). For an approval-gated action: Preview → read the exact preview and hash → Approve → Execute. The green "Verified" line plus the outcome JSON is a checked postcondition, not a guess. Files are written inside the VOID workspace (`<data_dir>\workspace`, i.e. `%LOCALAPPDATA%\VOID\workspace` on this PC unless `workspace_root` is configured); editing arbitrary existing files is deliberately not offered.
+- **Tools:** used from chat. The fixed registry — List windows and Read a public page (read-only, no approval), Open a note in Notepad and Write a spreadsheet (approval), Screenshot (approval; whole screen). For an approval-gated action: Preview → read the exact preview and hash → Approve → Execute. The green "Verified" line plus the outcome JSON is a checked postcondition, not a guess. Files are written inside the VOID workspace (`<data_dir>\workspace`, i.e. `%LOCALAPPDATA%\VOID\workspace` on this PC unless `workspace_root` is configured); editing arbitrary existing files is deliberately not offered.
 - **Approvals screen:** every preview created, with risk, status (pending/approved/denied/consumed/revoked/expired) and expiry time. Approve or deny pending ones; revoke approved ones before they run. Approvals expire after five minutes and work once. Changing the arguments after approval invalidates it — that is the tamper defence (T17) working as designed.
 - **Voice:** the voice button starts a conversation: talk, pause, and V.O.I.D. acts and answers aloud, then listens again. Say goodbye, press End, or stay silent for three minutes to finish; Interrupt cuts a reply short and listens at once. The microphone button only dictates into the message box. Mute turns microphone and speech off. Install the natural voice with `scripts\setup_voice.py`. The face button on the brain tile, or Settings → Appearance → Show, switches between the brain and the face.
-- **Settings → Voice:** transcription engine and microphone status, current voice state, and the mute checkbox. The whisper model files live on `E:\ollama-models\whisper` on this PC (`asr_model_root` setting).
+- **Settings → Voice:** transcription engine and microphone status, current voice state, and the mute checkbox. The whisper model files live on `<models folder>\whisper` on this PC (`asr_model_root` setting).
 - **Volume pumping while it talks:** fixed — the reply is only lowered when your voice is clearly recognised, not on its own echo. Restart V.O.I.D. to pick that up. If it still pumps, run voice setup again or Forget my voice.
 - **If V.O.I.D. answers itself:** it should not be able to, because it does not listen while it speaks. Please keep the log: look in `%LOCALAPPDATA%\VOID\logs` for lines with `after echo removal`. They give the level before and after and the measured delay of the speaker. Less than 15 dB of difference means the echo is not being found.
 - **Test account for broader desktop control:** UFO-style automation stays disabled until it can run in the separate standard account. The owner creates it once, elevated: `powershell -ExecutionPolicy RemoteSigned -File scripts\setup-test-account.ps1` (prompts for a password; the script stores nothing). Remove it later with `Remove-LocalUser -Name voidtest` in an elevated shell.
@@ -160,5 +160,5 @@ powershell -ExecutionPolicy RemoteSigned -File .\scripts\phase0-smoke.ps1
 |---|---|---|
 | Spike gateway state and transcripts | `spikes\.openclaw-state\` | No |
 | Spike results | `spikes\results\*.json` | Yes (synthetic data) |
-| Models | `E:\ollama-models` | No |
+| Models | `<models folder>` | No |
 | Upstream checkouts | `references\` | No |

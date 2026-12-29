@@ -16,6 +16,7 @@ Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each ends at a 
 | 7 | Tool factory, sandbox, learned skills, evaluator | T11, T15–T18 | | **Built, review open.** [Evidence](acceptance/phase7.md) |
 | — | Post-7 hardening (voice, browser URLs, research, icons) | Unit suites + notes | 25 Dec 2026 | **Pushed.** [Notes](acceptance/hardening-2026-12-25.md) |
 | — | Post-7 hardening H1–H5 (voice stop, desktop, PC hands, general work, security) | Unit suites + notes | 28 Dec 2026 | **Pushed.** [Notes](acceptance/hardening-2026-12-28.md) |
+| — | Post-7 hardening H8–H13 (personal split, projects, desktop, code checks) | Unit, database and desktop suites | 29 Dec 2026 | **Pushed.** [Notes](PROGRESS.md) |
 | 8 | Phone access, installer, hardening | T20, T22–T25 | | **Not started; next** |
 | 9 | Polished avatar (optional) | | | Not started as a phase; an early talking face came with Phase 3 |
 

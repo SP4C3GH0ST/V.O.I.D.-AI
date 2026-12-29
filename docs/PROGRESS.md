@@ -2,13 +2,47 @@
 
 **Current state:** Phases 0 to 7 pushed; hardening of 25, 28 and 29 Dec 2026 also on `main`. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
 
+## Hardening: report pages, app checks, code checks (29 Dec 2026)
+
+**Status:** pushed. Not a numbered phase. Follows H8–H10 and closes the failures listed there.
+
+**Checks on the owner's PC:** 330 unit tests passed, 1 skipped; 61 database tests passed; 42 desktop unit tests
+passed; 26 Playwright app tests passed, with accessibility checks on every screen. `ruff`, `mypy` and `tsc` are clean.
+Tests that need a real model or a real microphone (`live`) were not run.
+
+### H11 Projects (Phase 6)
+
+- An Artifact is now a self-contained web page with contents, tables and sources, built only from the reviewed text.
+  It was a plain `.md` file.
+- Full report offers all five save formats: Artifact, Notepad, DOCX, spreadsheet and PPT.
+
+### H12 Desktop (Phase 2)
+
+- A preview opened while a task is running stays open when the task finishes, and a report fills the panel.
+- The select arrows and brain labels follow the accent colour in every palette.
+- The dimmest grey text is lighter, so it meets the contrast rule. Tabs are announced as tabs.
+- The unused Agents, Tools and Workflows screens are removed. Their work is done from chat and Tasks.
+- App tests use their own personal folder, workspace and an emptied test database, never the owner's.
+
+### H13 PC control and code checks (Phase 3)
+
+- The last names of one PC's apps left the product code. They are read from the personal profile (`tile_app`).
+- The Steam price region comes from Windows instead of being fixed.
+- A webpage ask always saves a webpage. A blocked tool says why it is blocked for that turn.
+- Two faults found by the type checker are fixed: starting a new Audacity project called a function that did not
+  exist, and a bad model-folder request crashed instead of returning an error. The Audacity fix has not been tried
+  against the real app.
+
+**Dependency audit:** npm, none. Python, one: CVE-2026-137940 in Pillow 13.0.0 (`ImageMath` can crash on a crafted
+TIFF). VOID does not use `ImageMath`, and no fixed version exists yet.
+
 ## Hardening: personal split, PC peripherals, tasks (29 Dec 2026)
 
 **Status:** pushed. Not a numbered phase. Follows H1–H7.
 
 **Checks:** 323 unit tests passed, 3 failed, 1 skipped; 42 desktop tests passed. The failures are in
 `test_apps.py`, `test_companion.py` and `test_toolbox.py`. `tsc` reports two errors in `synth.ts`, and `ruff`
-still reports lint findings, so CI is red. Database and live tests were not run for this push.
+still reports lint findings, so CI is red. Database and live tests were not run for this push. Fixed in H11–H13.
 
 ### H8 Personal split and PC control (Phase 3)
 
@@ -65,11 +99,11 @@ still reports lint findings, so CI is red. Database and live tests were not run 
 
 ### H3 PC hands (Phase 3)
 
-- Screen look and click, Chrome UI Automation, GREENTEK lighting, volume, Steam, Edge, inventory, and window tidy after a task (YouTube Music and Macro Deck stay open).
+- Screen look and click, Chrome UI Automation, lighting, volume, Steam, Edge, inventory, and window tidy after a task (the owner's keep-open apps stay open).
 
 ### H4 General work (Phase 3)
 
-- Chat tools `run_python`, `run_shell`, `download_file`, `view_image`. No per-app Macro Deck script.
+- Chat tools `run_python`, `run_shell`, `download_file`, `view_image`. No per-app scripts.
 - After app-changing work, a screenshot must show the request done before VOID may claim success.
 
 ### H5 Security (Phase 5)
