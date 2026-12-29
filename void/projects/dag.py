@@ -199,7 +199,7 @@ SAVE_FOR_DEPTH: dict[str, tuple[str, ...]] = {
     "brief": ("note", "docx"),
     "medium": ("note", "docx", "sheet"),
     "deep": ("note", "docx", "sheet", "ppt"),
-    "full": ("artifact",),
+    "full": ("artifact", "note", "docx", "sheet", "ppt"),
     "thesis": ("artifact", "note", "docx", "sheet", "ppt"),
 }
 _SAVE_NODE = {
@@ -207,7 +207,7 @@ _SAVE_NODE = {
     "docx": ("write_docx", "Save a Word document", "save_docx"),
     "sheet": ("write_sheet", "Save a spreadsheet", "save_sheet"),
     "ppt": ("write_ppt", "Save a slide deck", "save_ppt"),
-    "artifact": ("write_artifact", "Write cited report to workspace", "write_report"),
+    "artifact": ("write_artifact", "Build the report page", "save_artifact"),
 }
 _DEPTH_RESEARCH = {
     "brief": "Write a short brief of about 250 words with the main facts.",

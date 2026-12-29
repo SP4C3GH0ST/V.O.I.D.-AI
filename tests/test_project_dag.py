@@ -63,7 +63,9 @@ def test_demo_report_plan_is_valid_five_node_dag() -> None:
 
 
 def test_task_plan_depth_saves_and_offline_thesis() -> None:
-    _name, desc, nodes, edges = task_plan("solar policy", online=True, depth="medium", saves=["note", "docx", "sheet"])
+    _name, desc, nodes, edges = task_plan(
+        "solar policy", online=True, depth="medium", saves=["note", "docx", "sheet"]
+    )
     assert "medium" in desc
     ids = [n.id for n in nodes]
     assert ids[:3] == ["research", "review", "approve_publish"]
@@ -85,3 +87,11 @@ def test_next_weekly_run_handles_dst_and_invalid_timezone() -> None:
 
     with pytest.raises(ProjectPlanError, match="timezone"):
         next_weekly_run(timezone="Not/A_Zone", weekday=0, hour=9, minute=0)
+
+
+def test_a_full_report_offers_every_format_and_builds_a_page() -> None:
+    every = ["artifact", "note", "docx", "sheet", "ppt"]
+    _name, _desc, nodes, _edges = task_plan("solar policy", depth="full", saves=every)
+    effects = {n.id: n.effect_key for n in nodes}
+    assert effects["write_artifact"] == "save_artifact"
+    assert {"write_note", "write_docx", "write_sheet", "write_ppt"} <= set(effects)

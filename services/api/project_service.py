@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from services.api.events import EventWriter
 from void.control.documents import write_document, write_spreadsheet
 from void.control.pptx import write_presentation
+from void.control.report_page import build as build_report_page
 from void.domain.models import (
     EffectStatus,
     Event,
@@ -41,7 +42,7 @@ ACTOR_VOID = "void"
 LEASE_SECONDS = 30
 SCHEDULER_POLL_S = 15.0
 MAX_NODE_TIMEOUT_S = 300
-DEPTH_PROFILE = {
+DEPTH_PROFILE: dict[str, dict[str, Any]] = {
     "brief": {"steps": 4, "timeout": 180, "models": ("ollama/qwen3:8b",)},
     "medium": {"steps": 6, "timeout": 240, "models": ("ollama/gemma4:12b",)},
     "deep": {"steps": 8, "timeout": 360, "models": ("ollama/qwen3:14b", "ollama/gemma4:12b")},
@@ -51,8 +52,8 @@ DEPTH_PROFILE = {
 ONLINE_TOOLS = {"web_search", "news_search", "read_article", "read_page"}
 
 
-def _sheet_rows(body: str) -> list[list[str]]:
-    rows: list[list[str]] = []
+def _sheet_rows(body: str) -> list[list[Any]]:
+    rows: list[list[Any]] = []
     for raw in body.splitlines():
         line = raw.strip()
         if not line:
@@ -144,7 +145,8 @@ class ProjectService:
                 raise ProjectRunRejected(f"project {locked.name!r} is {locked.status.value}, not active")
             if await project_repo.has_active_run(s, project_id=plan.id):
                 raise ProjectRunRejected(
-                    f"{locked.name} already has a run in progress. Approve, deny, or cancel that run instead of starting another."
+                    f"{locked.name} already has a run in progress. "
+                    "Approve, deny, or cancel that run instead of starting another."
                 )
             run = await project_repo.create_project_run(s, principal_id=principal_id, plan=locked)
             ev = await repo.append_event(
@@ -542,7 +544,7 @@ class ProjectService:
     async def _pick_model(self, depth: str | None) -> str:
         """Use a stronger installed model for deeper research, and fall back to the default."""
         profile = DEPTH_PROFILE.get(depth or "")
-        candidates = list(profile["models"]) if profile else []
+        candidates: list[str] = list(profile["models"]) if profile else []
         candidates.append(self._default_model)
         allows = getattr(self._runtime, "allows", None)
         allowed = getattr(self._runtime, "_allowed", None)
@@ -676,6 +678,7 @@ class ProjectService:
             "save_docx": ".docx",
             "save_sheet": ".xlsx",
             "save_ppt": ".pptx",
+            "save_artifact": ".html",
             "write_report": ".md",
         }.get(effect_key, ".md")
         rel = f"projects/{str(run_id)[:8]}-{slug}{kind}"
@@ -690,6 +693,8 @@ class ProjectService:
             write_spreadsheet(dest, "Report", ["Item", "Detail"], rows)
         elif kind == ".pptx":
             write_presentation(dest, title[:120], body)
+        elif kind == ".html":
+            dest.write_text(build_report_page(title, body), encoding="utf-8")
         else:
             dest.write_text(body, encoding="utf-8")
         return rel
