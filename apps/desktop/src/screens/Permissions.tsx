@@ -7,6 +7,27 @@ type Policy = {
   never_interrupt_fullscreen: boolean;
 };
 
+const CATEGORIES: { id: string; label: string; hint: string; match: RegExp }[] = [
+  {
+    id: "everyday",
+    label: "Everyday apps",
+    hint: "Notepad, Calculator, Photos, Settings, File Explorer, Terminal, and similar.",
+    match: /notepad|calculator|paint|photos|snipping|file explorer|windows explorer|settings|clock|sticky|wordpad|terminal|powershell|command prompt|task manager|control panel/i,
+  },
+  {
+    id: "lifestyle",
+    label: "Lifestyle apps",
+    hint: "ChatGPT, WhatsApp, Spotify, YouTube, Discord, Telegram, and similar.",
+    match: /chatgpt|whatsapp|spotify|youtube|discord|telegram|instagram|netflix|messenger|signal|slack|teams|tiktok|steam|audacity/i,
+  },
+  {
+    id: "browsers",
+    label: "Browsers",
+    hint: "Chrome, Edge, Firefox, and other installed browsers.",
+    match: /chrome|edge|firefox|brave|opera|vivaldi|chromium/i,
+  },
+];
+
 /** Owner control plane for which installed apps VOID may launch. Default deny. */
 export function Permissions() {
   const [apps, setApps] = useState<AccessApp[]>([]);
@@ -20,6 +41,7 @@ export function Permissions() {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<"all" | "granted" | "denied">("all");
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -68,6 +90,37 @@ export function Permissions() {
     else void load();
   };
 
+  const grantCategory = async (category: (typeof CATEGORIES)[number]) => {
+    const matched = apps.filter((a) => category.match.test(a.name));
+    const names = matched.filter((a) => !a.granted).map((a) => a.name);
+    setFilter("all");
+    setQ("");
+    if (matched.length === 0) {
+      setNote(null);
+      setError(`No ${category.label.toLowerCase()} were found in the installed list.`);
+      return;
+    }
+    if (names.length === 0) {
+      setError(null);
+      setNote(`All ${matched.length} ${category.label.toLowerCase()} are already allowed. The list below is unchanged.`);
+      return;
+    }
+    setBusy("category");
+    for (const name of names) {
+      const r = await window.void.grantAccess(name, true);
+      if (!r.ok) {
+        setBusy(null);
+        setError(r.error);
+        void load();
+        return;
+      }
+    }
+    setBusy(null);
+    setError(null);
+    setNote(`Allowed ${names.length} ${category.label.toLowerCase()}.`);
+    void load();
+  };
+
   const patchPolicy = async (partial: Partial<Policy>) => {
     const next = { ...policy, ...partial };
     setPolicy(next);
@@ -95,6 +148,7 @@ export function Permissions() {
           {error}
         </p>
       )}
+      {note && <p className="hint">{note}</p>}
 
       <section className="card" aria-labelledby="perm-policy-h">
         <h2 id="perm-policy-h">Security policy</h2>
@@ -126,8 +180,26 @@ export function Permissions() {
         </div>
         <p className="hint">
           {grantedCount} granted · {installedCount} installed on this PC. Speech and Listen use VOID&apos;s local system
-          voice — not a separate tool.
+          voice — not a separate tool. Grants are what VOID uses when chat or a task opens an app.
         </p>
+        <div className="perm-cats">
+          {CATEGORIES.map((c) => {
+            const matched = apps.filter((a) => c.match.test(a.name));
+            const waiting = matched.filter((a) => !a.granted).length;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                className="ghost small"
+                title={c.hint}
+                disabled={busy !== null || loading}
+                onClick={() => void grantCategory(c)}
+              >
+                Allow {c.label} ({waiting} waiting · {matched.length} found)
+              </button>
+            );
+          })}
+        </div>
       </section>
 
       <section className="card" aria-labelledby="perm-apps-h">

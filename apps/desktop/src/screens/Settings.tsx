@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Preferences } from "@void/contracts";
+import type { PersonalModelsOut } from "../../electron/bridge";
 import type { ShellInfo } from "../../electron/bridge";
 import { latestFrames, onFrames, type FrameSnapshot } from "../core/frames";
 import { PALETTE_LABELS, PALETTES, usePrefersReducedMotion, type Appearance } from "../settings";
@@ -27,10 +28,13 @@ interface Props {
 export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb }: Props) {
   const [frames, setFrames] = useState<FrameSnapshot | null>(latestFrames());
   const [info, setInfo] = useState<ShellInfo | null>(null);
+  const [models, setModels] = useState<PersonalModelsOut | null>(null);
+  const [modelNote, setModelNote] = useState<string | null>(null);
   const systemReduced = usePrefersReducedMotion();
   useEffect(() => onFrames(setFrames), []);
   useEffect(() => {
     void window.void.shellInfo().then((r) => r.ok && setInfo(r.value));
+    void window.void.personalModels().then((r) => r.ok && setModels(r.value));
   }, []);
   const caps = state.caps;
   const companion = state.companion;
@@ -112,6 +116,66 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
           </label>
           <span className="hint">A small always-on-top brain in the corner of the screen. Also in the tray menu.</span>
         </div>
+      </section>
+
+      <section className="card" aria-labelledby="model-folders-h">
+        <h2 id="model-folders-h">Model folders</h2>
+        <p className="hint">
+          {models?.instruction ??
+            "Point each model type at the folder that holds its files. Use Browse to pick a folder, or Search to look on this PC."}
+        </p>
+        {models ? (
+          <div className="form-grid">
+            {models.folders.map((row) => (
+              <label key={row.kind} className="hud-field">
+                <span className="hud-label">{row.kind}</span>
+                <span className="hint">{row.hint}</span>
+                <input className="hud-input" readOnly value={row.path || "not set"} />
+                <button
+                  type="button"
+                  className="hud-btn"
+                  onClick={() => {
+                    void window.void.pickFolder().then(async (picked) => {
+                      if (!picked.ok || !picked.value) return;
+                      const saved = await window.void.savePersonalModels({ [row.kind]: picked.value });
+                      if (saved.ok) {
+                        setModels(saved.value);
+                        setModelNote("Saved. Restart VOID so speech and voice load from the new folder.");
+                      } else setModelNote(saved.error);
+                    });
+                  }}
+                >
+                  Browse
+                </button>
+              </label>
+            ))}
+            <button
+              type="button"
+              className="hud-btn"
+              onClick={() => {
+                void window.void.searchPersonalModels().then(async (found) => {
+                  if (!found.ok) {
+                    setModelNote(found.error);
+                    return;
+                  }
+                  const suggested = Object.fromEntries(
+                    Object.entries(found.value.suggested ?? {}).filter(([, path]) => Boolean(path)),
+                  );
+                  const saved = await window.void.savePersonalModels(suggested);
+                  if (saved.ok) {
+                    setModels(saved.value);
+                    setModelNote("Search filled the folders it could confirm. Restart VOID if a path changed.");
+                  } else setModelNote(saved.error);
+                });
+              }}
+            >
+              Search this PC
+            </button>
+            {modelNote && <p className="hint">{modelNote}</p>}
+          </div>
+        ) : (
+          <p className="muted">Unavailable while the API is unreachable.</p>
+        )}
       </section>
 
       <section className="card" aria-labelledby="models-h">

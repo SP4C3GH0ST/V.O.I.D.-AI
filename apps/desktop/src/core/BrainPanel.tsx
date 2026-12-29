@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import type { Appearance } from "../settings";
 import type { VoidState } from "../useVoid";
 import { CoreStage } from "./CoreStage";
-import { HOME_VIEW, HOME_VIEW_FIT, newBrainView } from "./NeuralCore";
+import { HOME_VIEW, HOME_VIEW_FIT, lerp, newBrainView } from "./NeuralCore";
 import { PERSON_VIEW, PERSON_VIEW_FIT } from "./PersonCore";
 import { elapsed, HUBS, hubStates, type HubId } from "./routes";
 import { satelliteColor } from "./visual";
@@ -22,37 +22,47 @@ interface Props {
   children: ReactNode;
 }
 
-/** True whenever the window is not maximized — maximized keeps the close-up zoom. */
-function useSmallFrame(): boolean {
-  const [small, setSmall] = useState(true);
+/** Frame the whole brain or persona from the tile size. 1 = small fitted tile, lower = closer but still fully visible. */
+function useFrameFit(tile: HTMLElement | null): { fit: boolean; frame: number } {
+  const [side, setSide] = useState(() => Math.min(window.innerWidth * 0.36, window.innerHeight * 0.62));
+  const [fit, setFit] = useState(true);
   useEffect(() => {
-    const apply = (maxed: boolean) => setSmall(!maxed);
-    const fallback = () =>
-      apply(window.outerWidth >= screen.availWidth - 24 && window.outerHeight >= screen.availHeight - 24);
-    if (typeof window.void?.windowMaximized === "function") {
-      void window.void.windowMaximized().then((r) => {
-        if (r.ok) apply(r.value);
-        else fallback();
-      });
-      const off = window.void.onMaximized?.(apply);
-      window.addEventListener("resize", fallback);
-      return () => {
-        off?.();
-        window.removeEventListener("resize", fallback);
-      };
-    }
-    fallback();
-    window.addEventListener("resize", fallback);
-    return () => window.removeEventListener("resize", fallback);
-  }, []);
-  return small;
+    const measure = () => {
+      if (tile) setSide(Math.min(tile.clientWidth, tile.clientHeight));
+      else setSide(Math.min(window.innerWidth * 0.36, window.innerHeight * 0.62));
+    };
+    measure();
+    const ro = tile ? new ResizeObserver(measure) : null;
+    if (tile && ro) ro.observe(tile);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [tile]);
+  // Small tile stays fully fitted. Larger tiles move closer in step with size, still fully visible.
+  const frame = Math.min(1, Math.max(0.08, (760 - side) / 500));
+  // Hysteresis: the fit class changes tile padding, so a single threshold would flicker at one size.
+  useEffect(() => {
+    setFit((was) => (was ? side < 540 : side < 480));
+  }, [side]);
+  return { fit, frame };
 }
 
 /** The right half: the brain or the person, the voice conversation, and what is running. */
 export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen, onStop, children }: Props) {
   const face = appearance.display === "face";
-  const fit = useSmallFrame();
-  const home = face ? (fit ? PERSON_VIEW_FIT : PERSON_VIEW) : fit ? HOME_VIEW_FIT : HOME_VIEW;
+  const [tileEl, setTileEl] = useState<HTMLDivElement | null>(null);
+  const { fit, frame } = useFrameFit(tileEl);
+  const home = useMemo(() => {
+    const from = face ? PERSON_VIEW : HOME_VIEW;
+    const to = face ? PERSON_VIEW_FIT : HOME_VIEW_FIT;
+    return {
+      yaw: lerp(from.yaw, to.yaw, frame),
+      pitch: lerp(from.pitch, to.pitch, frame),
+      zoom: lerp(from.zoom, to.zoom, frame),
+    };
+  }, [face, frame]);
   const [view] = useState(newBrainView);
   const [labels] = useState(() => new Map<HubId, HTMLElement>());
   const [hovered, setHovered] = useState<HubId | null>(null);
@@ -63,6 +73,7 @@ export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen,
   const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const runs = state.core.runs;
   const shown = hovered ?? picked;
+  const detailRef = useRef<HTMLElement | null>(null);
 
   const flashTip = (id: HubId) => {
     if (tipTimer.current) clearTimeout(tipTimer.current);
@@ -130,6 +141,9 @@ export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen,
     Object.assign(view, home);
     view.redraw();
   }, [view, home]);
+  useEffect(() => {
+    if (picked) detailRef.current?.scrollIntoView({ block: "nearest" });
+  }, [picked]);
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || (e.target as Element).closest("button")) return;
@@ -162,11 +176,12 @@ export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen,
     move();
   };
 
-  const tipHub = HUBS.find((h) => h.id === tip);
   const detailHub = HUBS.find((h) => h.id === picked);
+  const infoHub = detailHub;
   return (
     <aside className={`brain-panel${fit ? " fit" : ""}`} aria-label="System activity">
       <div
+        ref={setTileEl}
         className="brain-tile"
         role="group"
         aria-label={`3D ${face ? "VOID Persona" : "brain"}. Arrow keys turn it, plus and minus zoom.`}
@@ -179,7 +194,7 @@ export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen,
         onWheel={(e) => zoom(Math.exp(-e.deltaY * 0.001))}
         onKeyDown={onKeyDown}
       >
-        <CoreStage state={state} appearance={appearance} view={view} selected={shown} labels={labels} fit={fit}>
+        <CoreStage state={state} appearance={appearance} view={view} selected={shown} labels={labels} fit={fit} frame={frame}>
           {appearance.enable3d && (
             <>
               {!face &&
@@ -215,33 +230,6 @@ export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen,
                     <span className="hub-tag">{h.label}</span>
                   </button>
                 ))}
-              {!face && tipHub && !picked && (
-                <div className="hub-tip hub-tip-brief" role="status" onPointerDown={(e) => e.stopPropagation()}>
-                  <span className={`hub-card-dot ${hubs[tipHub.id].level}`} aria-hidden />
-                  <strong>{tipHub.label}</strong>
-                  <span>{hubs[tipHub.id].detail}</span>
-                </div>
-              )}
-              {!face && detailHub && (
-                <div className="hub-tip hub-tip-detail" role="status" onPointerDown={(e) => e.stopPropagation()}>
-                  <span className={`hub-card-dot ${hubs[detailHub.id].level}`} aria-hidden />
-                  <strong>{detailHub.label}</strong>
-                  <span>{hubs[detailHub.id].detail}</span>
-                  <em>{detailHub.about}</em>
-                  <em className="hub-tip-brief-line">{detailHub.brief}</em>
-                  <em className="hub-tip-links">Links: {detailHub.links}</em>
-                  <button
-                    type="button"
-                    className="ghost small"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setPicked(null);
-                    }}
-                  >
-                    Close
-                  </button>
-                </div>
-              )}
               <div
                 className="view-switch"
                 role="group"
@@ -281,7 +269,7 @@ export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen,
               </div>
             </>
           )}
-          {children}
+          <div className="tile-bottom">{children}</div>
         </CoreStage>
       </div>
 
@@ -327,6 +315,20 @@ export function BrainPanel({ state, appearance, setAppearance, titleFor, onOpen,
           ))}
         </ul>
         </section>
+        {infoHub && !face && (
+          <section ref={detailRef} className="hub-detail" aria-live="polite">
+            <header>
+              <span className={`hub-card-dot ${hubs[infoHub.id].level}`} aria-hidden />
+              <strong>{infoHub.label}</strong>
+              <button type="button" className="hub-tip-close" aria-label="Close node details" onClick={() => setPicked(null)}>
+                ×
+              </button>
+            </header>
+            <p>{hubs[infoHub.id].detail}</p>
+            <p className="hub-detail-brief">{infoHub.brief}</p>
+            <p className="muted">Links: {infoHub.links}</p>
+          </section>
+        )}
       </div>
     </aside>
   );

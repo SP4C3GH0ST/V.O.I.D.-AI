@@ -16,7 +16,7 @@ const TOOL_OPTIONS: { name: string; label: string }[] = [
 
 const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 
-export function Agents({ state }: { state: VoidState }) {
+export function Agents({ state, embedded = false }: { state: VoidState; embedded?: boolean }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [definitions, setDefinitions] = useState<AgentDefinition[]>([]);
   const [agentRuns, setAgentRuns] = useState<AgentRunRecord[]>([]);
@@ -50,11 +50,13 @@ export function Agents({ state }: { state: VoidState }) {
 
   useEffect(() => {
     void reload();
+    const tick = window.setInterval(() => void reload(), 3000);
+    return () => window.clearInterval(tick);
   }, [reload]);
 
   useEffect(() => {
     return state.subscribe((e) => {
-      if (e.type.startsWith("agent.")) void reload();
+      if (e.type.startsWith("agent.") || e.type.startsWith("run.")) void reload();
     });
   }, [state, reload]);
 
@@ -134,12 +136,11 @@ export function Agents({ state }: { state: VoidState }) {
   const activeDefinitions = definitions.filter((d) => d.status === "active");
 
   return (
-    <div className="screen">
+    <div className={embedded ? "agents-embedded" : "screen"}>
       <header className="screen-head">
-        <h1>Agents</h1>
+        {embedded ? <h2>Specialists</h2> : <h1>Agents</h1>}
         <p className="muted">
-          Specialists you approve. VOID creates and runs them itself within fixed tool, scope, time and
-          budget limits; a draft can never run until you activate it.
+          Ask in chat for research, writing, spreadsheets, and projects. Approve a specialist here before it can run.
         </p>
       </header>
 
@@ -183,10 +184,9 @@ export function Agents({ state }: { state: VoidState }) {
             </div>
           </div>
 
-          <h3 className="hud-label" style={{ margin: "6px 0 0", opacity: 0.7 }}>
-            Or propose your own specialist
-          </h3>
-
+          <details className="manual-tools agent-propose">
+            <summary>Propose your own specialist</summary>
+          <div className="hud-form agent-propose-form">
           <div className="hud-row">
             <label className="hud-field" htmlFor="agent-name">
               <span className="hud-label">Name</span>
@@ -302,17 +302,6 @@ export function Agents({ state }: { state: VoidState }) {
                 onChange={(e) => setMaxChildren(e.target.value)}
               />
             </label>
-            <label className="hud-field" htmlFor="agent-cost">
-              <span className="hud-label">Cost budget (USD)</span>
-              <input
-                id="agent-cost"
-                className="hud-input"
-                aria-label="Cost budget USD"
-                inputMode="decimal"
-                value={costBudget}
-                onChange={(e) => setCostBudget(e.target.value)}
-              />
-            </label>
           </div>
 
           <div className="hud-actions">
@@ -329,6 +318,8 @@ export function Agents({ state }: { state: VoidState }) {
             Proposals are saved as drafts. The factory rejects unknown tools, wildcard memory scopes,
             unbounded budgets, and instructions containing passwords or keys.
           </p>
+          </div>
+          </details>
         </div>
       </section>
 
@@ -370,8 +361,7 @@ export function Agents({ state }: { state: VoidState }) {
                     <div className="muted">{d.memory_scopes.join(", ") || "no memory scopes"}</div>
                   </td>
                   <td className="muted">
-                    {d.timeout_seconds}s · {d.max_steps} steps · {d.max_children} children · $
-                    {d.cost_budget_usd.toFixed(2)}
+                    {d.timeout_seconds}s · {d.max_steps} steps · {d.max_children} children · local model
                   </td>
                   <td className="muted">{d.model}</td>
                   <td>

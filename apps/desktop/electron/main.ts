@@ -38,6 +38,7 @@ import {
   noticeId,
   preferences,
   projectAction,
+  projectDemo,
   searchQuery,
   sendOptions,
   speakText,
@@ -225,6 +226,15 @@ function registerIpc(client: ApiClient): void {
   );
   handle(CHANNELS.fileMkdir, (file) => client.request("POST", "/v1/files/mkdir", { path: workspacePath(file) }));
   handle(CHANNELS.fileRun, (file) => client.request("POST", "/v1/files/run", { path: workspacePath(file) }));
+  handle(CHANNELS.folderPick, async () => {
+    const options = { title: "Choose model folder", properties: ["openDirectory"] as Array<"openDirectory"> };
+    const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    if (picked.canceled || picked.filePaths.length === 0) return { ok: true, value: null };
+    return { ok: true, value: picked.filePaths[0] };
+  });
+  handle(CHANNELS.personalModelsGet, () => client.request("GET", "/v1/personal/models"));
+  handle(CHANNELS.personalModelsSave, (folders) => client.request("PUT", "/v1/personal/models", folders));
+  handle(CHANNELS.personalModelsSearch, () => client.request("POST", "/v1/personal/models/search"));
   handle(CHANNELS.filePick, async () => {
     const options = {
       title: "Open file",
@@ -360,8 +370,8 @@ function registerIpc(client: ApiClient): void {
     client.request("POST", `/v1/agent-runs/${uuid(id, "agent run id")}/cancel`),
   );
   handle(CHANNELS.projectsList, () => client.request("GET", "/v1/projects?limit=200"));
-  handle(CHANNELS.projectsDemo, (topic) =>
-    client.request("POST", "/v1/projects/demo-report", { topic: trioTopic(topic) }),
+  handle(CHANNELS.projectsDemo, (input) =>
+    client.request("POST", "/v1/projects/demo-report", projectDemo(input)),
   );
   handle(CHANNELS.projectsLifecycle, (id, action) =>
     client.request("POST", `/v1/projects/${uuid(id, "project id")}/${projectAction(action)}`),
@@ -526,12 +536,24 @@ function watchRenderer(window: BrowserWindow, name: string): void {
   });
 }
 
+const DEFAULT_WIDTH = 1680;
+const DEFAULT_HEIGHT = 860;
+
+function floorSize(area: { width: number; height: number }): { width: number; height: number } {
+  return {
+    width: Math.min(DEFAULT_WIDTH, Math.max(640, area.width)),
+    height: Math.min(DEFAULT_HEIGHT, Math.max(480, area.height)),
+  };
+}
+
 function createWindow(): BrowserWindow {
+  const area = screen.getPrimaryDisplay().workAreaSize;
+  const floor = floorSize(area);
   const window = new BrowserWindow({
-    width: 1360,
-    height: 860,
-    minWidth: 900,
-    minHeight: 600,
+    width: Math.max(floor.width, Math.min(DEFAULT_WIDTH, area.width)),
+    height: Math.max(floor.height, Math.min(DEFAULT_HEIGHT, area.height)),
+    minWidth: floor.width,
+    minHeight: floor.height,
     backgroundColor: "#000000",
     title: "V.O.I.D.",
     icon: path.join(assets, process.platform === "win32" ? "void.ico" : "icon.png"),
@@ -555,6 +577,25 @@ function createWindow(): BrowserWindow {
   };
   window.on("maximize", sendMax);
   window.on("unmaximize", sendMax);
+  const applyFloor = () => {
+    if (window.isDestroyed() || window.isMaximized()) return;
+    const bounds = window.getBounds();
+    const next = floorSize(screen.getDisplayMatching(bounds).workAreaSize);
+    window.setMinimumSize(next.width, next.height);
+    if (bounds.width < next.width || bounds.height < next.height) {
+      window.setBounds({
+        ...bounds,
+        width: Math.max(bounds.width, next.width),
+        height: Math.max(bounds.height, next.height),
+      });
+    }
+  };
+  window.on("will-resize", (event, nextBounds) => {
+    const floorNow = floorSize(screen.getDisplayMatching(nextBounds).workAreaSize);
+    if (nextBounds.width < floorNow.width || nextBounds.height < floorNow.height) event.preventDefault();
+  });
+  window.on("move", applyFloor);
+  window.on("unmaximize", applyFloor);
   watchRenderer(window, "main");
   // The main window is the app: closing it quits, which tells dev.ps1 to stop the API.
   window.webContents.on("did-navigate", () => watchPointer(false));

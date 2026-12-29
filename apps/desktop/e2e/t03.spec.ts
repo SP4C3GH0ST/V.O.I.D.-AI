@@ -65,36 +65,19 @@ test("a pending approval puts the brain into its approval state", async () => {
   await expect(core(page)).toHaveAttribute("data-status", "idle", { timeout: 10_000 });
 });
 
-test("the Tools screen previews, approves and executes a verified Notepad write", async () => {
+test("Tools is gone from the rail and everyday jobs stay in chat", async () => {
   const { page } = main;
-  await page.getByRole("button", { name: "Tools" }).click();
-  await expect(page.getByRole("heading", { name: "Tools" })).toBeVisible();
-  await page.getByText("Manual tools:").click();
-  await page.getByRole("button", { name: "Preview Notepad" }).click();
-  await expect(page.getByText(/notes\/hello\.txt/)).toBeVisible();
-  await expect(page.getByText("approval: pending")).toBeVisible();
-  const noteCard = page.locator("section", {
-    has: page.getByRole("heading", { name: "Open a note in Notepad" }),
-  });
-  await noteCard.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(page.getByText("approval: approved")).toBeVisible();
-  await noteCard.getByRole("button", { name: "Execute", exact: true }).click();
-  await expect(noteCard.getByText(/Verified/)).toBeVisible({ timeout: 20_000 });
-  await page.waitForTimeout(800);
+  await expect(page.getByRole("button", { name: "Tools" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Home" }).click();
+  await expect(page.getByRole("heading", { name: "What's on your mind?" })).toBeVisible();
   await shot(page, "1080p-tools");
-  await axe(page, "tools");
 });
 
-test("the spreadsheet flow verifies through the UI", async () => {
-  const { page } = main;
-  await page.getByRole("button", { name: "Preview spreadsheet" }).click();
-  const sheetCard = page.locator("section", {
-    has: page.getByRole("heading", { name: "Write a spreadsheet" }),
-  });
-  await sheetCard.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(page.getByText("approval: approved")).toBeVisible();
-  await sheetCard.getByRole("button", { name: "Execute", exact: true }).click();
-  await expect(sheetCard.getByText(/verified it by reopening/)).toBeVisible({ timeout: 20_000 });
+test("an approved spreadsheet write verifies through the API", async () => {
+  const id = await approvedViaApi(SHEET);
+  const done = await raw("/v1/tools/execute", "POST", { ...SHEET, approval_id: id });
+  expect(done.status).toBe(200);
+  expect(done.json.verified).toBe(true);
 });
 
 test("changed arguments after approval are denied and the approval is invalidated", async () => {

@@ -1,5 +1,5 @@
 import type { MemoryItem } from "@void/contracts";
-import { Plus, Search, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { SpeechCorrection } from "../../electron/bridge";
 import type { VoidState } from "../useVoid";
@@ -18,6 +18,8 @@ export function Memory({ state }: { state: VoidState }) {
   const [speech, setSpeech] = useState<SpeechCorrection[]>([]);
   const [query, setQuery] = useState("");
   const [scopeFilter, setScopeFilter] = useState("");
+  const [kindFilter, setKindFilter] = useState("");
+  const [folderFilter, setFolderFilter] = useState("");
   const [content, setContent] = useState("");
   const [scope, setScope] = useState("global");
   const [kind, setKind] = useState<MemoryItem["kind"]>("fact");
@@ -66,7 +68,29 @@ export function Memory({ state }: { state: VoidState }) {
 
   const ownerNotes = useMemo(() => items.filter((m) => sourceBucket(m) === "owner"), [items]);
   const voidNotes = useMemo(() => items.filter((m) => sourceBucket(m) === "void"), [items]);
-  const shown = tab === "notes" ? [...ownerNotes, ...voidNotes] : items;
+  const shown = (tab === "notes" ? [...ownerNotes, ...voidNotes] : items).filter((m) => {
+    if (kindFilter && m.kind !== kindFilter) return false;
+    if (folderFilter && (m.scope || "notes") !== folderFilter) return false;
+    return true;
+  });
+  const folders = useMemo(() => {
+    const groups = new Map<string, MemoryItem[]>();
+    for (const item of shown) {
+      const key = item.scope || "notes";
+      groups.set(key, [...(groups.get(key) ?? []), item]);
+    }
+    return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [shown]);
+  const pool = useMemo(
+    () => (tab === "notes" ? [...ownerNotes, ...voidNotes] : items),
+    [tab, ownerNotes, voidNotes, items],
+  );
+  const folderNames = useMemo(() => {
+    const names = new Set(pool.map((m) => m.scope || "notes"));
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [pool]);
+  const kindCount = (kind: MemoryItem["kind"]) => pool.filter((m) => m.kind === kind).length;
+  const folderCount = (folder: string) => pool.filter((m) => (m.scope || "notes") === folder).length;
 
   const add = async () => {
     if (!content.trim()) return;
@@ -127,8 +151,47 @@ export function Memory({ state }: { state: VoidState }) {
       <header className="screen-head">
         <h1>Memory</h1>
         <p className="muted">
-          Local memories, your notes, VOID notes, and speech corrections in Postgres. Secrets and passwords are blocked.
+          Memories are facts VOID recalls in chat. Speech corrections fix what the microphone heard. The voice
+          folder is memories about voice, not those corrections. Voice setup lives in Settings. By author splits
+          notes you saved from notes VOID saved.
         </p>
+        <div className="db-tabs" role="tablist" aria-label="Memory sections">
+          {(
+            [
+              ["memories", `Memories (${items.length})`],
+              ["speech", `Speech corrections (${speech.length})`],
+              ["notes", `By author (${ownerNotes.length} yours · ${voidNotes.length} VOID)`],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              className={`db-tab ${tab === id ? "active" : ""}`}
+              onClick={() => setTab(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {(tab === "memories" || tab === "notes") && (
+          <div className="db-tabs" role="group" aria-label="Memory classifications">
+            <button type="button" className={`db-tab ${!kindFilter && !folderFilter ? "active" : ""}`} onClick={() => { setKindFilter(""); setFolderFilter(""); }}>
+              All ({pool.length})
+            </button>
+            {(["fact", "preference", "decision", "note"] as const).map((k) => (
+              <button key={k} type="button" className={`db-tab ${kindFilter === k ? "active" : ""}`} onClick={() => setKindFilter(kindFilter === k ? "" : k)}>
+                {k} ({kindCount(k)})
+              </button>
+            ))}
+            {folderNames.map((folder) => (
+              <button key={folder} type="button" className={`db-tab ${folderFilter === folder ? "active" : ""}`} onClick={() => setFolderFilter(folderFilter === folder ? "" : folder)}>
+                {folder} ({folderCount(folder)})
+              </button>
+            ))}
+          </div>
+        )}
       </header>
 
       {notice && (
@@ -200,76 +263,52 @@ export function Memory({ state }: { state: VoidState }) {
         </div>
       </div>
 
-      <div className="db-tabs" role="tablist" aria-label="Memory sections">
-        {(
-          [
-            ["memories", `Memories (${items.length})`],
-            ["speech", `Speech (${speech.length})`],
-            ["notes", `By author (${ownerNotes.length} yours · ${voidNotes.length} VOID)`],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className={`db-tab ${tab === id ? "active" : ""}`}
-            onClick={() => setTab(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
       {(tab === "memories" || tab === "notes") && (
         <div className="card">
           <h2>
             Stored memories <span className="badge">{shown.length}</span>
           </h2>
-          <div className="hud-form">
-            <div className="hud-row">
-              <label className="hud-field grow">
-                <span className="hud-label">Search</span>
-                <div className="stack-row" style={{ gap: 10 }}>
-                  <Search size={14} aria-hidden style={{ color: "var(--accent)", flex: "none" }} />
-                  <input
-                    className="hud-input"
-                    aria-label="Search memories"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Semantic search (pgvector)..."
-                    style={{ flex: 1, clipPath: "none" }}
-                  />
-                </div>
-              </label>
-              <label className="hud-field">
-                <span className="hud-label">Scope filter</span>
-                <input
-                  className="hud-input"
-                  aria-label="Filter by scope"
-                  value={scopeFilter}
-                  onChange={(e) => setScopeFilter(e.target.value)}
-                  placeholder="All scopes"
-                />
-              </label>
-            </div>
+          <div className="memory-search">
+            <label className="hud-field">
+              <span className="hud-label">Search</span>
+              <input
+                className="hud-input"
+                aria-label="Search memories"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search memories"
+              />
+            </label>
+            <label className="hud-field">
+              <span className="hud-label">Scope</span>
+              <input
+                className="hud-input"
+                aria-label="Filter by scope"
+                value={scopeFilter}
+                onChange={(e) => setScopeFilter(e.target.value)}
+                placeholder="All scopes"
+              />
+            </label>
           </div>
 
           {shown.length === 0 ? (
             <p className="muted">No memories stored yet.</p>
           ) : (
-            <table className="table">
+            folders.map(([folder, rows]) => (
+            <div key={folder} className="memory-group">
+            <h3>{folder} <span className="badge">{rows.length}</span></h3>
+            <table className="table memory-table">
               <thead>
                 <tr>
                   <th>Content</th>
-                  <th>Scope</th>
+                  <th>Folder</th>
                   <th>Kind</th>
                   <th>Source</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {shown.map((m) => (
+                {rows.map((m) => (
                   <tr key={m.id}>
                     <td>
                       {editing === m.id ? (
@@ -301,8 +340,8 @@ export function Memory({ state }: { state: VoidState }) {
                         {sourceBucket(m) === "owner" ? "yours" : "VOID"} · {m.source}
                       </span>
                     </td>
-                    <td>
-                      <div className="stack-row actions">
+                    <td className="memory-actions">
+                      <div className="row-actions">
                         <button
                           type="button"
                           className="ghost small"
@@ -327,6 +366,8 @@ export function Memory({ state }: { state: VoidState }) {
                 ))}
               </tbody>
             </table>
+            </div>
+            ))
           )}
         </div>
       )}
@@ -336,7 +377,10 @@ export function Memory({ state }: { state: VoidState }) {
           <h2>
             Speech lexicon <span className="badge">{speech.length}</span>
           </h2>
-          <p className="muted">When ASR mishears you, corrections land here and train future listening.</p>
+          <p className="muted">
+            Speech is separate from memories. It stays empty until you correct a mishearing, such as “I said X not Y”.
+            The two false corrections from earlier were removed, so this list is 0 on purpose.
+          </p>
           {speech.length === 0 ? (
             <p className="muted">No speech corrections yet.</p>
           ) : (

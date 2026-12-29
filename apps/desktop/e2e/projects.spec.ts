@@ -21,15 +21,16 @@ test.afterAll(async () => {
 
 test("owner creates, activates, runs, and approves a durable project from the Projects screen", async () => {
   const { page } = main;
-  await page.getByRole("button", { name: "Projects" }).click();
-  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+  await page.getByRole("button", { name: "Tasks" }).click();
+  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
 
+  await expect(page.getByRole("heading", { name: "New Task" })).toBeVisible();
   await page.getByLabel("Project topic").fill("solar policy");
-  await page.getByRole("button", { name: "Create cited report project" }).click();
-  await expect(page.getByText("Solar policy Cited Report").first()).toBeVisible();
+  await page.getByRole("radio", { name: "Full report" }).click();
+  await page.getByRole("button", { name: "Activate", exact: true }).click();
+  await expect(page.getByText("Solar policy task").first()).toBeVisible();
 
-  await page.getByRole("button", { name: "Activate Solar policy Cited Report" }).click();
-  await page.getByRole("button", { name: "Run Solar policy Cited Report" }).click();
+  await page.getByRole("button", { name: "Run Solar policy task" }).click();
 
   // Wait for the approval interrupt
   const approveBtn = page.getByRole("button", { name: "Approve approve_publish" });
@@ -41,7 +42,7 @@ test("owner creates, activates, runs, and approves a durable project from the Pr
   await expect(page.getByText(/artifact:confirmed/)).toBeVisible();
 
   // A weekly schedule shows when it runs next, and can be turned off.
-  await page.getByRole("button", { name: "Schedule weekly Solar policy Cited Report" }).click();
+  await page.getByRole("button", { name: "Schedule weekly Solar policy task" }).click();
   const weekly = page.getByRole("checkbox", { name: /Every Monday at 09:00/ });
   await expect(weekly).toBeChecked();
   await shot(page, "projects-phase6");

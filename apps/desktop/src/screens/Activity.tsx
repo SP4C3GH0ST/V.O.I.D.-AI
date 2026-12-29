@@ -30,9 +30,10 @@ export function describe(e: VoidEvent): string | null {
 }
 
 export function Activity({ state }: { state: VoidState }) {
-  const [tab, setTab] = useState<"events" | "audit">("events");
+  const [tab, setTab] = useState<"events" | "audit" | "windows">("events");
   const [events, setEvents] = useState<VoidEvent[]>([]);
   const [audit, setAudit] = useState<AuditRecord[]>([]);
+  const [windows, setWindows] = useState<{ title?: string; process?: string }[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -42,9 +43,25 @@ export function Activity({ state }: { state: VoidState }) {
     setError(!ev.ok ? ev.error : !au.ok ? au.error : null);
   }, []);
 
+  const loadWindows = useCallback(async () => {
+    const r = await window.void.executeTool({ tool: "windows.list_windows", args: {} });
+    if (!r.ok) {
+      setError(r.error);
+      setWindows([]);
+      return;
+    }
+    const list = (r.value.detail.windows as { title?: string; process?: string }[] | undefined) ?? [];
+    setWindows(list);
+    setError(r.value.verified ? null : r.value.summary);
+  }, []);
+
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (tab === "windows") void loadWindows();
+  }, [tab, loadWindows]);
 
   useEffect(
     () =>
@@ -59,35 +76,53 @@ export function Activity({ state }: { state: VoidState }) {
     <div className="screen">
       <header className="screen-head">
         <h1>Activity</h1>
-        <p className="muted">The live event log and the audit trail, straight from the API.</p>
-      </header>
-      <div className="tabs">
-        <div className="tabs" role="tablist" aria-label="Activity views">
-          {(["events", "audit"] as const).map((t) => (
+        <p className="muted">The live event log, the audit trail, and a read-only list of open windows. Chat can list windows too.</p>
+        <div className="db-tabs" role="tablist" aria-label="Activity views">
+          {(["events", "audit", "windows"] as const).map((t) => (
             <button
               key={t}
               id={`tab-${t}`}
               role="tab"
               aria-selected={tab === t}
               aria-controls="activity-panel"
-              className={tab === t ? "tab active" : "tab"}
+              className={`db-tab ${tab === t ? "active" : ""}`}
               onClick={() => setTab(t)}
             >
-              {t === "events" ? "Events" : "Audit"}
+              {t === "events" ? "Events" : t === "audit" ? "Audit" : "Open windows"}
             </button>
           ))}
+          <button
+            className="ghost small"
+            onClick={() => {
+              void load();
+              if (tab === "windows") void loadWindows();
+            }}
+          >
+            Refresh
+          </button>
         </div>
-        <button className="ghost small" onClick={() => void load()}>
-          Refresh
-        </button>
-      </div>
+      </header>
       {error && (
         <p className="notice-inline" role="alert">
           {error}
         </p>
       )}
       <section className="card" role="tabpanel" id="activity-panel" aria-labelledby={`tab-${tab}`}>
-        {tab === "events" ? (
+        {tab === "windows" ? (
+          windows === null ? (
+            <p className="muted">Reading open windows.</p>
+          ) : windows.length === 0 ? (
+            <p className="muted">No windows listed.</p>
+          ) : (
+            <ul className="window-list">
+              {windows.map((w, i) => (
+                <li key={`${w.process ?? "app"}-${i}`}>
+                  {w.title || "Untitled"} <span className="muted">({w.process || "unknown process"})</span>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : tab === "events" ? (
           <table className="table">
             <thead>
               <tr>

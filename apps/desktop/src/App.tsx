@@ -1,6 +1,5 @@
 import {
   Activity as ActivityIcon,
-  Bot,
   BrainCircuit,
   FolderKanban,
   KeyRound,
@@ -8,34 +7,28 @@ import {
   Settings as SettingsIcon,
   ShieldCheck,
   Square,
-  Workflow,
-  Wrench,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { STATUS_LABEL } from "./core/state";
 import { Activity } from "./screens/Activity";
-import { Agents } from "./screens/Agents";
 import { Projects } from "./screens/Projects";
 import { Approvals } from "./screens/Approvals";
 import { Home } from "./screens/Home";
 import { Memory } from "./screens/Memory";
 import { Permissions } from "./screens/Permissions";
-import { Tools } from "./screens/Tools";
 import { Settings } from "./screens/Settings";
-import { Workflows } from "./screens/Workflows";
 import { MemoryTags } from "./MemoryTags";
+import { Inbox } from "./Inbox";
 import { NoticeBell, Notices } from "./Notices";
 import { LoadingScreen } from "./screens/Loading";
 import { AppMenu } from "./AppMenu";
+import { StatusBar } from "./StatusBar";
 import { useAppearance } from "./settings";
 import { useVoid } from "./useVoid";
 
 const SCREENS = [
   { id: "home", label: "Home", icon: MessageCircle },
-  { id: "projects", label: "Projects", icon: FolderKanban },
-  { id: "agents", label: "Agents", icon: Bot },
-  { id: "tools", label: "Tools", icon: Wrench },
-  { id: "workflows", label: "Workflows", icon: Workflow },
+  { id: "projects", label: "Tasks", icon: FolderKanban },
   { id: "memory", label: "Memory", icon: BrainCircuit },
   { id: "activity", label: "Activity", icon: ActivityIcon },
   { id: "approvals", label: "Approvals", icon: ShieldCheck },
@@ -157,6 +150,7 @@ export function App() {
           ))}
           <StatusPill label="events" state={state.connection === "connected" ? "ok" : "degraded"} title={state.connection} />
           </div>
+          <Inbox state={state} onOpenTasks={() => setScreen("projects")} />
           <NoticeBell state={state} />
           <button className="stop" onClick={() => void stopAll()} title="Cancel every running task (Ctrl+Shift+S)" data-testid="stop-all">
             <Square size={11} fill="currentColor" aria-hidden />
@@ -211,18 +205,16 @@ export function App() {
         </nav>
         <main className="outlet">
           {/* Stays mounted so the open chat, drafts and scroll positions survive a visit to another screen. */}
-          <Home state={state} appearance={shownAppearance} setAppearance={setAppearance} visible={screen === "home"} request={request} />
-          {screen === "tools" && (
-            <Tools
-              onAsk={(text) => {
-                setRequest({ text });
-                setScreen("home");
-              }}
-            />
-          )}
+          <Home
+            state={state}
+            appearance={shownAppearance}
+            setAppearance={setAppearance}
+            visible={screen === "home"}
+            request={request}
+            onOpenProjects={() => setScreen("projects")}
+          />
           {screen === "approvals" && <Approvals state={state} />}
           {screen === "permissions" && <Permissions />}
-          {screen === "agents" && <Agents state={state} />}
           {screen === "activity" && <Activity state={state} />}
           {screen === "settings" && (
             <Settings
@@ -235,9 +227,9 @@ export function App() {
           )}
           {screen === "memory" && <Memory state={state} />}
           {screen === "projects" && <Projects state={state} />}
-          {screen === "workflows" && <Workflows state={state} />}
         </main>
       </div>
+      <StatusBar state={state} />
     </div>
   );
 }

@@ -5,12 +5,13 @@ import type { VoidState } from "../useVoid";
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 
-/** Schedules, DAG graphs, and run history for durable project workflows. */
+/** Live workflow status, weekly schedules, and run history. Plans themselves live on Projects. */
 export function Workflows({ state }: { state: VoidState }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [plans, setPlans] = useState<ProjectPlan[]>([]);
   const [runs, setRuns] = useState<ProjectRunRecord[]>([]);
   const [schedules, setSchedules] = useState<ProjectSchedule[]>([]);
+  const [loaded, setLoaded] = useState(false);
 
   const reload = useCallback(async () => {
     const [p, r] = await Promise.all([window.void.listProjects(), window.void.listProjectRuns()]);
@@ -21,10 +22,13 @@ export function Workflows({ state }: { state: VoidState }) {
     } else setNotice(p.error);
     if (r.ok) setRuns(r.value);
     else setNotice(r.error);
+    setLoaded(true);
   }, []);
 
   useEffect(() => {
     void reload();
+    const tick = window.setInterval(() => void reload(), 3000);
+    return () => window.clearInterval(tick);
   }, [reload]);
 
   useEffect(() => {
@@ -53,16 +57,19 @@ export function Workflows({ state }: { state: VoidState }) {
     else setNotice(r.error);
   };
 
-  const active = plans.filter((p) => p.status === "active");
+  const openPlans = plans.filter((p) => p.status !== "archived");
+  const active = openPlans.filter((p) => p.status === "active");
+  const waiting = openPlans.filter((p) => p.status === "draft" || p.status === "paused");
   const byProject = new Map(plans.map((p) => [p.id, p]));
+  const live = runs.filter((r) => !TERMINAL.has(r.status));
 
   return (
     <div className="screen">
       <header className="screen-head">
         <h1>Workflows</h1>
         <p className="muted">
-          Reusable project graphs, weekly schedules, and run history. Create or edit plans on Projects; manage
-          schedules and watch runs here.
+          Live status for scheduled and running work. Start ordinary jobs from chat. Run now starts an active
+          plan immediately. Status refreshes as steps finish.
         </p>
       </header>
 
@@ -75,57 +82,77 @@ export function Workflows({ state }: { state: VoidState }) {
         </div>
       )}
 
+      {!loaded ? <p className="muted">Loading workflows…</p> : null}
+
+      <section className="card">
+        <h2>
+          Live now <span className="badge">{live.length}</span>
+        </h2>
+        {live.length === 0 ? (
+          <p className="muted">Nothing is running. Ask in chat, or start an active plan below.</p>
+        ) : (
+          <div className="run-list">
+            {live.map((r) => (
+              <article key={r.id} className="run-card">
+                <header>
+                  <strong>{byProject.get(r.project_id)?.name ?? r.project_id.slice(0, 8)}</strong>
+                  <span className={`run-chip ${r.status}`}>{r.status}</span>
+                </header>
+                <div className="run-steps">
+                  {r.node_states.map((n) => (
+                    <div key={n.node_id} className="run-step">
+                      <span className={`run-chip ${n.status}`}>{n.status}</span>
+                      <span>{n.title}</span>
+                      <span />
+                    </div>
+                  ))}
+                </div>
+                <div className="run-actions">
+                  <button type="button" className="danger small" onClick={() => void cancelRun(r.id)}>
+                    Cancel
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
       <section className="card">
         <h2>
           Schedules <span className="badge">{schedules.length}</span>
         </h2>
         {schedules.length === 0 ? (
-          <p className="muted">
-            No weekly schedules yet. Open Projects, activate a plan, then add a weekly schedule.
-          </p>
+          <p className="muted">No weekly schedules yet. Create a scheduled project, or activate a plan and add a weekly schedule.</p>
         ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th scope="col">Workflow</th>
-                <th scope="col">When</th>
-                <th scope="col">Next run</th>
-                <th scope="col">
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {schedules.map((s) => {
-                const plan = byProject.get(s.project_id);
-                return (
-                  <tr key={s.id}>
-                    <td>
-                      <strong>{plan?.name ?? s.project_id.slice(0, 8)}</strong>
-                      <div className="muted">{plan?.description}</div>
-                    </td>
-                    <td>
-                      {DAYS[s.weekday] ?? s.weekday} {String(s.hour).padStart(2, "0")}:
-                      {String(s.minute).padStart(2, "0")} ({s.timezone})
-                    </td>
-                    <td className="muted">
-                      {s.enabled ? new Date(s.next_run_at).toLocaleString() : "Paused"}
-                    </td>
-                    <td>
-                      <label className="check">
-                        <input
-                          type="checkbox"
-                          checked={s.enabled}
-                          onChange={(e) => void toggleSchedule(s.id, e.target.checked)}
-                        />
-                        Enabled
-                      </label>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="plan-list">
+            {schedules.map((s) => {
+              const plan = byProject.get(s.project_id);
+              return (
+                <article key={s.id} className="plan-card">
+                  <header>
+                    <strong>{plan?.name ?? s.project_id.slice(0, 8)}</strong>
+                    <span className={`run-chip ${s.enabled ? "active" : "paused"}`}>{s.enabled ? "scheduled" : "paused"}</span>
+                  </header>
+                  <p className="plan-desc">
+                    {DAYS[s.weekday] ?? s.weekday} {String(s.hour).padStart(2, "0")}:{String(s.minute).padStart(2, "0")} ({s.timezone})
+                    {s.enabled ? ` · next ${new Date(s.next_run_at).toLocaleString()}` : " · paused"}
+                  </p>
+                  <div className="plan-actions">
+                    <label className="check">
+                      <input type="checkbox" checked={s.enabled} onChange={(e) => void toggleSchedule(s.id, e.target.checked)} />
+                      Enabled
+                    </label>
+                    {plan?.status === "active" ? (
+                      <button type="button" className="primary small" onClick={() => void startRun(plan.id)}>
+                        Run now
+                      </button>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         )}
       </section>
 
@@ -134,7 +161,7 @@ export function Workflows({ state }: { state: VoidState }) {
           Active graphs <span className="badge">{active.length}</span>
         </h2>
         {active.length === 0 ? (
-          <p className="muted">No active workflows. Activate a project plan to run its DAG.</p>
+          <p className="muted">No active workflows. Activate a project plan to run its steps.</p>
         ) : (
           <div className="workflow-grid">
             {active.map((p) => (
@@ -142,8 +169,11 @@ export function Workflows({ state }: { state: VoidState }) {
                 <header>
                   <strong>{p.name}</strong>
                   <span className="muted">v{p.version}</span>
+                  <button type="button" className="primary small" onClick={() => void startRun(p.id)}>
+                    Run now
+                  </button>
                 </header>
-                <p className="muted">{p.description}</p>
+                <p>{p.description}</p>
                 <ol className="workflow-dag" aria-label={`Steps for ${p.name}`}>
                   {p.nodes.map((n) => (
                     <li key={n.id}>
@@ -151,11 +181,28 @@ export function Workflows({ state }: { state: VoidState }) {
                     </li>
                   ))}
                 </ol>
-                <div className="file-actions">
-                  <button type="button" className="primary small" onClick={() => void startRun(p.id)}>
-                    Run now
-                  </button>
-                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>
+          Waiting plans <span className="badge">{waiting.length}</span>
+        </h2>
+        {waiting.length === 0 ? (
+          <p className="muted">No draft or paused plans.</p>
+        ) : (
+          <div className="plan-list">
+            {waiting.map((p) => (
+              <article key={p.id} className="plan-card">
+                <header>
+                  <strong>{p.name}</strong>
+                  <span className={`run-chip ${p.status}`}>{p.status}</span>
+                </header>
+                <p className="plan-desc">{p.description}</p>
+                <p className="plan-steps">{p.nodes.map((n) => n.title).join(" → ")}</p>
               </article>
             ))}
           </div>
@@ -169,51 +216,29 @@ export function Workflows({ state }: { state: VoidState }) {
         {runs.length === 0 ? (
           <p className="muted">No workflow runs yet.</p>
         ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th scope="col">Workflow</th>
-                <th scope="col">Status</th>
-                <th scope="col">Steps</th>
-                <th scope="col">Started</th>
-                <th scope="col">
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.map((r) => {
-                const plan = byProject.get(r.project_id);
-                return (
-                  <tr key={r.id}>
-                    <td>{plan?.name ?? r.project_id.slice(0, 8)}</td>
-                    <td>
-                      <span className={`run-chip ${r.status}`}>{r.status}</span>
-                    </td>
-                    <td>
-                      <div style={{ display: "grid", gap: 4 }}>
-                        {r.node_states.map((n) => (
-                          <div key={n.node_id}>
-                            <span className={`run-chip ${n.status}`}>{n.status}</span> {n.title}
-                          </div>
-                        ))}
+          <div className="run-list">
+            {runs.map((r) => {
+              const plan = byProject.get(r.project_id);
+              return (
+                <article key={r.id} className="run-card">
+                  <header>
+                    <strong>{plan?.name ?? r.project_id.slice(0, 8)}</strong>
+                    <span className={`run-chip ${r.status}`}>{r.status}</span>
+                    <span className="muted">{r.started_at ? new Date(r.started_at).toLocaleString() : "—"}</span>
+                  </header>
+                  <div className="run-steps">
+                    {r.node_states.map((n) => (
+                      <div key={n.node_id} className="run-step">
+                        <span className={`run-chip ${n.status}`}>{n.status}</span>
+                        <span>{n.title}</span>
+                        <span />
                       </div>
-                    </td>
-                    <td className="muted">
-                      {r.started_at ? new Date(r.started_at).toLocaleString() : "—"}
-                    </td>
-                    <td>
-                      {!TERMINAL.has(r.status) ? (
-                        <button type="button" className="danger small" onClick={() => void cancelRun(r.id)}>
-                          Cancel
-                        </button>
-                      ) : null}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                    ))}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         )}
       </section>
     </div>

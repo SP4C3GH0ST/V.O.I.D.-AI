@@ -48,6 +48,13 @@ export type { FilePreviewOut };
 export type FileTreeEntry = { path: string; name: string; kind: "file" | "dir" };
 export type FileTreeOut = { entries: FileTreeEntry[] };
 export type FileRunOut = { ok: boolean; code: number; stdout: string; stderr: string; name: string };
+export type PersonalModelsOut = {
+  instruction: string;
+  folders: { kind: string; path: string; exists: boolean; hint: string }[];
+  candidates: string[];
+  suggested?: Record<string, string>;
+  restart_required?: boolean;
+};
 
 export type SpeechCorrection = {
   id: string;
@@ -169,6 +176,10 @@ export interface VoidBridge {
   makeFolder(path: string): Promise<BridgeResult<FileRevealOut>>;
   runFile(path: string): Promise<BridgeResult<FileRunOut>>;
   pickFiles(): Promise<BridgeResult<FilePreviewOut[]>>;
+  pickFolder(): Promise<BridgeResult<string | null>>;
+  personalModels(): Promise<BridgeResult<PersonalModelsOut>>;
+  savePersonalModels(folders: Record<string, string>): Promise<BridgeResult<PersonalModelsOut>>;
+  searchPersonalModels(): Promise<BridgeResult<PersonalModelsOut>>;
   /** Load a local model into VRAM now (Deep cold start from USB otherwise takes minutes). */
   warmModel(model: string): Promise<BridgeResult<ModelWarmOut>>;
   /** Remember which model to warm on the next boot. */
@@ -248,7 +259,18 @@ export interface VoidBridge {
   listAgentRuns(definitionId?: string): Promise<BridgeResult<AgentRunRecord[]>>;
   cancelAgentRun(runId: string): Promise<BridgeResult<AgentRunRecord>>;
   listProjects(): Promise<BridgeResult<ProjectPlan[]>>;
-  createDemoProject(topic: string): Promise<BridgeResult<ProjectPlan>>;
+  createDemoProject(
+    input:
+      | string
+      | {
+          topic: string;
+          guidelines?: string;
+          name?: string;
+          online?: boolean;
+          depth?: string;
+          saves?: string[];
+        },
+  ): Promise<BridgeResult<ProjectPlan>>;
   projectLifecycle(projectId: string, action: "activate" | "pause" | "archive"): Promise<BridgeResult<ProjectPlan>>;
   startProjectRun(projectId: string): Promise<BridgeResult<ProjectRunRecord>>;
   listProjectRuns(projectId?: string): Promise<BridgeResult<ProjectRunRecord[]>>;
@@ -312,6 +334,10 @@ export const CHANNELS = {
   fileMkdir: "void:files:mkdir",
   fileRun: "void:files:run",
   filePick: "void:files:pick",
+  folderPick: "void:files:pick-folder",
+  personalModelsGet: "void:personal:models",
+  personalModelsSave: "void:personal:models-save",
+  personalModelsSearch: "void:personal:models-search",
   modelsWarm: "void:models:warm",
   bootModel: "void:boot-model",
   ready: "void:ready",

@@ -75,16 +75,9 @@ export function ChatApprovals({
 
   return (
     <div className="chat-approvals" role="region" aria-label="Approvals needed">
-      <header className="chat-approvals-head">
-        <strong>Approval needed</strong>
-        <span className="muted">{items.length || "—"}</span>
-      </header>
       {items.map((a) => (
-        <article key={a.id} className="chat-approval-card">
+        <article key={a.id} className="chat-approval-card chat-approval-simple">
           <p className="chat-approval-preview">{a.preview}</p>
-          <p className="muted chat-approval-meta">
-            <code>{a.tool}</code> · {a.risk} · expires {new Date(a.expires_at).toLocaleTimeString()}
-          </p>
           <div className="chat-approval-actions">
             <button type="button" className="primary small" onClick={() => void act(a.id as string, true)}>
               Allow
@@ -101,7 +94,7 @@ export function ChatApprovals({
               Deny
             </button>
           </div>
-          {always.has(a.tool) && <p className="muted chat-approval-meta">Remembered for {a.tool}</p>}
+          {always.has(a.tool) && <p className="muted chat-approval-meta">Remembered for this tool</p>}
         </article>
       ))}
       {error && (

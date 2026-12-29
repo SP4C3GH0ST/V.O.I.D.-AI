@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { FileTreeEntry } from "../../electron/bridge";
 import { grantPermission, useChatPermissions } from "../conversation/ChatPermissions";
+import { usePaneWidth } from "../paneWidth";
 
 type Tab = { id: string; path: string; kind: "file" | "preview" };
 type Dialog = { kind: "file" | "folder" | "line" | "find"; value: string } | null;
@@ -35,6 +36,7 @@ export function Ide({
   const [buffers, setBuffers] = useState<Record<string, { text: string; saved: string }>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [explorer, setExplorer] = useState(true);
+  const explorerPane = usePaneWidth("void.explorer-width.v1", 280, 200, 460);
   const [terminal, setTerminal] = useState(false);
   const [wrap, setWrap] = useState(true);
   const [query, setQuery] = useState("");
@@ -294,7 +296,10 @@ export function Ide({
   return (
     <section className="ide" aria-label="Code">
       {switcher}
-      <div className={`ide-body${explorer ? "" : " no-explorer"}`}>
+      <div
+        className={`ide-body${explorer ? "" : " no-explorer"}`}
+        style={explorer ? ({ "--explorer-w": `${explorerPane.width}px` } as CSSProperties) : undefined}
+      >
         {explorer && (
           <aside className="ide-tree" aria-label="Explorer">
             <header className="ide-head">
@@ -335,6 +340,13 @@ export function Ide({
                 </li>
               ))}
             </ul>
+            <div
+              className="pane-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize code explorer"
+              onPointerDown={explorerPane.onResizeStart}
+            />
           </aside>
         )}
         <div className="ide-editor">

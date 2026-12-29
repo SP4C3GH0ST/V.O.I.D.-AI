@@ -174,6 +174,47 @@ export function trioTopic(value: unknown): string {
   return boundedText(value, "topic", 120);
 }
 
+export function projectDemo(value: unknown): {
+  topic: string;
+  guidelines: string;
+  name: string;
+  online?: boolean;
+  depth?: string;
+  saves?: string[];
+} {
+  if (typeof value === "string") return { topic: trioTopic(value), guidelines: "", name: "" };
+  const v = record(value, "project");
+  const guidelines = v.guidelines === undefined || v.guidelines === null ? "" : v.guidelines;
+  const name = v.name === undefined || v.name === null ? "" : v.name;
+  if (typeof guidelines !== "string" || guidelines.length > 3_500) throw new InvalidInput("guidelines invalid");
+  if (typeof name !== "string" || name.length > 120) throw new InvalidInput("name invalid");
+  const out: {
+    topic: string;
+    guidelines: string;
+    name: string;
+    online?: boolean;
+    depth?: string;
+    saves?: string[];
+  } = { topic: trioTopic(v.topic), guidelines: guidelines.trim(), name: name.trim() };
+  if (v.online !== undefined) {
+    if (typeof v.online !== "boolean") throw new InvalidInput("online invalid");
+    out.online = v.online;
+  }
+  if (v.depth !== undefined) {
+    if (typeof v.depth !== "string" || !["brief", "medium", "deep", "full", "thesis"].includes(v.depth)) {
+      throw new InvalidInput("depth invalid");
+    }
+    out.depth = v.depth;
+  }
+  if (v.saves !== undefined) {
+    if (!Array.isArray(v.saves) || v.saves.some((s) => typeof s !== "string" || !["note", "docx", "sheet", "ppt", "artifact"].includes(s))) {
+      throw new InvalidInput("saves invalid");
+    }
+    out.saves = v.saves as string[];
+  }
+  return out;
+}
+
 export function projectAction(value: unknown): "activate" | "pause" | "archive" {
   if (value !== "activate" && value !== "pause" && value !== "archive") {
     throw new InvalidInput("project action invalid");

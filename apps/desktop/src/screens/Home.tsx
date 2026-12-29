@@ -1,21 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { Conversation } from "@void/contracts";
 import { activeRunId, addEvents, chatListChanged, foldMessages, removeConversation, toMarkdown, type EventStore } from "../chat";
 import { ArtifactRail } from "../conversation/ArtifactRail";
 import { ChatApprovals } from "../conversation/ChatApprovals";
 import { ChatPermissionsBar } from "../conversation/ChatPermissions";
+import { ChatProjectRuns } from "../conversation/ChatProjectRuns";
 import { Composer } from "../conversation/Composer";
 import { CopyButton } from "../conversation/CopyButton";
 import { sortConversations, titleOf } from "../conversation/groups";
 import { MessageView } from "../conversation/Message";
 import { useMode } from "../conversation/modes";
-import { Sidebar } from "../conversation/Sidebar";
+import { RenameField, Sidebar } from "../conversation/Sidebar";
 import { TalkPanel } from "../conversation/TalkPanel";
 import { Thread } from "../conversation/Thread";
 import { useTalk } from "../conversation/useTalk";
 import { BrainPanel } from "../core/BrainPanel";
+import { usePaneWidth } from "../paneWidth";
 import { Ide } from "./Ide";
-import { MAX_MESSAGE_CHARS } from "../../electron/bridge";
+import { MAX_MESSAGE_CHARS, MAX_TITLE_CHARS } from "../../electron/bridge";
 import type { FilePreviewOut } from "../../electron/bridge";
 import type { Appearance } from "../settings";
 import type { VoidState } from "../useVoid";
@@ -44,18 +46,21 @@ const NO_MODELS: readonly string[] = [];
 
 const STARTERS = [
   { title: "Write a document", text: "Write a one-page Word document that explains how solar panels work." },
-  { title: "PC status", text: "List my open windows and any notifications, then summarise what needs attention." },
   { title: "Today's news", text: "What are the most important technology news stories today?" },
-  { title: "Agentic research", text: "Do agentic AI research comparing two topics I name, with a spreadsheet and Word brief." },
+  { title: "PC briefing", text: "List my open windows and notifications, then say what needs attention and what can wait." },
+  { title: "Compare two options", text: "Compare two options I name. Use public sources, list the sources, and finish with a short brief of which fits better and why." },
+  { title: "Make a spreadsheet", text: "Make a spreadsheet for a monthly budget with income, rent, food, savings, and what is left over. Open it when it is ready." },
+  { title: "Plan a cited project", text: "Create a cited report project on a topic I name. Include the steps, what it will access, and that saving waits for my approval. Do not start it until I say so." },
 ] as const;
 
-export function Home({ state, appearance, setAppearance, visible, request }: {
+export function Home({ state, appearance, setAppearance, visible, request, onOpenProjects }: {
   state: VoidState;
   appearance: Appearance;
   setAppearance: (patch: Partial<Appearance>) => void;
   visible: boolean;
   /** A task started from another screen; a new object sends it in a new chat. */
   request: { text: string } | null;
+  onOpenProjects: () => void;
 }) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [matches, setMatches] = useState<Conversation[] | null>(null);
@@ -64,6 +69,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
   const [store, setStore] = useState<EventStore>(new Map());
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [unread, setUnread] = useState<ReadonlySet<string>>(new Set());
+  const [renaming, setRenaming] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sends, setSends] = useState(0);
@@ -90,6 +96,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
     setSelectedState(id);
     setSends(0);
     setNotice(null);
+    setRenaming(false);
     if (id) {
       setUnread((u) => {
         if (!u.has(id)) return u;
@@ -359,6 +366,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
     messages.flatMap((m) => (m.steps ?? []).filter((s) => s.file && !s.image).map((s) => s.file!.path)),
   ).size;
   const [maxed, setMaxed] = useState(false);
+  const history = usePaneWidth("void.history-width.v1", 256, 200, 420);
   const [workbench, setWorkbench] = useState<"chat" | "code">(() =>
     localStorage.getItem("void.workbench.v1") === "code" ? "code" : "chat",
   );
@@ -462,39 +470,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
           </button>
         </div>
   );
-  const chatPane = (
-      <section className={empty ? "home-main empty" : "home-main"}>
-        {workbenchSwitch}
-        {empty ? (
-          <div className="hero">
-            <h1>What's on your mind?</h1>
-            <p className="muted">
-              {chatAvailable
-                ? "Ask anything in chat or by voice — search, memory, projects, agents, workflows, files, apps. Tabs browse; chat does the work."
-                : "Waiting for the local model to be ready."}
-            </p>
-          </div>
-        ) : (
-          <>
-            <header className="chat-head">
-              <h1 title={current ? titleOf(current) : undefined}>{current ? titleOf(current) : "Chat"}</h1>
-              {messages.length > 0 && (
-                <CopyButton text={() => toMarkdown(current ? titleOf(current) : "Chat", messages)} label="Copy whole chat as Markdown" />
-              )}
-            </header>
-            <Thread key={selected} id={selected} positions={positions} sends={sends}>
-              {messages.map((m) => (
-                <MessageView
-                  key={m.key}
-                  message={m}
-                  onReuse={reuse}
-                  onSpeak={m.role === "assistant" && m.text ? speak : undefined}
-                  onAgain={m.key === lastReply && !runId ? askAgain : undefined}
-                />
-              ))}
-            </Thread>
-          </>
-        )}
+  const dock = (
         <div className="dock">
           {notice && (
             <div className="notice" role="alert">
@@ -505,6 +481,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
             </div>
           )}
           <ChatApprovals subscribe={state.subscribe} />
+          <ChatProjectRuns subscribe={state.subscribe} />
           <ChatPermissionsBar />
           <Composer
             inputRef={input}
@@ -546,17 +523,83 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
               })
             }
           />
-          {empty && (
-            <div className="starters">
-              {STARTERS.map((s) => (
-                <button key={s.title} type="button" className="starter" onClick={() => reuse(s.text)}>
-                  <strong>{s.title}</strong>
-                  <span>{s.text}</span>
-                </button>
-              ))}
-            </div>
-          )}
         </div>
+  );
+  const chatPane = (
+      <section className={empty ? "home-main empty" : "home-main"}>
+        {workbenchSwitch}
+        {empty ? (
+          <div className="home-empty">
+            <div className="home-empty-top">
+              <div className="hero">
+                <h1>What's on your mind?</h1>
+                <p className="muted">
+                  {chatAvailable
+                    ? "Ask anything in chat or by voice — search, memory, projects, agents, workflows, files, apps. Tabs browse; chat does the work."
+                    : "Waiting for the local model to be ready."}
+                </p>
+              </div>
+            </div>
+            <div className="home-empty-stack">
+              {dock}
+              <div className="starters">
+                {STARTERS.map((s) => (
+                  <button key={s.title} type="button" className="starter" onClick={() => reuse(s.text)}>
+                    <strong>{s.title}</strong>
+                    <span>{s.text}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="home-projects">
+                <p>Tasks stay small here. Create a scheduled cited report, or open the tasks page.</p>
+                <button type="button" className="ghost small" onClick={onOpenProjects}>
+                  Create a scheduled task
+                </button>
+                <button type="button" className="ghost small" onClick={onOpenProjects}>
+                  Open tasks
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            <header className="chat-head">
+              {current && renaming ? (
+                <RenameField
+                  title={titleOf(current)}
+                  onDone={(next) => {
+                    setRenaming(false);
+                    if (next && next !== titleOf(current)) void change(current.id, { title: next.slice(0, MAX_TITLE_CHARS) });
+                  }}
+                />
+              ) : (
+                <h1
+                  title={current ? `${titleOf(current)} — double-click to rename` : undefined}
+                  onDoubleClick={() => {
+                    if (current) setRenaming(true);
+                  }}
+                >
+                  {current ? titleOf(current) : "Chat"}
+                </h1>
+              )}
+              {messages.length > 0 && (
+                <CopyButton text={() => toMarkdown(current ? titleOf(current) : "Chat", messages)} label="Copy whole chat as Markdown" />
+              )}
+            </header>
+            <Thread key={selected} id={selected} positions={positions} sends={sends}>
+              {messages.map((m) => (
+                <MessageView
+                  key={m.key}
+                  message={m}
+                  onReuse={reuse}
+                  onSpeak={m.role === "assistant" && m.text ? speak : undefined}
+                  onAgain={m.key === lastReply && !runId ? askAgain : undefined}
+                />
+              ))}
+            </Thread>
+            {dock}
+          </>
+        )}
       </section>
   );
 
@@ -564,6 +607,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
     <div
       className={`home${artifactCount && workbench === "chat" ? " has-artifact" : ""}${maxed ? " maxed" : " compact"}${workbench === "code" ? " code-mode" : ""}`}
       hidden={!visible}
+      style={{ "--history-w": `${history.width}px` } as CSSProperties}
     >
       <Sidebar
         conversations={matches ?? conversations}
@@ -578,6 +622,7 @@ export function Home({ state, appearance, setAppearance, visible, request }: {
         onRename={(id, title) => void change(id, { title })}
         onPin={(id, pinned) => void change(id, { pinned })}
         onDelete={(id) => void remove(id)}
+        onResizeStart={history.onResizeStart}
       />
       {workbench === "code" ? (
         <Ide

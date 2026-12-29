@@ -4,16 +4,16 @@ import * as THREE from "three";
 import { attention } from "./attention";
 import { shapeWeights, type Mood } from "./expression";
 import { MouthTrack, REST } from "./mouth";
-import { CoreErrorBoundary, type CoreProps } from "./NeuralCore";
+import { CoreErrorBoundary, frameAmount, lerp, type CoreProps } from "./NeuralCore";
 import { usePacedFrames } from "./pacing";
 import { makePerson, type Person } from "./person";
 import type { CoreStatus } from "./state";
 import { PALETTE_HEX, summarizeFrames, visualTarget } from "./visual";
 
-/** Maximized — close-up framing, a little farther back than the tight crop. */
-export const PERSON_VIEW = { yaw: 0, pitch: 0, zoom: 1.0 } as const;
-/** Minimized tile — whole head fits, a little farther back than the close-up. */
-export const PERSON_VIEW_FIT = { yaw: 0, pitch: 0.02, zoom: 0.78 } as const;
+/** Large tile — closer, still the whole head and shoulders. */
+export const PERSON_VIEW = { yaw: 0, pitch: 0, zoom: 1.02 } as const;
+/** Small tile — whole persona fits with a little margin. */
+export const PERSON_VIEW_FIT = { yaw: 0, pitch: 0.02, zoom: 0.74 } as const;
 
 const STATS_WINDOW_MS = 10_000;
 const KEY = new THREE.Vector3(-1.2, 1.6, 3.4);
@@ -23,14 +23,14 @@ const { clamp } = THREE.MathUtils;
 
 /** VOID Persona: pure gold wire mesh (no shaded skin), lipsync + lids + gaze. */
 export function PersonCore(props: CoreProps) {
-  const fit = props.fit || props.compact;
+  const t = props.compact ? 1 : frameAmount(props.fit, props.frame);
   return (
     <CoreErrorBoundary>
       <Canvas
         className="core-canvas"
         frameloop="demand"
-        dpr={fit ? [1, 1.5] : [1, 2]}
-        camera={{ position: [0, 0.32, fit ? 6.95 : 6.15], fov: fit ? 32 : 24 }}
+        dpr={[1, 2]}
+        camera={{ position: [0, 0.32, lerp(6.15, 7.15, t)], fov: lerp(25, 34, t) }}
         gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
         onCreated={({ gl }) => {
           gl.setClearColor(0x000000, 0);
@@ -93,16 +93,17 @@ function usePerson(compact: boolean): Person | null {
   return person;
 }
 
-function Scene({ status, settings, subscribe, view, compact = false, fit = false, onStats }: CoreProps) {
+function Scene({ status, settings, subscribe, view, compact = false, fit = false, frame, onStats }: CoreProps) {
   const { invalidate, scene, camera } = useThree();
+  const frameT = compact ? 1 : frameAmount(fit, frame);
   useEffect(() => {
-    camera.position.set(0, 0.32, fit ? 6.95 : 6.15);
+    camera.position.set(0, 0.32, lerp(6.15, 7.15, frameT));
     if ("fov" in camera) {
-      (camera as THREE.PerspectiveCamera).fov = fit ? 32 : 24;
+      (camera as THREE.PerspectiveCamera).fov = lerp(25, 34, frameT);
       (camera as THREE.PerspectiveCamera).updateProjectionMatrix();
     }
     invalidate();
-  }, [camera, fit, invalidate]);
+  }, [camera, frameT, invalidate]);
   const person = usePerson(compact);
   const lightDir = useMemo(() => new THREE.Vector3(), []);
   const lights = {
@@ -212,14 +213,20 @@ function Scene({ status, settings, subscribe, view, compact = false, fit = false
     person.setShapes(shapeWeights(now.mouth, now.mood, lidClosed, now.eye.y, now.eye.x));
     person.setLids(lidClosed);
 
-    const settle = compact || fit ? 4.2 : 2.4;
-    const home = compact || fit ? PERSON_VIEW_FIT : PERSON_VIEW;
+    const settle = compact || frameT > 0.5 ? 4.2 : 2.4;
+    const home = compact
+      ? PERSON_VIEW_FIT
+      : {
+          yaw: lerp(PERSON_VIEW.yaw, PERSON_VIEW_FIT.yaw, frameT),
+          pitch: lerp(PERSON_VIEW.pitch, PERSON_VIEW_FIT.pitch, frameT),
+          zoom: lerp(PERSON_VIEW.zoom, PERSON_VIEW_FIT.zoom, frameT),
+        };
     if (!still && !view.held && ms > view.resumeAt) {
       const k = 1 - Math.exp(-dt * settle);
       view.yaw += (home.yaw - view.yaw) * k;
       view.pitch += (home.pitch - view.pitch) * k;
       if (view.zoom > home.zoom) view.zoom += (home.zoom - view.zoom) * k;
-      else if (!compact && !fit) view.zoom += (home.zoom - view.zoom) * k * 0.35;
+      else if (!compact && frameT < 0.5) view.zoom += (home.zoom - view.zoom) * k * 0.35;
     }
     person.group.rotation.set(view.pitch - now.head.y, view.yaw + now.head.x, now.head.z, "YXZ");
     person.group.scale.setScalar(view.zoom);

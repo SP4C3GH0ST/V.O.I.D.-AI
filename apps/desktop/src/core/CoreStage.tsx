@@ -15,13 +15,15 @@ interface Props {
   orb?: boolean;
   /** Small / unmaximized window — wider FOV so the subject fits. */
   fit?: boolean;
+  /** 0 = maximized close-up, 1 = small fitted tile. */
+  frame?: number;
   view?: BrainView;
   selected?: HubId | null;
   labels?: ReadonlyMap<HubId, HTMLElement>;
   children?: ReactNode;
 }
 
-export function CoreStage({ state, appearance, compact, orb, fit, view, selected, labels, children }: Props) {
+export function CoreStage({ state, appearance, compact, orb, fit, frame, view, selected, labels, children }: Props) {
   const [ownView] = useState(newBrainView);
   const systemReduced = usePrefersReducedMotion();
   const reduced = motionReduced(appearance, systemReduced);
@@ -67,6 +69,7 @@ export function CoreStage({ state, appearance, compact, orb, fit, view, selected
           labels={labels}
           compact={false}
           fit={orb ? false : framed}
+          frame={orb ? 0 : frame}
           settings={{
             palette: appearance.palette,
             intensity: appearance.intensity,

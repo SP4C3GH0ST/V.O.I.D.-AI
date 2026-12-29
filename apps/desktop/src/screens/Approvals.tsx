@@ -27,6 +27,21 @@ export function Approvals({ state }: { state: VoidState }) {
     void load();
   };
 
+  const pending = items.filter((a) => a.status === "pending" && a.id);
+
+  const approveAll = async () => {
+    for (const a of pending) {
+      const r = await window.void.decideApproval(a.id as string, true);
+      if (!r.ok) {
+        setError(r.error);
+        void load();
+        return;
+      }
+    }
+    setError(null);
+    void load();
+  };
+
   return (
     <div className="screen">
       <header className="screen-head">
@@ -37,8 +52,15 @@ export function Approvals({ state }: { state: VoidState }) {
         </p>
       </header>
       <section className="card">
+        {pending.length > 0 && (
+          <div className="plan-actions">
+            <button type="button" className="primary small" onClick={() => void approveAll()}>
+              Approve all ({pending.length})
+            </button>
+          </div>
+        )}
         {items.length === 0 ? (
-          <p className="muted">No approvals yet. Previews from the Tools screen appear here.</p>
+          <p className="muted">No approvals yet. Previews from the Tools screen appear here. Pending writes also show in chat.</p>
         ) : (
           <table className="table">
             <thead>

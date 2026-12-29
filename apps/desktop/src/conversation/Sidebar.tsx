@@ -17,6 +17,7 @@ interface Props {
   onRename: (id: string, title: string) => void;
   onPin: (id: string, pinned: boolean) => void;
   onDelete: (id: string) => void;
+  onResizeStart?: (e: import("react").PointerEvent<HTMLElement>) => void;
 }
 
 export function Sidebar(p: Props) {
@@ -97,6 +98,11 @@ export function Sidebar(p: Props) {
                     title={title}
                     aria-current={c.id === p.selected ? "true" : undefined}
                     onClick={() => p.onSelect(c.id)}
+                    onDoubleClick={(e) => {
+                      e.preventDefault();
+                      p.onSelect(c.id);
+                      setEditing(c.id);
+                    }}
                   >
                     <span className="conversation-title">{title}</span>
                     {p.running.has(c.id) ? (
@@ -127,11 +133,20 @@ export function Sidebar(p: Props) {
         ))}
         {groups.length === 0 && <p className="muted list-empty">{p.query.trim() ? "No chats match." : "Your chats will appear here."}</p>}
       </nav>
+      {p.onResizeStart && (
+        <div
+          className="pane-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize chat history"
+          onPointerDown={p.onResizeStart}
+        />
+      )}
     </aside>
   );
 }
 
-function RenameField({ title, onDone }: { title: string; onDone: (next: string | null) => void }) {
+export function RenameField({ title, onDone }: { title: string; onDone: (next: string | null) => void }) {
   const [value, setValue] = useState(title);
   return (
     <input

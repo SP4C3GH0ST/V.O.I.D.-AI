@@ -27,13 +27,30 @@ export interface BrainView {
   redraw: () => void;
 }
 
-/** Maximized — close-up framing, a little farther back than the tight crop. */
-export const HOME_VIEW = { yaw: -1.0, pitch: 0.2, zoom: 1.0 } as const;
-/** Minimized tile — whole brain fits, slightly closer than the old pullback. */
-export const HOME_VIEW_FIT = { yaw: -0.35, pitch: 0.08, zoom: 0.82 } as const;
+/** Large tile — closer, still the whole brain. */
+export const HOME_VIEW = { yaw: -0.72, pitch: 0.14, zoom: 1.02 } as const;
+/** Small tile — whole brain fits with a little margin. */
+export const HOME_VIEW_FIT = { yaw: -0.35, pitch: 0.08, zoom: 0.76 } as const;
 
 export function newBrainView(): BrainView {
   return { ...HOME_VIEW, held: false, resumeAt: 0, redraw: () => undefined };
+}
+
+export function frameAmount(fit?: boolean, frame?: number): number {
+  if (typeof frame === "number" && Number.isFinite(frame)) return Math.min(1, Math.max(0, frame));
+  return fit ? 1 : 0;
+}
+
+export function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+export function brainHome(t: number) {
+  return {
+    yaw: lerp(HOME_VIEW.yaw, HOME_VIEW_FIT.yaw, t),
+    pitch: lerp(HOME_VIEW.pitch, HOME_VIEW_FIT.pitch, t),
+    zoom: lerp(HOME_VIEW.zoom, HOME_VIEW_FIT.zoom, t),
+  };
 }
 
 export interface CoreProps {
@@ -50,6 +67,8 @@ export interface CoreProps {
   compact?: boolean;
   /** Small / unmaximized window — pull camera back so the subject fits. */
   fit?: boolean;
+  /** 0 = maximized close-up, 1 = small fitted tile. Values in between scale the framing. */
+  frame?: number;
   onStats?: (stats: FrameStats) => void;
   onRenderer?: (gpu: string) => void;
 }
@@ -64,14 +83,14 @@ const MAX_PULSES = 64;
 const TRAIL = 7;
 
 export function NeuralCore(props: CoreProps) {
-  const fit = props.fit || props.compact;
+  const t = props.compact ? 1 : frameAmount(props.fit, props.frame);
   return (
     <CoreErrorBoundary>
       <Canvas
         className="core-canvas"
         frameloop="demand"
-        dpr={fit ? [1, 1.5] : [1, 2]}
-        camera={{ position: [0, 0, fit ? 5.85 : 4.15], fov: fit ? 44 : 35 }}
+        dpr={[1, 2]}
+        camera={{ position: [0, 0, lerp(4.72, 6.05, t)], fov: lerp(36, 46, t) }}
         gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
         onCreated={({ gl }) => {
           gl.setClearColor(0x000000, 0);
@@ -92,16 +111,17 @@ interface Pulse extends Signal {
   color: THREE.Color;
 }
 
-function Scene({ status, runs, settings, fixture, subscribe, view, selected, labels, compact = false, fit = false, onStats }: CoreProps) {
+function Scene({ status, runs, settings, fixture, subscribe, view, selected, labels, compact = false, fit = false, frame, onStats }: CoreProps) {
   const { invalidate, camera } = useThree();
+  const t = compact ? 1 : frameAmount(fit, frame);
   useEffect(() => {
-    camera.position.set(0, 0, fit ? 5.85 : 4.15);
+    camera.position.set(0, 0, lerp(4.72, 6.05, t));
     if ("fov" in camera) {
-      (camera as THREE.PerspectiveCamera).fov = fit ? 44 : 35;
+      (camera as THREE.PerspectiveCamera).fov = lerp(36, 46, t);
       (camera as THREE.PerspectiveCamera).updateProjectionMatrix();
     }
     invalidate();
-  }, [camera, fit, invalidate]);
+  }, [camera, t, invalidate]);
   const brain = getBrain(compact);
   const busy = status === "executing" || status === "planning";
   const fps = settings.lowPower && busy ? 30 : settings.fps;
@@ -204,14 +224,14 @@ function Scene({ status, runs, settings, fixture, subscribe, view, selected, lab
       uniforms.uTime.value += dt * uniforms.uTimeScale.value;
       clock.current.now += dt;
       if (!view.held && now > view.resumeAt) {
-        const home = compact || fit ? HOME_VIEW_FIT : HOME_VIEW;
+        const home = compact ? HOME_VIEW_FIT : brainHome(frameAmount(fit, frame));
         // Idle rotation around home — soft spring so the sway still reads.
-        view.yaw += (home.yaw - view.yaw) * dt * (compact || fit ? 0.28 : 0.35);
+        view.yaw += (home.yaw - view.yaw) * dt * (compact || t > 0.5 ? 0.28 : 0.35);
         view.yaw += dt * uniforms.uTimeScale.value * 0.14 * Math.cos(uniforms.uTime.value * 0.3);
         view.pitch += (home.pitch - view.pitch) * dt * 0.45;
         view.pitch += dt * 0.035 * Math.sin(uniforms.uTime.value * 0.23);
-        if (view.zoom > home.zoom) view.zoom += (home.zoom - view.zoom) * dt * (compact || fit ? 2.8 : 0.4);
-        else if (!(compact || fit)) view.zoom += (home.zoom - view.zoom) * dt * 0.15;
+        if (view.zoom > home.zoom) view.zoom += (home.zoom - view.zoom) * dt * (compact || t > 0.5 ? 2.8 : 0.4);
+        else if (!(compact || t > 0.5)) view.zoom += (home.zoom - view.zoom) * dt * 0.15;
       }
       if (clock.current.now > clock.current.nextOngoing) {
         clock.current.nextOngoing = clock.current.now + ONGOING_EVERY_S;
