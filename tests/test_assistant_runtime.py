@@ -102,16 +102,20 @@ async def test_a_weak_webpage_is_rewritten_into_a_designed_page(tmp_path: Path) 
 
     weak = "<!DOCTYPE html><html><body><h1>Formula 1</h1></body></html>"
     strong = designed_page("Formula 1").replace("</body>", "<!-- UNIQUE-PAGE -->\n</body>")
-    ask = (
-        "Can you create a proper designer website about Formula 1? "
-        "I want to see the artifact right here."
-    )
+    ask = "Can you create a proper designer website about Formula 1? I want to see the artifact right here."
 
     def answer(n: int, body: dict[str, Any]) -> httpx.Response:
         if body.get("tools"):
             if n == 1:
                 return _reply(
-                    calls=[{"function": {"name": "create_note", "arguments": {"filename": "index.html", "text": weak}}}]
+                    calls=[
+                        {
+                            "function": {
+                                "name": "create_note",
+                                "arguments": {"filename": "index.html", "text": weak},
+                            }
+                        }
+                    ]
                 )
             return _reply("The page is ready.")
         return _reply(strong)
@@ -217,12 +221,12 @@ def test_the_time_is_given_only_when_it_matters() -> None:
 
 def test_a_chatgpt_tile_ask_is_not_a_lighting_job() -> None:
     ask = (
-        "Open macro deck and create a tile for opening ChatGPT on it and design the tile to look "
+        "Open tile board and create a tile for opening ChatGPT on it and design the tile to look "
         "exactly like ChatGPT logo without any text. Match the theme of ChatGPT and create a new tile. "
         "Do not touch any existing other tiles."
     )
     miss = _unfinished(ask, [])
-    assert "GREENTEK" not in (miss or "")
+    assert "LUMENBOX" not in (miss or "")
     assert "set_lighting" not in (miss or "")
 
 
@@ -233,9 +237,9 @@ def test_a_click_is_not_enough_to_claim_the_theme_changed() -> None:
         _unfinished(
             lights,
             [
-                "screen_see({}) → OK: Screenshot of GREENTEK. GREENTEK reports theme summer.",
+                "screen_see({}) → OK: Screenshot of LUMENBOX. LUMENBOX reports theme summer.",
                 'screen_click_at({"x": 1, "y": 2}) → OK: Clicked',
-                "screen_see({}) → OK: Screenshot of GREENTEK. GREENTEK reports theme winter.",
+                "screen_see({}) → OK: Screenshot of LUMENBOX. LUMENBOX reports theme winter.",
             ],
         )
         is None

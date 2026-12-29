@@ -20,6 +20,7 @@ from void.persistence.tables import ApprovalRow
 from void.runtime.base import Chunk, Completed, ToolFinished, ToolStarted
 from void.runtime.fixture import FixtureRuntime
 from void.settings import Settings
+from void.voice import spotter
 from void.voice.asr import asr_available, transcribe_wav
 from void.voice.tts import speak_to_wav
 
@@ -242,7 +243,15 @@ class _TalkingRecorder(_SilentRecorder):
         return np.zeros(32_000, dtype=np.float32)
 
 
-async def test_talking_over_a_reply_stops_it_and_starts_the_next_turn(
+def _speaking_without_spotter(monkeypatch: pytest.MonkeyPatch, voice: Any, *, speaking: list[bool]) -> None:
+    """V.O.I.D. is talking, past its opening second, and the main recognizer listens for orders."""
+    monkeypatch.setattr(type(voice._speaker), "speaking", property(lambda _self: speaking[0]))
+    monkeypatch.setattr(voice_service, "SPEECH_GRACE_S", 0.0)
+    monkeypatch.setattr(spotter, "on_gpu", lambda: False)
+    monkeypatch.setattr(spotter, "available", lambda _root: False)
+
+
+async def test_an_order_to_stop_ends_the_reply_and_starts_the_next_turn(
     api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recorder = _TalkingRecorder(asyncio.get_running_loop())
@@ -265,20 +274,30 @@ async def test_talking_over_a_reply_stops_it_and_starts_the_next_turn(
     monkeypatch.setattr(voice, "_write", record)
     monkeypatch.setattr(voice, "on_interrupt", on_interrupt)
     monkeypatch.setattr(voice, "preload", lambda: None)
-    monkeypatch.setattr(voice._speaker, "aloud", lambda: "Saturn has many moons, and the largest is Titan.")
+    monkeypatch.setattr(
+        voice._speaker, "aloud", lambda *_a: "Saturn has many moons, and the largest is Titan."
+    )
     monkeypatch.setattr(voice_service, "WATCH_EVERY_S", 0.01)
-    monkeypatch.setattr(voice_service, "wait_for_turn", lambda _snapshot, _cancel: True)
+    monkeypatch.setattr(voice_service, "wait_for_turn", lambda _snapshot, _cancel, **_k: True)
     monkeypatch.setattr(voice_service, "transcribe_samples", lambda *_a, **_k: "Tell me about Saturn.")
     monkeypatch.setattr(voice_service, "transcribe_words", lambda *_a, **_k: mic[0])
     monkeypatch.setattr(voice_service, "voice_in", lambda _audio: True)
+    monkeypatch.setattr(voice, "_profile", None)
+    speaking = [False]
+    _speaking_without_spotter(monkeypatch, voice, speaking=speaking)
 
     assert await voice.listen_turn(conversation=True) == ("Tell me about Saturn.", "speech")
     assert recorder.open and not voice.status()["listening"]
-    voice._replying = True
+    voice._replying = speaking[0] = True
     await asyncio.sleep(0.15)
     assert not interrupted.is_set(), "its own echo must not stop it"
+    # Without the owner's voiceprint only an order cuts in: other talk in the room does not.
     mic[0] = [*echo, ("no", 0.6, 0.8), ("what", 0.8, 1.0), ("about", 1.0, 1.2), ("Mars", 1.2, 1.5)]
+    await asyncio.sleep(0.15)
+    assert not interrupted.is_set(), "ordinary talk is not an order"
+    mic[0] = [*echo, ("stop", 0.6, 0.9)]
     await asyncio.wait_for(interrupted.wait(), timeout=5)
+    speaking[0] = False
     assert {"state": "idle", "interrupted": True} in states
     assert (await voice.listen_turn(conversation=True))[1] == "speech"
 
@@ -319,6 +338,7 @@ async def test_its_own_garbled_voice_never_interrupts_it(api: Api, monkeypatch: 
 
     class Profile:
         margin_now: float | None = -0.4
+        owner = None
 
         def margin(self, _audio: Any) -> float | None:
             return self.margin_now
@@ -330,14 +350,16 @@ async def test_its_own_garbled_voice_never_interrupts_it(api: Api, monkeypatch: 
     monkeypatch.setattr(voice, "_asr_available", True)
     monkeypatch.setattr(voice, "on_interrupt", on_interrupt)
     monkeypatch.setattr(voice, "preload", lambda: None)
-    monkeypatch.setattr(voice._speaker, "aloud", lambda: "I find the present company agreeable.")
+    monkeypatch.setattr(voice._speaker, "aloud", lambda *_a: "I find the present company agreeable.")
     monkeypatch.setattr(type(voice._speaker), "silent_for", property(lambda _self: 0.0))
     monkeypatch.setattr(voice_service, "WATCH_EVERY_S", 0.01)
     monkeypatch.setattr(voice_service, "TAIL_S", 0.01)
-    monkeypatch.setattr(voice_service, "wait_for_turn", lambda _snapshot, _cancel: True)
+    monkeypatch.setattr(voice_service, "wait_for_turn", lambda _snapshot, _cancel, **_k: True)
     monkeypatch.setattr(voice_service, "transcribe_samples", lambda *_a, **_k: "Hi, how are you?")
     monkeypatch.setattr(voice_service, "transcribe_words", lambda *_a, **_k: garbled)
     monkeypatch.setattr(voice_service, "voice_in", lambda _audio: True)
+    speaking = [False]
+    _speaking_without_spotter(monkeypatch, voice, speaking=speaking)
     try:
         for profile in (None, Profile()):
             monkeypatch.setattr(voice, "_profile", None)
@@ -345,17 +367,18 @@ async def test_its_own_garbled_voice_never_interrupts_it(api: Api, monkeypatch: 
             await voice.listen_turn(conversation=True)
             monkeypatch.setattr(voice, "_profile", profile)
             monkeypatch.setattr(type(voice._speaker), "silent_for", property(lambda _self: 0.0))
-            voice._replying = True
+            voice._replying = speaking[0] = True
             await asyncio.sleep(0.3)
             assert not interrupted, f"interrupted itself (voice known: {profile is not None})"
             if profile is not None:
                 # The same words in the owner's voice do interrupt.
-                profile.margin_now = 0.3
+                profile.margin_now = voice_service.OWNER_CUT_MARGIN + 0.1
                 for _ in range(200):
                     if interrupted:
                         break
                     await asyncio.sleep(0.01)
                 assert interrupted
+            speaking[0] = False
     finally:
         monkeypatch.setattr(type(voice._speaker), "silent_for", property(lambda _self: 9.0))
         await voice.cancel()

@@ -157,8 +157,10 @@ def spoken_parts(text: str) -> list[str]:
     text = re.sub(r"[*`|]|__|~~", " ", text)
     # Never speak worker-log noise (click coords, screen sizes, bullet dumps of tool lines).
     text = re.sub(r"Clicked\s*\(\s*\d+\s*,\s*\d+\s*\)[^.!\n]*[.!]?", " ", text, flags=re.I)
-    text = re.sub(r"\bScreen\s+\d+\s*[x×]\s*\d+\b", " ", text, flags=re.I)
-    text = re.sub(r"^\s*[-*]\s+(Clicked|Screen|Looked at|Pressing|Opening)\b.*$", " ", text, flags=re.I | re.M)
+    text = re.sub(r"\bScreen\s+\d+\s*[x\u00d7]\s*\d+\b", " ", text, flags=re.I)
+    text = re.sub(
+        r"^\s*[-*]\s+(Clicked|Screen|Looked at|Pressing|Opening)\b.*$", " ", text, flags=re.I | re.M
+    )
     parts = re.split(r"\n+|(?<=[.!?])\s+", text)
     clean = (re.sub(r"\s+", " ", part).strip() for part in parts)
     return [part for part in clean if re.search(r"\w", part)]

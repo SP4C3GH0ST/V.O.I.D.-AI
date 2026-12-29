@@ -17,16 +17,20 @@ import psutil
 _PS = (
     "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
     "$ErrorActionPreference='SilentlyContinue'; "
-    "$cpu = Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed; "
+    "$cpu = Get-CimInstance Win32_Processor | "
+    "Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed; "
     "$ram = Get-CimInstance Win32_PhysicalMemory | Select-Object Capacity,Speed,Manufacturer,PartNumber; "
     "$cs = Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model,TotalPhysicalMemory; "
     "$os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OSArchitecture; "
-    "$gpu = Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution; "
+    "$gpu = Get-CimInstance Win32_VideoController | "
+    "Select-Object Name,AdapterRAM,DriverVersion,CurrentHorizontalResolution,CurrentVerticalResolution; "
     "$disk = Get-CimInstance Win32_DiskDrive | Select-Object Model,Size,MediaType,InterfaceType; "
-    "$vol = Get-CimInstance Win32_LogicalDisk -Filter \"DriveType=3\" | Select-Object DeviceID,FileSystem,Size,FreeSpace; "
+    '$vol = Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | '
+    "Select-Object DeviceID,FileSystem,Size,FreeSpace; "
     "$mon = Get-CimInstance Win32_DesktopMonitor | Select-Object Name,ScreenWidth,ScreenHeight; "
     "$snd = Get-CimInstance Win32_SoundDevice | Select-Object Name,Status; "
-    "$usb = Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'USB*' -and $_.Class -notin @('USB','HIDClass','SoftwareDevice') } "
+    "$usb = Get-PnpDevice -PresentOnly | "
+    "Where-Object { $_.InstanceId -like 'USB*' -and $_.Class -notin @('USB','HIDClass','SoftwareDevice') } "
     "| Select-Object -First 40 FriendlyName,Class,Status; "
     "$base = Get-CimInstance Win32_BaseBoard | Select-Object Manufacturer,Product; "
     "[pscustomobject]@{ cpu=$cpu; ram=$ram; system=$cs; os=$os; gpu=$gpu; disks=$disk; volumes=$vol; "
@@ -189,7 +193,10 @@ def collect() -> dict[str, Any]:
         }
         for r in mon_rows
     ]
-    audio = [{"name": str(r.get("Name") or "").strip(), "status": str(r.get("Status") or "").strip()} for r in audio_rows]
+    audio = [
+        {"name": str(r.get("Name") or "").strip(), "status": str(r.get("Status") or "").strip()}
+        for r in audio_rows
+    ]
     usb = [
         {
             "name": str(r.get("FriendlyName") or "").strip(),
@@ -252,9 +259,13 @@ def summary(data: dict[str, Any] | None = None) -> str:
         )
     lines.append(f"CPU load now: {inv.get('cpu_load_percent')}%")
     mem = inv.get("memory") or {}
-    lines.append(f"RAM: {mem.get('total')} total, {mem.get('available')} free ({mem.get('used_percent')}% used)")
+    lines.append(
+        f"RAM: {mem.get('total')} total, {mem.get('available')} free ({mem.get('used_percent')}% used)"
+    )
     for m in mem.get("modules") or []:
-        lines.append(f"  Module: {m.get('capacity')} @ {m.get('speed_mhz')} MHz ({m.get('manufacturer')} {m.get('part')})")
+        lines.append(
+            f"  Module: {m.get('capacity')} @ {m.get('speed_mhz')} MHz ({m.get('manufacturer')} {m.get('part')})"
+        )
     for g in inv.get("gpu") or []:
         lines.append(
             f"GPU: {g.get('name')}"

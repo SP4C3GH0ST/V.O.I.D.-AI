@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -85,7 +86,13 @@ def _friendly_names() -> dict[str, str]:
     try:
         done = subprocess.run(  # noqa: S603
             [
-                str(Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"),
+                str(
+                    Path(os.environ.get("SYSTEMROOT", r"C:\Windows"))
+                    / "System32"
+                    / "WindowsPowerShell"
+                    / "v1.0"
+                    / "powershell.exe"
+                ),
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
@@ -167,7 +174,9 @@ def list_monitors() -> list[Monitor]:
             ("DeviceKey", wintypes.WCHAR * 128),
         ]
 
-    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(RECT), wintypes.LPARAM)
+    enum_proc = ctypes.WINFUNCTYPE(
+        wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(RECT), wintypes.LPARAM
+    )
     user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFOEXW)]
     user32.GetMonitorInfoW.restype = wintypes.BOOL
     user32.EnumDisplayDevicesW.argtypes = [
@@ -177,7 +186,10 @@ def list_monitors() -> list[Monitor]:
         wintypes.DWORD,
     ]
     user32.EnumDisplayDevicesW.restype = wintypes.BOOL
-    dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR.argtypes = [wintypes.HMONITOR, ctypes.POINTER(wintypes.DWORD)]
+    dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR.argtypes = [
+        wintypes.HMONITOR,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
     dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR.restype = wintypes.BOOL
     dxva2.GetPhysicalMonitorsFromHMONITOR.argtypes = [
         wintypes.HMONITOR,
@@ -264,12 +276,14 @@ def pick_monitor(query: str, monitors: list[Monitor] | None = None) -> Monitor:
     if not asked:
         raise PeripheralError("say which monitor by name, or say primary, second, or third")
 
-    def hits(pred) -> list[Monitor]:
+    def hits(pred: Callable[[Monitor], bool]) -> list[Monitor]:
         return [m for m in screens if pred(m)]
 
     chosen: list[Monitor] = []
     if re.search(r"\b(all|every|each)\b.{0,20}\b(monitor|screen|display)s?\b|\bentire system\b", asked):
-        raise PeripheralError("name one monitor. Changing every screen at once is not done unless you say each name.")
+        raise PeripheralError(
+            "name one monitor. Changing every screen at once is not done unless you say each name."
+        )
     alias_id = _alias_match(asked, screens)
     named = _named_screens(asked, screens)
     if alias_id:
@@ -324,7 +338,9 @@ def _named_screens(asked: str, screens: list[Monitor]) -> list[Monitor]:
     found: list[Monitor] = []
     for mon in screens:
         words = [w for w in re.findall(r"[a-z0-9]+", mon.name.casefold()) if len(w) >= 4]
-        if mon.hardware_id.casefold() in asked or any(re.search(rf"\b{re.escape(w)}\b", asked) for w in words):
+        if mon.hardware_id.casefold() in asked or any(
+            re.search(rf"\b{re.escape(w)}\b", asked) for w in words
+        ):
             found.append(mon)
     return found
 
@@ -338,7 +354,7 @@ def _describe(mon: Monitor) -> str:
     return f"{mon.name} ({place}, {mon.width}x{mon.height}, {bright})"
 
 
-def _open_handle(device: str):
+def _open_handle(device: str) -> Any:
     import ctypes
     from ctypes import wintypes
 
@@ -368,7 +384,9 @@ def _open_handle(device: str):
             ("szPhysicalMonitorDescription", wintypes.WCHAR * 128),
         ]
 
-    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(RECT), wintypes.LPARAM)
+    enum_proc = ctypes.WINFUNCTYPE(
+        wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(RECT), wintypes.LPARAM
+    )
     found: dict[str, int] = {}
 
     def callback(hmon: int, _hdc: int, _rect: Any, _data: int) -> bool:
@@ -464,11 +482,11 @@ def set_brightness(query: str, *, percent: int | None = None, delta: int | None 
     )
 
 
-def _mic_endpoint():
-    from comtypes import CLSCTX_ALL
+def _mic_endpoint() -> Any:
     from ctypes import POINTER, cast
 
-    from pycaw.pycaw import IAudioEndpointVolume, AudioUtilities
+    from comtypes import CLSCTX_ALL
+    from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
 
     mic = AudioUtilities.GetMicrophone()
     if mic is None:

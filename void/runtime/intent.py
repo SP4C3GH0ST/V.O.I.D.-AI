@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from void.personal.profile import lighting_app, names_own_app, tile_app
+
 _RUN_NOW = re.compile(
     r"\b(right now|next step|run (it|now|this|them)|start (it|now)|activate(?: and run)?|do it now|"
     r"right here|in (the )?chat)\b",
@@ -29,8 +31,8 @@ _MEMORY = re.compile(
     re.I,
 )
 _LOCAL_PC = re.compile(
-    r"\b(lighting|greentek|green\s*te[ck]|green\s*deck|dynamic(\s+\w+){0,2}\s+themes?|music\s+sync|"
-    r"macro\s*deck|macrodeck|\btile\b|warm\s+light|cool\s+light|"
+    r"\b(lighting|dynamic(\s+\w+){0,2}\s+themes?|music\s+sync|"
+    r"\btile\b|warm\s+light|cool\s+light|"
     r"(summer|winter|autumn|spring)\s+theme|theme.{0,24}(summer|winter|autumn|spring))\b",
     re.I,
 )
@@ -38,6 +40,8 @@ _LOCAL_PC = re.compile(
 
 def wants_youtube_music(text: str) -> bool:
     return bool(re.search(r"\byoutube\s*music\b|\byt\s*music\b", text, re.I))
+
+
 _SPEECH = re.compile(
     r"\b(misheard|mishear|you heard|i said|i meant|correction\s*:|speech (map|correction|lexicon)|"
     r"not what i said|heard (me )?wrong)\b",
@@ -77,8 +81,8 @@ _BROWSER = re.compile(
 
 
 def is_local_pc_work(text: str) -> bool:
-    """Lighting, Macro Deck, and similar — work on this PC, never Chrome/YouTube."""
-    return bool(_LOCAL_PC.search(text))
+    """Lighting, tiles, and similar — work on this PC, never Chrome/YouTube."""
+    return bool(_LOCAL_PC.search(text)) or names_own_app(text, "lighting", "tile_app")
 
 
 _FORBID_OPEN = re.compile(
@@ -127,7 +131,6 @@ def run_now(text: str) -> bool:
 def tool_nudge(text: str, *, has_ops: bool) -> str | None:
     """Extra system note for this turn, or None when ordinary chat is enough."""
     notes: list[str] = []
-    agentic = bool(_AGENTS.search(text))
     project = bool(_PROJECTS.search(text))
     search = bool(_SEARCH.search(text))
     files = bool(_FILES.search(text))
@@ -161,13 +164,16 @@ def tool_nudge(text: str, *, has_ops: bool) -> str | None:
             "Name the one monitor. Do not create a research project or propose agents for this. "
             "Tell the owner in plain words what was read or changed, and that they can say revert."
         )
-    wants_agents = bool(
-        re.search(
-            r"\b(propose|create|make|start|set\s+up)\b.{0,40}\bagents?\b|\bagentic\b|\bagentec\b",
-            text,
-            re.I,
+    wants_agents = (
+        bool(
+            re.search(
+                r"\b(propose|create|make|start|set\s+up)\b.{0,40}\bagents?\b|\bagentic\b|\bagentec\b",
+                text,
+                re.I,
+            )
         )
-    ) and not peripheral
+        and not peripheral
+    )
     project = project and not peripheral
     if has_ops and wants_agents:
         notes.append(
@@ -190,9 +196,10 @@ def tool_nudge(text: str, *, has_ops: bool) -> str | None:
             "Keep research inside VOID — do not open Chrome unless they asked to open a page."
         )
     elif search and is_local_pc_work(text):
+        own = " / ".join(name for name in (lighting_app(), tile_app()) if name) or "the app itself"
         notes.append(
             "If they asked to look something up, use `web_search` inside VOID only for advice, then do the "
-            "work on this PC (GREENTEK / Macro Deck). Never open Chrome or YouTube for lighting."
+            f"work on this PC ({own}). Never open Chrome or YouTube for lighting."
         )
     if files:
         notes.append(

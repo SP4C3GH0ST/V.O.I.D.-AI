@@ -8,6 +8,7 @@ import os
 import re
 from ctypes import wintypes
 from pathlib import Path
+from typing import Any
 
 _KEEP_DEFAULT = ("v.o.i.d", "void", "cursor")
 _SKIP_PROCESS = {
@@ -26,7 +27,7 @@ def _store() -> Path:
     return folder / "window-policy.json"
 
 
-def policy() -> dict[str, object]:
+def policy() -> dict[str, Any]:
     path = _store()
     if path.is_file():
         try:
@@ -69,7 +70,7 @@ def remember_from_ask(asked: str) -> str | None:
             profile = load_profile()
             profile["keep_open"] = keep
             save_profile(profile)
-        except Exception:
+        except Exception:  # noqa: S110
             pass
         kept = ", ".join(keep) or "VOID"
         return f"After a task, minimize apps except {kept}."
@@ -86,7 +87,7 @@ def after_task(used: list[str] | None = None) -> str:
         from void.personal.profile import load_profile
 
         keep.extend(str(x).lower() for x in (load_profile().get("keep_open") or []))
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     keep.extend(_KEEP_DEFAULT)
     needles = [n.lower() for n in (used or []) if n]
@@ -95,7 +96,7 @@ def after_task(used: list[str] | None = None) -> str:
     user32 = ctypes.windll.user32
     minimized: list[str] = []
 
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # type: ignore[untyped-decorator]
     def visit(hwnd: int, _lparam: int) -> bool:
         if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
             return True

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from html import escape
 
 _HTML = re.compile(r"<!DOCTYPE\s+html\b[\s\S]*?</html>", re.IGNORECASE)
 _HTML_LOOSE = re.compile(r"<html\b[\s\S]*?</html>", re.IGNORECASE)
@@ -56,14 +57,27 @@ def _vary(html: str, seed: str) -> str:
     import hashlib
 
     n = int(hashlib.sha256(seed.encode("utf-8")).hexdigest(), 16)
-    heroes = ("LIGHTS<br /><span>OUT.</span>", "BOX<br /><span>BOX.</span>", "PUSH<br /><span>NOW.</span>", "DRS<br /><span>OPEN.</span>")
-    titles = ("Formula 1 — Lights Out", "Formula 1 — Pit Wall", "Formula 1 — Sector Three", "Formula 1 — Parc Fermé")
+    heroes = (
+        "LIGHTS<br /><span>OUT.</span>",
+        "BOX<br /><span>BOX.</span>",
+        "PUSH<br /><span>NOW.</span>",
+        "DRS<br /><span>OPEN.</span>",
+    )
+    titles = (
+        "Formula 1 — Lights Out",
+        "Formula 1 — Pit Wall",
+        "Formula 1 — Sector Three",
+        "Formula 1 — Parc Fermé",
+    )
     accents = ("#e10600", "#ff8000", "#f4c430", "#00d2be")
     html = html.replace("LIGHTS<br /><span>OUT.</span>", heroes[n % len(heroes)])
     html = html.replace("Formula 1 — Lights Out", titles[n % len(titles)])
     html = html.replace("LIGHTS OUT", titles[n % len(titles)].split("—")[-1].strip().upper())
     html = html.replace("--red: #e10600;", f"--red: {accents[n % len(accents)]};")
-    html = html.replace("World championship · carbon, red, gold", f"World championship · {titles[n % len(titles)].split('—')[-1].strip()}")
+    html = html.replace(
+        "World championship · carbon, red, gold",
+        f"World championship · {titles[n % len(titles)].split('—')[-1].strip()}",
+    )
     return html
 
 
@@ -270,3 +284,19 @@ _F1_PAGE = r"""<!DOCTYPE html>
 def _generic(title: str) -> str:
     safe = title.replace("<", "").replace(">", "")[:48] or "VOID"
     return _F1_PAGE.replace("Formula 1 — Lights Out", safe).replace("FORMULA 1", safe.upper())
+
+
+def as_page(text: str) -> str:
+    """A webpage file always holds HTML. Markup is kept; anything else is shown as text, never as a broken page."""
+    if re.search(r"<html\b|<!doctype", text, re.I):
+        return text
+    if re.search(
+        r"<(body|main|header|section|article|div|h[1-6]|p|ul|table|form|canvas|svg|style)\b", text, re.I
+    ):
+        body = text
+    else:
+        body = f"<pre>{escape(text)}</pre>"
+    return (
+        '<!DOCTYPE html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Page</title></head>\n'
+        f"<body>\n{body}\n</body>\n</html>\n"
+    )

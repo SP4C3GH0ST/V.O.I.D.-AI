@@ -105,7 +105,7 @@ def _controls(auto: Any, window: Any, limit: int) -> list[Control]:
         try:
             if control.IsOffscreen:
                 continue
-        except Exception:
+        except Exception:  # noqa: S110
             pass
         out.append(Control(len(out) + 1, role, name[:120], control))
         if len(out) >= limit:
@@ -140,7 +140,9 @@ def click(app: str, target: str) -> str:
                 raise DesktopError(f"no open window for {app}")
             item = _pick(_controls(auto, windows[0], 120), target)
             if _RISKY.search(item.name):
-                raise DesktopError(f"“{item.name[:60]}” is a payment, delete or sign-out control — not pressed")
+                raise DesktopError(
+                    f"“{item.name[:60]}” is a payment, delete or sign-out control — not pressed"
+                )
             try:
                 item.control.GetInvokePattern().Invoke()
             except Exception:
@@ -186,7 +188,9 @@ def type_text(app: str, text: str, target: str | None = None) -> str:
             if not windows:
                 raise DesktopError(f"no open window for {app}")
             controls = _controls(auto, windows[0], 120)
-            field = _pick(controls, target) if target else next((c for c in controls if c.role == "field"), None)
+            field = (
+                _pick(controls, target) if target else next((c for c in controls if c.role == "field"), None)
+            )
             if field is None:
                 raise DesktopError("no text field in that window")
             try:

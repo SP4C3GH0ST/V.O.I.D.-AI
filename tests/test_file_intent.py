@@ -30,7 +30,9 @@ def test_webpage_artifact_is_html() -> None:
     assert not page_needs_rewrite(note["text"])
     weak = "<html><body><h1>Formula 1</h1><p>card</p></body></html>"
     assert page_needs_rewrite(weak)
-    assert extract_html("Here:\n```html\n<!DOCTYPE html><html><body>Hi</body></html>\n```").startswith("<!DOCTYPE html>")
+    assert extract_html("Here:\n```html\n<!DOCTYPE html><html><body>Hi</body></html>\n```").startswith(
+        "<!DOCTYPE html>"
+    )
     from void.runtime.file_intent import wants_run
 
     assert not wants_run(ask)

@@ -19,6 +19,7 @@ from uuid import uuid4
 import httpx
 
 from void.domain.models import ComponentHealth
+from void.personal.profile import lighting_app, names_own_app, tile_app
 from void.runtime import research
 from void.runtime.base import (
     Chunk,
@@ -60,7 +61,15 @@ Otherwise done=false and `next` is the single next concrete tool step (tool name
 """
 VISION_MODEL = "ollama/gemma4:12b"
 # Tools that change something inside an app; after them a claim of success needs a screenshot that shows it.
-APP_CHANGING = {"screen_click_at", "screen_keys", "screen_press", "screen_click", "screen_type", "run_python", "run_shell"}
+APP_CHANGING = {
+    "screen_click_at",
+    "screen_keys",
+    "screen_press",
+    "screen_click",
+    "screen_type",
+    "run_python",
+    "run_shell",
+}
 SCREEN_PROOFS = 3
 SCREEN_SCHEMA = {
     "type": "object",
@@ -200,7 +209,7 @@ call the tool — do not explain how they could click a tab, and do not only des
   moving the owner's mouse. Do these — do not describe them and stop.
 - You cannot yet send WhatsApp, email, or other messages outside the page they asked you to use. You never press pay / subscribe / delete / sign-out.
 - After the work is done, answer in a few short sentences: what was done, and the result. Do not narrate a plan.
-"""
+"""  # noqa: E501
 
 
 def _day_period(now: datetime) -> str:
@@ -242,22 +251,17 @@ def with_time(text: str, now: datetime) -> str:
 
 
 def _light_app() -> str:
-    try:
-        from void.personal.profile import lighting_app
-
-        return lighting_app() or "the lighting app"
-    except Exception:
-        return "the lighting app"
+    return lighting_app() or "the lighting app"
 
 
-def _last_greentek_report(log: str) -> str | None:
+def _last_light_report(log: str) -> str | None:
     """Latest lighting status line from the tool log (lowercase), or None."""
     hits = list(re.finditer(r"(?:lighting|.+?) reports ([^.;\n]+)", log, re.I))
     return hits[-1].group(1).strip().lower() if hits else None
 
 
 def _bad_light_mode(report: str | None, log: str) -> bool:
-    """True when GREENTEK is on Game/Movie/Cinema — not Dynamic/Music."""
+    """True when the lights are on Game/Movie/Cinema — not Dynamic/Music."""
     text = (report or "") + "\n" + log
     return bool(re.search(r"\bmode\s+(game|movie)\b|\bcinema\b|\bgame\s+sync\b", text))
 
@@ -282,7 +286,7 @@ def _music_mode_ok(report: str | None) -> bool:
 
 def _preference_fact(asked: str, tool_log: list[str], *, music_played: bool = False) -> str | None:
     """Compact preference to store after a verified success — no scripts, memory only."""
-    report = _last_greentek_report("\n".join(tool_log).lower())
+    report = _last_light_report("\n".join(tool_log).lower())
     if _dynamic_warm_ok(report):
         season = None
         if report:
@@ -292,7 +296,7 @@ def _preference_fact(asked: str, tool_log: list[str], *, music_played: bool = Fa
         if season:
             return f"Prefer {app} Dynamic Theme {season}."
         return f"Prefer {app} Dynamic Theme with warm lighting."
-    report = _last_greentek_report("\n".join(tool_log).lower())
+    report = _last_light_report("\n".join(tool_log).lower())
     if report and re.search(r"^theme\s+(spring|summer|autumn|winter)\b", report):
         season = re.search(r"^theme\s+(spring|summer|autumn|winter)\b", report)
         if season:
@@ -317,7 +321,7 @@ def _unfinished(asked: str, tool_log: list[str]) -> str | None:
     """A hard miss the draft reply is not allowed to talk past."""
     text = asked.lower()
     log = "\n".join(tool_log).lower()
-    report = _last_greentek_report(log)
+    report = _last_light_report(log)
     wants_music_lights = bool(
         re.search(r"\b(music\s+sync|sync(?:ing)?\s+(?:with\s+)?(?:the\s+)?music)\b", text)
         or (
@@ -328,17 +332,18 @@ def _unfinished(asked: str, tool_log: list[str]) -> str | None:
     )
     wants_warm = bool(
         re.search(r"\bwarm\b", text)
-        and re.search(r"\b(light|lighting|theme|dynamic|greentek|green tech|green tek)\b", text)
+        and (re.search(r"\b(light|lighting|theme|dynamic)\b", text) or names_own_app(text, "lighting"))
     )
     wants_theme = bool(
-        re.search(
-            r"\b(lighting|greentek|green tech|green tek|dynamic(\s+\w+){0,2}\s+themes?|"
+        names_own_app(text, "lighting")
+        or re.search(
+            r"\b(lighting|dynamic(\s+\w+){0,2}\s+themes?|"
             r"(winter|summer|autumn|spring)\s+theme|theme.{0,24}(winter|summer|autumn|spring))\b",
             text,
         )
         or (
             re.search(r"\b(winter|summer|autumn|spring)\b", text)
-            and re.search(r"\b(light|lighting|theme|dynamic|greentek)\b", text)
+            and re.search(r"\b(light|lighting|theme|dynamic)\b", text)
         )
     )
     bad_light = _bad_light_mode(report, log)
@@ -349,12 +354,16 @@ def _unfinished(asked: str, tool_log: list[str]) -> str | None:
             return f"click Music on {_light_app()}, then screen_see until it reports music (not game/movie)"
     elif wants_warm:
         if "screen_see" not in log:
-            return f"open_app {_light_app()}, then screen_see — set Dynamic Theme / warm (never Movie or Game)"
+            return (
+                f"open_app {_light_app()}, then screen_see — set Dynamic Theme / warm (never Movie or Game)"
+            )
         if "set_lighting" in log and _dynamic_warm_ok(report):
             pass
         elif not _dynamic_warm_ok(report):
             last_see = log.rfind("screen_see")
-            last_click = max(log.rfind("screen_click_at"), log.rfind("screen_click("), log.rfind("clicked the control"))
+            last_click = max(
+                log.rfind("screen_click_at"), log.rfind("screen_click("), log.rfind("clicked the control")
+            )
             if last_click > last_see:
                 return f"screen_see again — {_light_app()} must report theme <season>, warm (not mode game/movie)"
             return f"click Dynamic Theme (not Game/Movie) and warm on {_light_app()}, then screen_see until verified"
@@ -373,7 +382,9 @@ def _unfinished(asked: str, tool_log: list[str]) -> str | None:
         if "screen_see" not in log:
             return f"set_lighting so {_light_app()} reports the theme they asked for"
         last_see = log.rfind("screen_see")
-        last_click = max(log.rfind("screen_click_at"), log.rfind("screen_click("), log.rfind("clicked the control"))
+        last_click = max(
+            log.rfind("screen_click_at"), log.rfind("screen_click("), log.rfind("clicked the control")
+        )
         if last_click > last_see:
             return f"screen_see again and read which theme {_light_app()} reports"
         # Only the active Dynamic Theme counts — "saved theme X" while on Game is not done.
@@ -382,8 +393,11 @@ def _unfinished(asked: str, tool_log: list[str]) -> str | None:
             return None
         if wanted and not re.search(rf"^theme\s+{wanted}\b", active):
             return f"set_lighting so {_light_app()} reports theme {wanted}"
-        if wanted is None and not re.search(r"^theme\s+\w+", active) and "warm" not in active and not _music_mode_ok(
-            report
+        if (
+            wanted is None
+            and not re.search(r"^theme\s+\w+", active)
+            and "warm" not in active
+            and not _music_mode_ok(report)
         ):
             return f"click the lighting control they asked for on {_light_app()}, then screen_see to confirm"
     from void.runtime.pc_intent import requested_close, requested_edge_search
@@ -397,7 +411,9 @@ def _unfinished(asked: str, tool_log: list[str]) -> str | None:
     return None
 
 
-def _missing_site(needed: list[str], verified: set[str], used: list[str], tool_log: list[str] | None = None) -> list[str]:
+def _missing_site(
+    needed: list[str], verified: set[str], used: list[str], tool_log: list[str] | None = None
+) -> list[str]:
     """Site steps still to do: search verified; play must report playing (not just attempted)."""
     missing = [t for t in needed if t == "browser_search" and t not in verified]
     if "browser_play" in needed:
@@ -572,7 +588,9 @@ class AssistantRuntime:
                         timeout=600.0,
                     )
                     self._loaded_models.add(name)
-                    log.info("model %s on GPU (ctx=%s) in %.1fs", name, CONTEXT_TOKENS, _time.monotonic() - began)
+                    log.info(
+                        "model %s on GPU (ctx=%s) in %.1fs", name, CONTEXT_TOKENS, _time.monotonic() - began
+                    )
                     return
                 except httpx.HTTPError as e:
                     last = e
@@ -699,7 +717,7 @@ class AssistantRuntime:
         asked = text if owner_text is None else owner_text
         from void.control import storage as storage_mod
         from void.runtime.app_intent import requested_app_name
-        from void.runtime.file_intent import default_args
+        from void.runtime.file_intent import default_args, wants_run
         from void.runtime.intent import (
             forbids_opening,
             is_local_pc_work,
@@ -710,8 +728,6 @@ class AssistantRuntime:
         from void.runtime.notice_intent import wants_notice_text
         from void.runtime.pc_intent import requested_pc_tools
         from void.runtime.site_intent import requested_site_action
-
-        from void.runtime.file_intent import wants_run
 
         history = await self._load_history(session_ref)
         page_turn = wants_page(asked) and not spoken and allowed_tools is None
@@ -733,20 +749,28 @@ class AssistantRuntime:
             needed_app = None
             needed_edge = None
             site_action = None
-        if need_run and "create_note" not in needed_files and re.search(
-            r"\b(code|script|python|\.py)\b", asked, re.I
+        if (
+            need_run
+            and "create_note" not in needed_files
+            and re.search(r"\b(code|script|python|\.py)\b", asked, re.I)
         ):
             needed_files = [*needed_files, "create_note"]
-        if local_pc and not needed_app and re.search(
-            r"\b(lighting|greentek|green\s*te[ck]|warm|cool|dynamic(\s+\w+){0,2}\s+themes?|"
-            r"(summer|winter|autumn|spring)\s+theme)\b",
-            asked,
-            re.I,
+        if (
+            local_pc
+            and not needed_app
+            and (
+                names_own_app(asked, "lighting")
+                or re.search(
+                    r"\b(lighting|warm|cool|dynamic(\s+\w+){0,2}\s+themes?|(summer|winter|autumn|spring)\s+theme)\b",
+                    asked,
+                    re.I,
+                )
+            )
         ):
             needed_app = _light_app()
-        lighting_asked = bool(
+        lighting_asked = names_own_app(asked, "lighting") or bool(
             re.search(
-                r"\b(lighting|greentek|green\s*te[ck]|dynamic(\s+\w+){0,2}\s+themes?|"
+                r"\b(lighting|dynamic(\s+\w+){0,2}\s+themes?|"
                 r"(summer|winter|autumn|spring)\s+theme|warm\s+light|cool\s+light|music\s+sync)\b",
                 asked,
                 re.I,
@@ -762,7 +786,7 @@ class AssistantRuntime:
             elif re.search(r"chrome|browser|hotstar|netflix|prime|google", needed_app, re.IGNORECASE):
                 needed_app = None
         # Prefer the installed YouTube Music app when they asked for YouTube Music.
-        # Combo asks (Music + lighting) open Music first; set_lighting drives GREENTEK after.
+        # Combo asks (Music + lighting) open Music first; set_lighting drives the lighting app after.
         if (
             site_action is not None
             and site_action.site == "music.youtube.com"
@@ -774,7 +798,7 @@ class AssistantRuntime:
 
                 if any("youtube music" == n.casefold() for n in apps_mod.installed()):
                     needed_app = "YouTube Music"
-            except Exception:
+            except Exception:  # noqa: S110
                 pass
         need_browser = bool(
             allowed_tools is None
@@ -952,7 +976,8 @@ class AssistantRuntime:
                 f" Call `set_lighting` for {_light_app()}." if lighting_asked else " Do not change lighting."
             )
             user_text += (
-                f"\n\n[VOID: This is on-PC work ({_light_app()} / lighting / named local apps). Never call `open_website` "
+                f"\n\n[VOID: This is on-PC work ({_light_app()} / lighting / named local apps). "
+                "Never call `open_website` "
                 "or open Chrome/YouTube."
                 + light_bit
                 + " If they asked to look something up, `web_search` inside VOID is fine — then apply it on screen. "
@@ -993,9 +1018,23 @@ class AssistantRuntime:
         tool_log: list[str] = []
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
         planner = lookup or model
-        if allowed_tools is None and not page_turn and (plan := await self._plan(planner, messages, toolbox, asked, spoken)):
+        if (
+            allowed_tools is None
+            and not page_turn
+            and (plan := await self._plan(planner, messages, toolbox, asked, spoken))
+        ):
             # PC / open / play / size tasks — do not substitute research for local tools.
-            if need_browser or needed_app or needed_close or needed_edge or needed_pc or need_folder_size or need_move_risk or need_notice_text or site_action:
+            if (
+                need_browser
+                or needed_app
+                or needed_close
+                or needed_edge
+                or needed_pc
+                or need_folder_size
+                or need_move_risk
+                or need_notice_text
+                or site_action
+            ):
                 plan = plan.model_copy(update={"searches": [], "articles": [], "news": []})
             looked_up: list[Message] = []
             async for event in self._look_up(plan, toolbox, looked_up):
@@ -1012,7 +1051,9 @@ class AssistantRuntime:
                 used_tools.append("close_app")
                 tool_log.append(_log_line("close_app", {"name": needed_close}, result))
                 messages.append({"role": "assistant", "content": "", "tool_calls": []})
-                messages.append({"role": "user", "content": "Close result (report only this):\n" + result.for_model})
+                messages.append(
+                    {"role": "user", "content": "Close result (report only this):\n" + result.for_model}
+                )
             if step == 0 and needed_edge and "edge_search" not in used_tools:
                 if needed_app and "open_app" not in used_tools:
                     call_id = uuid4().hex
@@ -1023,14 +1064,18 @@ class AssistantRuntime:
                     used_tools.append("open_app")
                     tool_log.append(_log_line("open_app", {"name": needed_app}, opened))
                 call_id = uuid4().hex
-                yield ToolStarted(call_id, "edge_search", LABELS.get("edge_search", "Searching in Microsoft Edge"))
+                yield ToolStarted(
+                    call_id, "edge_search", LABELS.get("edge_search", "Searching in Microsoft Edge")
+                )
                 result = await asyncio.to_thread(toolbox.run, "edge_search", {"query": needed_edge})
                 yield ToolFinished(call_id, "edge_search", result.summary, result.verified, result.detail)
                 done.append(result.summary)
                 used_tools.append("edge_search")
                 tool_log.append(_log_line("edge_search", {"query": needed_edge}, result))
                 messages.append({"role": "assistant", "content": "", "tool_calls": []})
-                messages.append({"role": "user", "content": "Edge result (report only this):\n" + result.for_model})
+                messages.append(
+                    {"role": "user", "content": "Edge result (report only this):\n" + result.for_model}
+                )
             missing_files = [t for t in needed_files if t not in used_tools]
             missing_browser = need_browser and "open_website" not in used_tools
             missing_app = bool(needed_app) and "open_app" not in used_tools
@@ -1045,7 +1090,7 @@ class AssistantRuntime:
                 or (missing_pc and pc_nudge < 2)
                 or (missing_site and site_nudge < 2)
             )
-            tools = toolbox.specs() if hold_tools else []
+            offered = toolbox.specs() if hold_tools else []
             content: list[str] = []
             calls: list[dict[str, Any]] = []
             # Do not speak fake "I opened it" / invented specs before required tools run. Action turns speak
@@ -1058,7 +1103,7 @@ class AssistantRuntime:
                 or action_turn
             )
             try:
-                async for part in self._chat(model, messages, tools, reasoning):
+                async for part in self._chat(model, messages, offered, reasoning):
                     message = part.get("message") or {}
                     if piece := message.get("content"):
                         if said and not content and not hold_speech:
@@ -1150,7 +1195,9 @@ class AssistantRuntime:
                 if missing_site and site_action is not None and site_nudge < 2 and step < step_cap:
                     site_nudge += 1
                     first = missing_site[0]
-                    title = f"query={site_action.query!r}" if site_action.query else "the real title as `query`"
+                    title = (
+                        f"query={site_action.query!r}" if site_action.query else "the real title as `query`"
+                    )
                     messages.append(
                         {
                             "role": "user",
@@ -1161,13 +1208,20 @@ class AssistantRuntime:
                         }
                     )
                     continue
-                if lighting_asked and "set_lighting" not in used_tools and (
-                    site_action is None or not _missing_site(site_needed, verified_tools, used_tools, tool_log)
+                if (
+                    lighting_asked
+                    and "set_lighting" not in used_tools
+                    and (
+                        site_action is None
+                        or not _missing_site(site_needed, verified_tools, used_tools, tool_log)
+                    )
                 ):
                     call_id = uuid4().hex
                     yield ToolStarted(call_id, "set_lighting", LABELS.get("set_lighting", "Setting lighting"))
                     result = await asyncio.to_thread(toolbox.run, "set_lighting", {})
-                    yield ToolFinished(call_id, "set_lighting", result.summary, result.verified, result.detail)
+                    yield ToolFinished(
+                        call_id, "set_lighting", result.summary, result.verified, result.detail
+                    )
                     done.append(result.summary)
                     used_tools.append("set_lighting")
                     if result.verified:
@@ -1183,7 +1237,7 @@ class AssistantRuntime:
                     continue
                 if missing_site and site_action is not None and site_action.query:
                     # Model stalled: VOID drives the site itself with the title the owner gave.
-                    lines = []
+                    lines: list[str] = []
                     for needed in missing_site:
                         args = {"site": site_action.site, "query": site_action.query}
                         call_id = uuid4().hex
@@ -1208,7 +1262,7 @@ class AssistantRuntime:
                     continue
                 if missing_pc:
                     # Model stalled: VOID runs each remaining PC tool itself.
-                    lines: list[str] = []
+                    lines = []
                     for needed in missing_pc:
                         call_id = uuid4().hex
                         yield ToolStarted(call_id, needed, LABELS.get(needed, needed))
@@ -1234,7 +1288,11 @@ class AssistantRuntime:
                     done.append(result.summary)
                     used_tools.append("close_app")
                     tool_log.append(_log_line("close_app", {"name": needed_close}, result))
-                    line = f"Closed {needed_close}." if result.verified else f"Could not close {needed_close} ({result.summary})."
+                    line = (
+                        f"Closed {needed_close}."
+                        if result.verified
+                        else f"Could not close {needed_close} ({result.summary})."
+                    )
                     said = [line]
                     yield Delta(line)
                     break
@@ -1243,12 +1301,16 @@ class AssistantRuntime:
                         call_id = uuid4().hex
                         yield ToolStarted(call_id, "open_app", LABELS.get("open_app", "Opening an app"))
                         opened = await asyncio.to_thread(toolbox.run, "open_app", {"name": needed_app})
-                        yield ToolFinished(call_id, "open_app", opened.summary, opened.verified, opened.detail)
+                        yield ToolFinished(
+                            call_id, "open_app", opened.summary, opened.verified, opened.detail
+                        )
                         done.append(opened.summary)
                         used_tools.append("open_app")
                         tool_log.append(_log_line("open_app", {"name": needed_app}, opened))
                     call_id = uuid4().hex
-                    yield ToolStarted(call_id, "edge_search", LABELS.get("edge_search", "Searching in Microsoft Edge"))
+                    yield ToolStarted(
+                        call_id, "edge_search", LABELS.get("edge_search", "Searching in Microsoft Edge")
+                    )
                     result = await asyncio.to_thread(toolbox.run, "edge_search", {"query": needed_edge})
                     yield ToolFinished(call_id, "edge_search", result.summary, result.verified, result.detail)
                     done.append(result.summary)
@@ -1290,7 +1352,7 @@ class AssistantRuntime:
                     # Model refused: VOID creates each required file so the owner still gets artifacts.
                     from void.runtime.tool_args import parse_tool_args
 
-                    lines: list[str] = []
+                    lines = []
                     for needed_file in missing_files:
                         args = default_args(needed_file, asked)
                         call_id = uuid4().hex
@@ -1308,9 +1370,7 @@ class AssistantRuntime:
                         name = str(file.get("name") or needed_file)
                         where = str(file.get("location") or file.get("path") or "")
                         lines.append(
-                            f"{name} is ready in Artifacts"
-                            + (f" — download: {where}" if where else "")
-                            + "."
+                            f"{name} is ready in Artifacts" + (f" — download: {where}" if where else "") + "."
                         )
                     if need_run and "run_script" not in used_tools:
                         messages.append({"role": "assistant", "content": "", "tool_calls": []})
@@ -1326,8 +1386,10 @@ class AssistantRuntime:
                     said = lines
                     yield Delta("\n".join(lines))
                     break
-                if need_run and "run_script" not in used_tools and (
-                    "create_note" in used_tools or toolbox._last_file is not None
+                if (
+                    need_run
+                    and "run_script" not in used_tools
+                    and ("create_note" in used_tools or toolbox._last_file is not None)
                 ):
                     call_id = uuid4().hex
                     path_arg = ""
@@ -1371,9 +1433,13 @@ class AssistantRuntime:
                             watch = None
                     target = watch or apps_mod.youtube_search_url(query)
                     call_id = uuid4().hex
-                    yield ToolStarted(call_id, "open_website", LABELS.get("open_website", "Opening a website"))
+                    yield ToolStarted(
+                        call_id, "open_website", LABELS.get("open_website", "Opening a website")
+                    )
                     result = await asyncio.to_thread(toolbox.run, "open_website", {"url": target})
-                    yield ToolFinished(call_id, "open_website", result.summary, result.verified, result.detail)
+                    yield ToolFinished(
+                        call_id, "open_website", result.summary, result.verified, result.detail
+                    )
                     done.append(result.summary)
                     used_tools.append("open_website")
                     if result.verified:
@@ -1424,8 +1490,11 @@ class AssistantRuntime:
                                     said = [honest]
                                     yield Delta(honest)
                                     break
-                                finished, next_step = False, (
-                                    f"The screen does not show it done: {wrong}. Look at the screenshot and fix it."
+                                finished, next_step = (
+                                    False,
+                                    (
+                                        f"The screen does not show it done: {wrong}. Look at the screenshot and fix it."
+                                    ),
                                 )
                                 for m in messages:
                                     m.pop("images", None)
@@ -1551,7 +1620,9 @@ class AssistantRuntime:
                 used_tools.append(tool_name)
                 if result.verified:
                     verified_tools.add(tool_name)
-                tool_log.append(_log_line(tool_name, {"site": site_action.site, "query": site_action.query}, result))
+                tool_log.append(
+                    _log_line(tool_name, {"site": site_action.site, "query": site_action.query}, result)
+                )
                 if tool_name == "browser_play" and result.verified:
                     line = f"Playing {site_action.query} on YouTube Music."
                     said.append(line)
@@ -1575,8 +1646,10 @@ class AssistantRuntime:
                 drafted = await self._author_page(writer, asked)
                 if not drafted or page_needs_rewrite(drafted):
                     drafted = await self._author_page(writer, asked)
-                chosen = drafted if drafted and not page_needs_rewrite(drafted) else (
-                    current if current and not page_needs_rewrite(current) else fallback
+                chosen = (
+                    drafted
+                    if drafted and not page_needs_rewrite(drafted)
+                    else (current if current and not page_needs_rewrite(current) else fallback)
                 )
                 result = await asyncio.to_thread(toolbox.save_page, chosen)
                 yield ToolFinished(call_id, "create_note", result.summary, result.verified, result.detail)
@@ -1595,8 +1668,12 @@ class AssistantRuntime:
         used_apps = list(getattr(toolbox, "_used_apps", []) or [])
         if needed_app:
             used_apps.append(needed_app)
-        if local_pc and re.search(r"macro\s*deck|macrodeck|\btile\b", asked, re.I):
-            used_apps.append("Macro Deck")
+        if (
+            local_pc
+            and tile_app()
+            and (re.search(r"\btile\b", asked, re.I) or names_own_app(asked, "tile_app"))
+        ):
+            used_apps.append(tile_app())
         if lighting_asked:
             used_apps.append(_light_app())
         tidy.after_task(used_apps)
@@ -1615,10 +1692,7 @@ class AssistantRuntime:
             "remember" not in used_tools
             and self._ops is not None
             and allowed_tools is None
-            and (
-                (local_pc and _unfinished(asked, tool_log) is None)
-                or music_played
-            )
+            and ((local_pc and _unfinished(asked, tool_log) is None) or music_played)
         ):
             pref = policy_note or _preference_fact(asked, tool_log, music_played=music_played)
             if pref is None and (local_pc or music_played or needed_app):
@@ -1652,8 +1726,12 @@ class AssistantRuntime:
             # Never dump worker-log lines (click coords, screen sizes) into chat or TTS.
             if any("memory" in line.lower() or "remember" in line.lower() for line in done):
                 answer = "Got it — saved to memory."
-            elif lighting_asked and _unfinished(asked, tool_log) is None and any(
-                _light_app() in line or "warm" in line.lower() or "theme" in line.lower() for line in done
+            elif (
+                lighting_asked
+                and _unfinished(asked, tool_log) is None
+                and any(
+                    _light_app() in line or "warm" in line.lower() or "theme" in line.lower() for line in done
+                )
             ):
                 answer = f"Done — lighting updated on {_light_app()}."
             elif lighting_asked:
@@ -1671,7 +1749,10 @@ class AssistantRuntime:
             yield Delta(answer)
         if not answer:
             raise RuntimeError_("the model finished without an answer")
-        if any(t in used_tools for t in ("create_project", "run_project", "list_projects", "list_workflows", "activate_project")):
+        if any(
+            t in used_tools
+            for t in ("create_project", "run_project", "list_projects", "list_workflows", "activate_project")
+        ):
             from void.runtime.disclosure import CITED_REPORT
 
             if "What this project can access:" not in answer:
@@ -1716,7 +1797,7 @@ class AssistantRuntime:
         """Ask the vision model whether a fresh screenshot shows the owner's request done."""
         if not await self.allows(VISION_MODEL):
             return True, ""
-        ask = [
+        ask: list[dict[str, Any]] = [
             {"role": "system", "content": SCREEN_JUDGE},
             {"role": "user", "content": f"Owner asked:\n{asked[:1500]}", "images": [image]},
         ]
@@ -1773,7 +1854,11 @@ class AssistantRuntime:
                     pages.append(("read_page", {"url": url}))
             calls = pages
         # Cap total lookup text so the answer still fits in CONTEXT_TOKENS (was blowing the window → terse replies).
-        budget = LOW_POWER_READ_CHARS if self._low_power else min(research.READ_CHARS, research.CONTEXT_BUDGET_CHARS)
+        budget = (
+            LOW_POWER_READ_CHARS
+            if self._low_power
+            else min(research.READ_CHARS, research.CONTEXT_BUDGET_CHARS)
+        )
         limit = max(800, budget // max(1, len(texts)))
         for tool, args, text in texts:
             call = {"function": {"name": tool, "arguments": args}}
@@ -1868,7 +1953,7 @@ class AssistantRuntime:
                                 log.info("Ollama HTTP 500; retrying once without tools on a shorter prompt")
                                 body["tools"] = []
                                 body["think"] = False
-                                msgs = list(body.get("messages") or [])
+                                msgs = list(messages)
                                 if len(msgs) > 8:
                                     body["messages"] = [msgs[0], *msgs[-6:]]
                                 continue
@@ -1894,7 +1979,9 @@ class AssistantRuntime:
                 except httpx.HTTPError as e:
                     last_err = e
                     if attempt == 0:
-                        log.info("Ollama unreachable (%s); retrying once after a short wait", type(e).__name__)
+                        log.info(
+                            "Ollama unreachable (%s); retrying once after a short wait", type(e).__name__
+                        )
                         await asyncio.sleep(1.5)
                         continue
                     raise RuntimeUnavailable(f"Ollama connection failed: {type(e).__name__}") from None

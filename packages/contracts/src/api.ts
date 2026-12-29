@@ -497,6 +497,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/files/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Owner File */
+        post: operations["import_owner_file_v1_files_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/files/mkdir": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make Workspace Folder */
+        post: operations["make_workspace_folder_v1_files_mkdir_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/files/open": {
         parameters: {
             query?: never;
@@ -542,6 +576,57 @@ export interface paths {
         put?: never;
         /** Reveal Workspace File */
         post: operations["reveal_workspace_file_v1_files_reveal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/files/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Workspace File */
+        post: operations["run_workspace_file_v1_files_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/files/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Workspace Tree */
+        get: operations["list_workspace_tree_v1_files_tree_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/files/write": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write Workspace File */
+        post: operations["write_workspace_file_v1_files_write_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -667,6 +752,41 @@ export interface paths {
         put?: never;
         /** Notice Reveal */
         post: operations["notice_reveal_v1_notices__notice_id__reveal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/personal/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Personal Models */
+        get: operations["personal_models_v1_personal_models_get"];
+        /** Personal Models Save */
+        put: operations["personal_models_save_v1_personal_models_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/personal/models/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Personal Models Search */
+        post: operations["personal_models_search_v1_personal_models_search_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1959,6 +2079,13 @@ export interface components {
          * @enum {string}
          */
         EventType: "conversation.user_submitted" | "model.stream.delta" | "model.stream.completed" | "run.state.changed" | "system.degraded" | "system.stopped" | "system.power" | "notice.arrived" | "approval.requested" | "approval.decided" | "tool.started" | "tool.executed" | "tool.denied" | "voice.state_changed" | "voice.mouth" | "memory.updated" | "agent.proposed" | "agent.updated" | "agent.run.started" | "agent.run.finished" | "project.updated" | "project.run.started" | "project.node.updated" | "project.run.finished" | "tool.factory.updated" | "tool.sandbox.finished" | "skill.updated";
+        /** FileImportIn */
+        FileImportIn: {
+            /** Data Base64 */
+            data_base64: string;
+            /** Name */
+            name: string;
+        };
         /** FileIn */
         FileIn: {
             /** Path */
@@ -1993,6 +2120,33 @@ export interface components {
             location: string;
             /** Revealed */
             revealed: boolean;
+        };
+        /** FileRunOut */
+        FileRunOut: {
+            /** Code */
+            code: number;
+            /** Name */
+            name: string;
+            /** Ok */
+            ok: boolean;
+            /** Stderr */
+            stderr: string;
+            /** Stdout */
+            stdout: string;
+        };
+        /** FileTreeOut */
+        FileTreeOut: {
+            /** Entries */
+            entries: {
+                [key: string]: string;
+            }[];
+        };
+        /** FileWriteIn */
+        FileWriteIn: {
+            /** Path */
+            path: string;
+            /** Text */
+            text: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2241,6 +2395,22 @@ export interface components {
         };
         /** ProjectDemoIn */
         ProjectDemoIn: {
+            /** Depth */
+            depth?: string | null;
+            /**
+             * Guidelines
+             * @default
+             */
+            guidelines: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /** Online */
+            online?: boolean | null;
+            /** Saves */
+            saves?: string[] | null;
             /**
              * Topic
              * @default solar policy
@@ -3919,6 +4089,72 @@ export interface operations {
             };
         };
     };
+    import_owner_file_v1_files_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileImportIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilePreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    make_workspace_folder_v1_files_mkdir_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileRevealOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     open_workspace_file_v1_files_open_post: {
         parameters: {
             query?: never;
@@ -4005,6 +4241,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileRevealOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_workspace_file_v1_files_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_workspace_tree_v1_files_tree_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileTreeOut"];
+                };
+            };
+        };
+    };
+    write_workspace_file_v1_files_write_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileWriteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilePreviewOut"];
                 };
             };
             /** @description Validation Error */
@@ -4301,6 +4623,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    personal_models_v1_personal_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    personal_models_save_v1_personal_models_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    personal_models_search_v1_personal_models_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

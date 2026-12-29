@@ -126,11 +126,7 @@ def focus_window(title_fragment: str) -> str:
     needle = title_fragment.strip().casefold()
     if not needle or len(needle) > 120:
         raise WindowsToolError("window title fragment is empty or too long")
-    matches = [
-        w
-        for w in list_visible_windows()
-        if needle in str(w["title"]).casefold()
-    ]
+    matches = [w for w in list_visible_windows() if needle in str(w["title"]).casefold()]
     if not matches:
         raise WindowsToolError(f"no open window matches {title_fragment!r}")
     # Prefer the shortest title that still contains the fragment (most specific).
@@ -138,7 +134,7 @@ def focus_window(title_fragment: str) -> str:
     hwnd = None
     user32 = ctypes.windll.user32
     target_title = str(matches[0]["title"])
-    target_pid = int(matches[0]["pid"])
+    target_pid = int(str(matches[0]["pid"]))
 
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
@@ -175,7 +171,7 @@ def close_window(title_fragment: str) -> str:
         raise WindowsToolError(f"no open window matches {title_fragment!r}")
     matches.sort(key=lambda w: len(str(w["title"])))
     target_title = str(matches[0]["title"])
-    target_pid = int(matches[0]["pid"])
+    target_pid = int(str(matches[0]["pid"]))
     hwnd = None
     user32 = ctypes.windll.user32
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -205,7 +201,7 @@ def close_window(title_fragment: str) -> str:
         still = [
             w
             for w in list_visible_windows()
-            if int(w["pid"]) == target_pid and str(w["title"]) == target_title
+            if int(str(w["pid"])) == target_pid and str(w["title"]) == target_title
         ]
         if not still:
             return target_title
@@ -226,7 +222,7 @@ def focus_process(image_name: str) -> str:
         raise WindowsToolError(f"no open window for process {image_name!r}")
     matches.sort(key=lambda w: (0 if "youtube" in str(w["title"]).casefold() else 1, len(str(w["title"]))))
     target_title = str(matches[0]["title"])
-    target_pid = int(matches[0]["pid"])
+    target_pid = int(str(matches[0]["pid"]))
     hwnd = None
     user32 = ctypes.windll.user32
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)

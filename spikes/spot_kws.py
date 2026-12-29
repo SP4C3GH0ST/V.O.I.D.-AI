@@ -1,5 +1,6 @@
 """sherpa-onnx keyword spotter on the same simulated room: real orders caught vs. orders made up from echo."""
 
+import os
 import time
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from void.voice.barge import interruption
 from void.voice.echo import BLOCK, RATE, EchoPath
 from void.voice.tts import synthesize
 
-KWS = Path(r"E:\ollama-models\kws\sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01")
+KWS = Path(os.environ.get("OLLAMA_MODELS", r"C:\ollama-models"), r"kws\sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01")
 s = Settings()
 rng = np.random.default_rng(11)
 rir = np.zeros(int(0.12 * RATE), dtype=np.float32)

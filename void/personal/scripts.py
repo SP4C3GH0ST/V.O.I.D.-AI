@@ -70,7 +70,11 @@ def scan(source: str) -> None:
             for name in names:
                 if name not in {"json", "re", "math", "datetime", "statistics", "typing"}:
                     raise PersonalScriptError(f"personal scripts cannot import {name}")
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {"open", "exec", "eval"}:
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in {"open", "exec", "eval"}
+        ):
             raise PersonalScriptError("personal scripts cannot open files or run dynamic code")
 
 

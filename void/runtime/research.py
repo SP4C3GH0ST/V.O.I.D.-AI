@@ -15,7 +15,7 @@ MAX_ARTICLES = 10
 MAX_SEARCHES = 3
 READ_CHARS = 72_000
 """For everything looked up in one turn together (trimmed further to fit the model context)."""
-# Leave headroom for system + history + a full spoken answer inside an 8–12k context.
+# Leave headroom for system + history + a full spoken answer inside an 8-12k context.
 CONTEXT_BUDGET_CHARS = 12_000
 
 Length = Literal["short", "medium", "long"]

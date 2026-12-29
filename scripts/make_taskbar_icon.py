@@ -33,7 +33,7 @@ def _fit_square(mesh: Image.Image, *, margin: float = 0.14) -> Image.Image:
     if w <= 0 or h <= 0:
         raise SystemExit("empty image after alpha punch")
     inner = max(w, h)
-    pad = max(8, int(round(inner * margin)))
+    pad = max(8, round(inner * margin))
     side = inner + 2 * pad
     canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     canvas.paste(content, ((side - w) // 2, (side - h) // 2), content)

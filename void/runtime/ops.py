@@ -164,8 +164,8 @@ class ChatOps:
                 }
             )
             return (
-                f"Learned speech: when I hear \"{row['heard']}\", "
-                f"I will take \"{row['meant']}\" (x{row['hits']})."
+                f'Learned speech: when I hear "{row["heard"]}", '
+                f'I will take "{row["meant"]}" (x{row["hits"]}).'
             )
 
         try:
@@ -182,9 +182,7 @@ class ChatOps:
                 rows = await speech_repo.list_corrections(s, limit=limit)
             if not rows:
                 return "No speech corrections yet. Tell me when I mishear you."
-            return "\n".join(
-                f"- heard \"{r['heard']}\" -> \"{r['meant']}\" (x{r['hits']})" for r in rows
-            )
+            return "\n".join(f'- heard "{r["heard"]}" -> "{r["meant"]}" (x{r["hits"]})' for r in rows)
 
         return self._run(go())
 

@@ -1,4 +1,4 @@
-"""Windows OCR for on-screen labels. Used when an app (GREENTEK) does not expose named controls."""
+"""Windows OCR for on-screen labels. Used when an app does not expose named controls."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def read_lines(image_path: Path) -> list[OcrLine]:
         return []
     try:
         done = subprocess.run(  # noqa: S603
-            [
+            [  # noqa: S607 - Windows' own PowerShell
                 "powershell",
                 "-NoProfile",
                 "-ExecutionPolicy",
@@ -77,7 +77,7 @@ def find_label(lines: list[OcrLine], *needles: str) -> OcrLine | None:
             n = needle.replace(" ", "")
             if needle in hay or n in compact:
                 return line
-            # Common GREENTEK OCR slips: Dynamic → Pyoamic, AmbientSync → Ambient5ync
+            # Common OCR slips: Dynamic → Pyoamic, AmbientSync → Ambient5ync
             if n[:4] and n[:4] in compact and n[-3:] in compact:
                 return line
     return None

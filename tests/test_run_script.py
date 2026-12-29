@@ -1,5 +1,7 @@
 """Create + run scripts in chat without Notepad."""
 
+from pathlib import Path
+
 from void.control.scripts import run_file
 from void.runtime.file_intent import wants_run
 from void.runtime.toolbox import Toolbox
@@ -14,7 +16,7 @@ def test_wants_run_create_and_execute() -> None:
     )
 
 
-def test_run_file_prints_output(tmp_path) -> None:
+def test_run_file_prints_output(tmp_path: Path) -> None:
     script = tmp_path / "hello.py"
     script.write_text('print("Hello from VOID")\n', encoding="utf-8")
     done = run_file(tmp_path, script)
@@ -22,7 +24,7 @@ def test_run_file_prints_output(tmp_path) -> None:
     assert "Hello from VOID" in str(done["stdout"])
 
 
-def test_toolbox_create_then_run_deletes_scratch(tmp_path) -> None:
+def test_toolbox_create_then_run_deletes_scratch(tmp_path: Path) -> None:
     box = Toolbox(tmp_path, "create a basic python script and run it. do not open any app")
     created = box.run(
         "create_note",
@@ -39,7 +41,7 @@ def test_toolbox_create_then_run_deletes_scratch(tmp_path) -> None:
     assert path is None or not path.is_file()
 
 
-def test_saved_script_stays_when_asked_to_keep(tmp_path) -> None:
+def test_saved_script_stays_when_asked_to_keep(tmp_path: Path) -> None:
     box = Toolbox(tmp_path, "create a python script in the chat as an artifact and save it")
     created = box.run("create_note", {"filename": "keep.py", "text": 'print("keep")\n'})
     assert created.verified

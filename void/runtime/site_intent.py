@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from void.control.browser import site_for
+from void.personal.profile import names_own_app
 
 _SEARCH = re.compile(r"\b(search|look\s*up|find|look\s+for|write|type)\b", re.IGNORECASE)
 _PLAY = re.compile(
@@ -55,7 +56,7 @@ _QUERY_PATTERNS = (
     ),
 )
 _LOCAL = re.compile(
-    r"\b(macro\s*deck|macrodeck|tile|microsoft\s+store|greentek|green\s*te[ck]|green\s*deck|"
+    r"\b(tile|microsoft\s+store|"
     r"lighting|dynamic(\s+\w+){0,2}\s+themes?|music\s+sync|warm\s+light|cool\s+light|"
     r"(summer|winter|autumn|spring)\s+theme)\b",
     re.IGNORECASE,
@@ -137,6 +138,10 @@ def _query(text: str) -> str | None:
     return None
 
 
+def _on_this_pc(text: str) -> bool:
+    return bool(_LOCAL.search(text)) or names_own_app(text, "lighting", "tile_app")
+
+
 def _local_app_task(text: str) -> bool:
     """True when the words mean an installed app, not a website in Chrome."""
     return bool(_LOCAL_APPS.search(text)) and not bool(_WEB_OVERRIDE.search(text))
@@ -144,9 +149,9 @@ def _local_app_task(text: str) -> bool:
 
 def requested_site_action(owner_text: str, history: list[Any] | None = None) -> SiteAction | None:
     """The site to drive and what to search/play there, or None when this is not a site task."""
-    # Lighting / Macro Deck alone is on-PC. Combined with YouTube Music, still drive Music.
+    # Lighting or tile work alone is on-PC. Combined with YouTube Music, still drive Music.
     music = bool(re.search(r"\byoutube\s*music\b|\byt\s*music\b", owner_text, re.I))
-    if _LOCAL.search(owner_text) and not music:
+    if _on_this_pc(owner_text) and not music:
         return None
     # ChatGPT / Spotify mean the installed apps unless the owner names the site or a browser.
     if _local_app_task(owner_text):
@@ -180,18 +185,16 @@ def requested_site_action(owner_text: str, history: list[Any] | None = None) -> 
     if site is None:
         # "search for it" / "play it" continues the site from the last few owner turns.
         for line in reversed(_owner_lines(history)[-4:]):
-            if (_LOCAL.search(line) and not re.search(r"\byoutube\s*music\b|\byt\s*music\b", line, re.I)) or _local_app_task(
-                line
-            ):
+            if (
+                _on_this_pc(line) and not re.search(r"\byoutube\s*music\b|\byt\s*music\b", line, re.I)
+            ) or _local_app_task(line):
                 continue
             if site := site_for(line):
                 break
     if site is None:
         return None
     # Never force Chrome for a desktop app site key when the ask itself was local-app wording.
-    if site in {"chatgpt.com", "open.spotify.com", "spotify.com"} and not _WEB_OVERRIDE.search(
-        owner_text
-    ):
+    if site in {"chatgpt.com", "open.spotify.com", "spotify.com"} and not _WEB_OVERRIDE.search(owner_text):
         return None
     query = _query(owner_text) if (searching or playing) else None
     if query is None and playing:

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
+from typing import Any
 
 from void.control.windows import WindowsToolError, focus_process, list_visible_windows
 
@@ -18,7 +20,7 @@ def _edge_title() -> str | None:
     return None
 
 
-def _address_bar():
+def _address_bar() -> tuple[Any, Any]:
     import uiautomation as auto
 
     for window in auto.GetRootControl().GetChildren():
@@ -48,10 +50,8 @@ def search(query: str) -> str:
         window, bar = _address_bar()
         if bar is None:
             raise EdgeError("Edge's address bar was not found")
-        try:
+        with contextlib.suppress(Exception):
             window.SetActive()
-        except Exception:
-            pass
         bar.SetFocus()
         time.sleep(0.15)
         try:

@@ -25,13 +25,20 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(apps, "installed", lambda: START)
     monkeypatch.setattr(apps, "_shell_open", done.append)
     monkeypatch.setattr(apps, "_seen", lambda *_a: True)
+    # The PC running the tests may really have Spotify or Chrome open.
+    monkeypatch.setattr(apps, "_already_open", lambda _name: False)
     monkeypatch.setattr(apps, "_chrome_exe", lambda: None)
     monkeypatch.setattr(apps, "_browser_window_seen", lambda *_a, **_k: True)
     monkeypatch.setattr(apps, "_reuse_tab", lambda _url: False)
+
+    def open_url(url: str, _owner: str) -> str:
+        done.append(url)
+        return "default"
+
     monkeypatch.setattr(
         apps,
         "_open_url",
-        lambda url, _owner: done.append(url) or "default",
+        open_url,
     )
     return done
 
@@ -41,10 +48,10 @@ def test_the_named_app_is_found_and_doubt_is_a_question() -> None:
     assert match("chrome", names) == "Google Chrome"
     assert match("the Spotify app", names) == "Spotify"
     assert match("epic games", names) == "Epic Games Launcher"
-    assert match("MacroDeck", ["Macro Deck", "Spotify"]) == "Macro Deck"
-    assert match("macrodig", ["Macro Deck", "Spotify"]) == "Macro Deck"
-    assert match("green tech", ["GREENTEK", "Spotify"]) == "GREENTEK"
-    assert match("Green Deck application", ["GREENTEK", "Spotify"]) == "GREENTEK"
+    assert match("TileBoard", ["Tile Board", "Spotify"]) == "Tile Board"
+    assert match("tilebored", ["Tile Board", "Spotify"]) == "Tile Board"
+    assert match("lumen fox", ["LUMENBOX", "Spotify"]) == "LUMENBOX"
+    assert match("Lumen Socks application", ["LUMENBOX", "Spotify"]) == "LUMENBOX"
     with pytest.raises(CannotOpen, match="several apps match"):
         match("visual studio", names)
     with pytest.raises(CannotOpen, match="no installed app"):
@@ -68,9 +75,11 @@ def test_an_app_opens_only_when_the_owner_named_it(
     assert not Toolbox(tmp_path, "Open Spotify").run("open_app", {"name": "Spotify --flag & calc"}).verified
     assert len(opened) == 1
     # YouTube ask may open Chrome without saying "Chrome".
-    assert Toolbox(tmp_path, "Open YouTube and show me a video").run(
-        "open_app", {"name": "Google Chrome"}
-    ).verified
+    assert (
+        Toolbox(tmp_path, "Open YouTube and show me a video")
+        .run("open_app", {"name": "Google Chrome"})
+        .verified
+    )
     assert opened[-1] == "shell:AppsFolder\\Chrome"
 
 

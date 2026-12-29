@@ -66,15 +66,13 @@ def write_presentation(path: Path, title: str, body: str) -> bool:
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-        '<Default Extension="xml" ContentType="application/xml"/>'
-        + "".join(overrides)
-        + "</Types>"
+        '<Default Extension="xml" ContentType="application/xml"/>' + "".join(overrides) + "</Types>"
     )
     presentation = (
         f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         f'<p:presentation xmlns:a="{_NS_A}" xmlns:r="{_NS_R}" xmlns:p="{_NS_P}">'
         '<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>'
-        f'<p:sldIdLst>{"".join(sld_ids)}</p:sldIdLst>'
+        f"<p:sldIdLst>{''.join(sld_ids)}</p:sldIdLst>"
         '<p:sldSz cx="9144000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/>'
         "</p:presentation>"
     )

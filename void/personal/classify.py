@@ -30,7 +30,10 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("music", re.compile(r"\b(youtube music|music app|song|playback|tab)\b", re.I)),
     ("lighting", re.compile(r"\b(lighting|dynamic theme|warm light|cool light)\b", re.I)),
     ("voice", re.compile(r"\b(voice|speech|mishear|feedback loop|owner'?s voice|vocal)\b", re.I)),
-    ("safety", re.compile(r"\b(database|program files|admin confirmation|move safe|critical|assess)\b", re.I)),
+    (
+        "safety",
+        re.compile(r"\b(database|program files|admin confirmation|move safe|critical|assess)\b", re.I),
+    ),
     ("learning", re.compile(r"\b(learn|retrain|memory|speech correction|truth|tool results)\b", re.I)),
     ("apps", re.compile(r"\b(chatgpt|audacity|steam|notepad|project)\b", re.I)),
     ("tasks", re.compile(r"\b(routine|workflow|preference|revert|volume|microphone)\b", re.I)),
@@ -94,7 +97,7 @@ def llm_folder(content: str) -> str | None:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=12) as resp:
+        with urllib.request.urlopen(req, timeout=12) as resp:  # noqa: S310 - fixed local address
             data = json.loads(resp.read().decode("utf-8"))
     except (OSError, TimeoutError, urllib.error.URLError, json.JSONDecodeError, ValueError):
         return None

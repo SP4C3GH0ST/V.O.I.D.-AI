@@ -30,10 +30,10 @@ def test_view_image_returns_a_picture(tmp_path: Path) -> None:
 
 
 def test_general_tools_are_offered_for_an_app_task(tmp_path: Path) -> None:
-    box = Toolbox(tmp_path, "edit the current ChatGPT tile on macro deck and give it a premium white logo")
+    box = Toolbox(tmp_path, "edit the current ChatGPT tile on tile board and give it a premium white logo")
     names = {s["function"]["name"] for s in box.specs()}
     assert {"run_python", "run_shell", "download_file", "view_image", "screen_see", "web_search"} <= names
-    assert not any(n.startswith("macrodeck") for n in names)
+    assert not any(n.startswith("tileboard") for n in names)
     result = box.run("view_image", {"path": "missing.png"})
     assert not result.verified
 
@@ -83,7 +83,7 @@ def test_shell_and_downloads_stay_off_ordinary_chat_and_private_turns(tmp_path: 
     chat = Toolbox(tmp_path, "what is the weather tomorrow")
     assert "run_shell" not in {s["function"]["name"] for s in chat.specs()}
     assert not chat.run("run_shell", {"command": "Write-Output hi"}).verified
-    task = Toolbox(tmp_path, "edit the ChatGPT tile on macro deck")
+    task = Toolbox(tmp_path, "edit the ChatGPT tile on tile board")
     task._private = True
     assert not task.run("run_python", {"code": "print(1)"}).verified
     assert not task.run("download_file", {"url": "https://example.com/logo.png"}).verified

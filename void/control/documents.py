@@ -51,17 +51,12 @@ PREVIEW_TEXT = frozenset(
         ".ts",
         ".html",
         ".css",
-        ".py",
-        ".ts",
         ".tsx",
-        ".js",
         ".jsx",
-        ".css",
         ".rs",
         ".go",
         ".toml",
         ".log",
-        ".html",
         ".htm",
         ".pptx",
         ".xml",
@@ -286,7 +281,19 @@ def write_workspace_file(root: Path, relative: str, text: str) -> Path:
     from void.security.paths import resolve_in_workspace
 
     path = resolve_in_workspace(root, relative)
-    if path.suffix.lower() not in PREVIEW_TEXT | {".html", ".htm", ".css", ".js", ".ts", ".tsx", ".jsx", ".py", ".json", ".md", ".txt"}:
+    if path.suffix.lower() not in PREVIEW_TEXT | {
+        ".html",
+        ".htm",
+        ".css",
+        ".js",
+        ".ts",
+        ".tsx",
+        ".jsx",
+        ".py",
+        ".json",
+        ".md",
+        ".txt",
+    }:
         raise ValueError("this file type cannot be edited here")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -354,11 +361,9 @@ def _preview_pptx(path: Path) -> str:
     ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
     chunks: list[str] = []
     with zipfile.ZipFile(path) as zf:
-        slides = sorted(
-            n for n in zf.namelist() if n.startswith("ppt/slides/slide") and n.endswith(".xml")
-        )
+        slides = sorted(n for n in zf.namelist() if n.startswith("ppt/slides/slide") and n.endswith(".xml"))
         for i, name in enumerate(slides[:40], start=1):
-            root = ElementTree.fromstring(zf.read(name))
+            root = ElementTree.fromstring(zf.read(name))  # noqa: S314 - expat refuses entity floods
             bits = [t.text.strip() for t in root.findall(".//a:t", ns) if t.text and t.text.strip()]
             chunks.append(f"Slide {i}\n" + ("\n".join(bits) if bits else "(empty slide)"))
     text = "\n\n".join(chunks) if chunks else "(empty presentation)"

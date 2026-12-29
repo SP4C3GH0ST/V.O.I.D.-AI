@@ -7,6 +7,7 @@ Only a disposable workspace under %LOCALAPPDATA%/VOID/sandbox/<run_id>/ is bind-
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -168,7 +169,7 @@ class SandboxRunner:
         for job in jobs:
             job.cancelled = True
             if job.container_id:
-                try:
+                with contextlib.suppress(OSError, subprocess.TimeoutExpired):
                     await asyncio.to_thread(
                         subprocess.run,
                         ["docker", "rm", "-f", job.container_id],
@@ -177,13 +178,9 @@ class SandboxRunner:
                         timeout=20,
                         check=False,
                     )
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
             if job.process and job.process.poll() is None:
-                try:
+                with contextlib.suppress(OSError):
                     job.process.kill()
-                except OSError:
-                    pass
             killed.append(job.run_id)
         async with self._lock:
             self._jobs.clear()

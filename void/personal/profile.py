@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,10 @@ _CACHE: dict[str, Any] | None = None
 
 def personal_dir() -> Path:
     override = os.environ.get("VOID_PERSONAL_DIR")
-    folder = Path(override) if override else (
-        Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "VOID" / "personal"
+    folder = (
+        Path(override)
+        if override
+        else (Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "VOID" / "personal")
     )
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "scripts").mkdir(parents=True, exist_ok=True)
@@ -36,6 +39,7 @@ def _blank() -> dict[str, Any]:
         "speech_hints": [],
         "lighting": {"app": "", "aliases": []},
         "music": {"app": "", "aliases": []},
+        "tile_app": {"app": "", "aliases": [], "heard_as": []},
         "monitor_aliases": {},
         "keep_open": [],
         "instructions": [],
@@ -81,6 +85,58 @@ def music_app() -> str:
     return str((load_profile().get("music") or {}).get("app") or "").strip()
 
 
+def tile_app() -> str:
+    """The button-board app on this PC, if the owner uses one. "Tile" asks mean that app."""
+    return str((load_profile().get("tile_app") or {}).get("app") or "").strip()
+
+
+def app_names(*sections: str) -> list[str]:
+    """This PC's own app names and what the owner also calls them, from the named profile sections."""
+    found: list[str] = []
+    for section in sections:
+        block = load_profile().get(section) or {}
+        for name in (block.get("app"), *(block.get("aliases") or [])):
+            text = str(name or "").strip()
+            if text and text not in found:
+                found.append(text)
+    return found
+
+
+def names_own_app(text: str, *sections: str, nicknames: bool = True) -> bool:
+    """True when the words name one of those apps. Speech may join or split the words of a name."""
+    if nicknames:
+        own = app_names(*sections)
+    else:
+        own = [name for section in sections for name in app_names(section)[:1]]
+    names = "|".join(r"\s*".join(map(re.escape, name.split())) for name in own)
+    return bool(names and re.search(rf"\b(?:{names})\b", text or "", re.I))
+
+
+def _misheard(section: str) -> list[str]:
+    """What speech recognition writes for the app. It fixes the name, and never picks tools by itself."""
+    return [
+        str(x).strip() for x in (load_profile().get(section) or {}).get("heard_as") or [] if str(x).strip()
+    ]
+
+
+def meant_app(compact: str) -> str | None:
+    """The app an alias stands for. `compact` is lowercase letters and digits only."""
+    for section in ("lighting", "tile_app"):
+        for name in app_names(section) + _misheard(section):
+            if re.sub(r"[^a-z0-9]", "", name.lower()) == compact:
+                return app_names(section)[0]
+    return None
+
+
+def heard_fixes() -> list[tuple[re.Pattern[str], str]]:
+    """Misheard spellings of the tile app, with the name the owner meant."""
+    names = app_names("tile_app")
+    if not names:
+        return []
+    names += _misheard("tile_app")
+    return [(re.compile(rf"\b{r'\s*'.join(map(re.escape, n.split()))}\b", re.I), names[0]) for n in names]
+
+
 def monitor_aliases() -> dict[str, str]:
     raw = load_profile().get("monitor_aliases") or {}
     if not isinstance(raw, dict):
@@ -102,7 +158,7 @@ def personal_words() -> dict[str, list[str]]:
         "displays": screens + [name.split()[0] for name in screens],
         "music": names("music"),
         "lighting": names("lighting"),
-        "apps": [str(x) for x in data.get("keep_open") or []],
+        "apps": [str(x) for x in data.get("keep_open") or []] + names("tile_app"),
     }
     return {folder: [w.strip() for w in words if w.strip()] for folder, words in groups.items()}
 
@@ -133,9 +189,9 @@ def prompt_overlay() -> str:
     music = music_app()
     if music:
         lines.append(f"The preferred music app on this PC is {music}.")
-    aliases = monitor_aliases()
-    if aliases:
-        named = "; ".join(f"{k} = {v}" for k, v in aliases.items())
+    screens = monitor_aliases()
+    if screens:
+        named = "; ".join(f"{k} = {v}" for k, v in screens.items())
         lines.append(f"Monitor names on this PC: {named}. Change only the named screen.")
     keep = [str(x) for x in (data.get("keep_open") or []) if str(x).strip()]
     if keep:

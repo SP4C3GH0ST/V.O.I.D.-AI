@@ -361,7 +361,8 @@ async def test_rejects_non_loopback_host_header(api: Api) -> None:
 async def test_input_limits(api: Api) -> None:
     conv = await _new_conversation(api)
     assert (await _send(api, conv, "")).status_code == 422
-    assert (await _send(api, conv, "x" * 16_001)).status_code == 422
+    # Long text is allowed. Only the size of the whole request is capped.
+    assert (await _send(api, conv, "x" * 16_001)).status_code == 202
     huge = await api.http.post(
         f"/v1/conversations/{conv}/messages",
         content=b'{"text":"' + b"x" * 70_000 + b'"}',

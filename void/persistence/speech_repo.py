@@ -33,14 +33,15 @@ async def upsert_correction(
         raise ValueError("correction too long")
     now = utcnow()
     existing = (
-        await session.execute(
-            text(
-                "SELECT id, hits FROM speech_lexicon "
-                "WHERE principal_id = :pid AND heard = :heard"
-            ),
-            {"pid": principal_id, "heard": h},
+        (
+            await session.execute(
+                text("SELECT id, hits FROM speech_lexicon WHERE principal_id = :pid AND heard = :heard"),
+                {"pid": principal_id, "heard": h},
+            )
         )
-    ).mappings().first()
+        .mappings()
+        .first()
+    )
     if existing:
         await session.execute(
             text(
@@ -69,14 +70,18 @@ async def list_corrections(
     limit: int = 200,
 ) -> list[dict[str, Any]]:
     rows = (
-        await session.execute(
-            text(
-                "SELECT id, heard, meant, hits, source, updated_at FROM speech_lexicon "
-                "WHERE principal_id = :pid ORDER BY hits DESC, updated_at DESC LIMIT :lim"
-            ),
-            {"pid": principal_id, "lim": limit},
+        (
+            await session.execute(
+                text(
+                    "SELECT id, heard, meant, hits, source, updated_at FROM speech_lexicon "
+                    "WHERE principal_id = :pid ORDER BY hits DESC, updated_at DESC LIMIT :lim"
+                ),
+                {"pid": principal_id, "lim": limit},
+            )
         )
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
     return [
         {
             "id": str(r["id"]),
@@ -85,9 +90,7 @@ async def list_corrections(
             "hits": int(r["hits"]),
             "source": r["source"] or "owner",
             "updated_at": (
-                r["updated_at"].isoformat()
-                if isinstance(r["updated_at"], datetime)
-                else str(r["updated_at"])
+                r["updated_at"].isoformat() if isinstance(r["updated_at"], datetime) else str(r["updated_at"])
             ),
         }
         for r in rows
@@ -106,15 +109,19 @@ async def update_correction(
         raise ValueError("meant phrase required")
     now = utcnow()
     row = (
-        await session.execute(
-            text(
-                "UPDATE speech_lexicon SET meant = :meant, updated_at = :now "
-                "WHERE id = :id AND principal_id = :pid "
-                "RETURNING id, heard, meant, hits, source, updated_at"
-            ),
-            {"meant": m, "now": now, "id": correction_id, "pid": principal_id},
+        (
+            await session.execute(
+                text(
+                    "UPDATE speech_lexicon SET meant = :meant, updated_at = :now "
+                    "WHERE id = :id AND principal_id = :pid "
+                    "RETURNING id, heard, meant, hits, source, updated_at"
+                ),
+                {"meant": m, "now": now, "id": correction_id, "pid": principal_id},
+            )
         )
-    ).mappings().first()
+        .mappings()
+        .first()
+    )
     if row is None:
         return None
     return {
@@ -141,7 +148,7 @@ async def delete_correction(
         text("DELETE FROM speech_lexicon WHERE id = :id AND principal_id = :pid"),
         {"id": correction_id, "pid": principal_id},
     )
-    return bool(result.rowcount)
+    return bool(getattr(result, "rowcount", 0))
 
 
 async def top_for_prompt(

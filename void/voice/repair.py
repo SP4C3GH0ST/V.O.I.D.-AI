@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from difflib import SequenceMatcher
 
+from void.personal.profile import heard_fixes
 from void.voice.barge import without_echo
 
 # Short utterances Whisper mangled in VOID voice tests / real use.
@@ -40,9 +41,6 @@ _DIRECT: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bformula\s+one\b", re.I), "Formula 1"),
     # Mic tests / false fragments while interrupting — drop, do not invent a "continue the story" intent.
     (re.compile(r"^\s*(one more\.?\s*)+(two more\.?\s*)+(thank you)?\.?\s*$", re.I), ""),
-    (re.compile(r"\bmacro\s*dig\b", re.I), "Macro Deck"),
-    (re.compile(r"\bmacro\s*tech\b", re.I), "Macro Deck"),
-    (re.compile(r"\bmacrodeck\b", re.I), "Macro Deck"),
     (re.compile(r"\bjavis\b", re.I), "Jarvis"),
     (re.compile(r"\bopen the net\b", re.I), "open Chrome"),
     (re.compile(r"\btell me the poop\b", re.I), "tell me the scoop"),
@@ -195,7 +193,7 @@ def repair_transcript(text: str, *, said: str = "", prior: str = "") -> str:
             if all(w in said_plain for w in long) and len(said_words) >= 6:
                 return ""
     fixed = join_staccato(fixed)
-    for pattern, repl in _DIRECT:
+    for pattern, repl in (*_DIRECT, *heard_fixes()):
         fixed = pattern.sub(repl, fixed)
     snapped = snap_phrase(fixed)
     if snapped:

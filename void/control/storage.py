@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+
 def _human(n: int) -> str:
     for unit, div in (("TB", 1024**4), ("GB", 1024**3), ("MB", 1024**2), ("KB", 1024)):
         if n >= div:
@@ -68,7 +69,7 @@ def measure(path: Path, *, max_files: int = 500_000) -> dict[str, Any]:
     skipped = 0
     largest: list[tuple[int, str]] = []
 
-    for root, dirnames, filenames in os.walk(path, topdown=True, followlinks=False):
+    for root, _dirnames, filenames in os.walk(path, topdown=True, followlinks=False):
         dirs += 1
         # Still count node_modules/.venv size (they matter for VOID footprint) — do not prune.
         for name in filenames:
@@ -106,7 +107,15 @@ def resolve_target(wanted: str, workspace: Path) -> Path:
     raw = (wanted or "").strip().strip('"')
     low = raw.casefold()
     roots = void_roots()
-    if not raw or low in {"void", "v.o.i.d.", "v.o.i.d", "entirety of void", "the void", "void folder", "void directory"}:
+    if not raw or low in {
+        "void",
+        "v.o.i.d.",
+        "v.o.i.d",
+        "entirety of void",
+        "the void",
+        "void folder",
+        "void directory",
+    }:
         # Whole product = install + LocalAppData data (dedupe if nested).
         return roots["install"]
     if low in {"void data", "void appdata", "local void"}:
@@ -180,8 +189,10 @@ _SIZE_FOLLOWUP = re.compile(
 )
 
 
-def owner_wants_size(text: str, history: list | None = None) -> bool:
-    if _SIZE_WORDS.search(text) or (_VOID_WORDS.search(text) and re.search(r"\b(space|size|big|taking)\b", text, re.I)):
+def owner_wants_size(text: str, history: list[Any] | None = None) -> bool:
+    if _SIZE_WORDS.search(text) or (
+        _VOID_WORDS.search(text) and re.search(r"\b(space|size|big|taking)\b", text, re.I)
+    ):
         return True
     if not _SIZE_FOLLOWUP.search(text or ""):
         return False

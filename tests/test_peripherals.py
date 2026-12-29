@@ -14,7 +14,6 @@ from void.runtime.pc_intent import requested_pc_tools
 from void.runtime.toolbox import Toolbox
 
 
-
 @pytest.fixture(autouse=True)
 def _empty_personal_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """These tests must not read the real profile of the PC they run on."""
@@ -63,7 +62,10 @@ def test_a_screen_named_in_the_profile_is_pc_control() -> None:
 def test_brightness_tool_is_offered_only_when_asked(tmp_path: Path) -> None:
     quiet = {s["function"]["name"] for s in Toolbox(tmp_path, "What time is it?").specs()}
     assert "set_brightness" not in quiet
-    asked = {s["function"]["name"] for s in Toolbox(tmp_path, "Increase the brightness of the second monitor").specs()}
+    asked = {
+        s["function"]["name"]
+        for s in Toolbox(tmp_path, "Increase the brightness of the second monitor").specs()
+    }
     assert "set_brightness" in asked
     assert "read_peripherals" in asked
 

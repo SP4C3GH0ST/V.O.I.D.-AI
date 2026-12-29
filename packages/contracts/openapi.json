@@ -1079,6 +1079,29 @@
         "title": "EventType",
         "type": "string"
       },
+      "FileImportIn": {
+        "additionalProperties": false,
+        "properties": {
+          "data_base64": {
+            "maxLength": 12000000,
+            "minLength": 1,
+            "title": "Data Base64",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "data_base64"
+        ],
+        "title": "FileImportIn",
+        "type": "object"
+      },
       "FileIn": {
         "additionalProperties": false,
         "properties": {
@@ -1181,6 +1204,80 @@
           "location"
         ],
         "title": "FileRevealOut",
+        "type": "object"
+      },
+      "FileRunOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "stderr": {
+            "title": "Stderr",
+            "type": "string"
+          },
+          "stdout": {
+            "title": "Stdout",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "code",
+          "stdout",
+          "stderr",
+          "name"
+        ],
+        "title": "FileRunOut",
+        "type": "object"
+      },
+      "FileTreeOut": {
+        "properties": {
+          "entries": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "FileTreeOut",
+        "type": "object"
+      },
+      "FileWriteIn": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 200000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "text"
+        ],
+        "title": "FileWriteIn",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -1766,6 +1863,55 @@
       "ProjectDemoIn": {
         "additionalProperties": false,
         "properties": {
+          "depth": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth"
+          },
+          "guidelines": {
+            "default": "",
+            "maxLength": 3500,
+            "title": "Guidelines",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "online": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Online"
+          },
+          "saves": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saves"
+          },
           "topic": {
             "default": "solar policy",
             "maxLength": 120,
@@ -4738,6 +4884,82 @@
         "summary": "Workspace Image"
       }
     },
+    "/v1/files/import": {
+      "post": {
+        "operationId": "import_owner_file_v1_files_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileImportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilePreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Owner File"
+      }
+    },
+    "/v1/files/mkdir": {
+      "post": {
+        "operationId": "make_workspace_folder_v1_files_mkdir_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileRevealOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Make Workspace Folder"
+      }
+    },
     "/v1/files/open": {
       "post": {
         "operationId": "open_workspace_file_v1_files_open_post",
@@ -4850,6 +5072,100 @@
           }
         },
         "summary": "Reveal Workspace File"
+      }
+    },
+    "/v1/files/run": {
+      "post": {
+        "operationId": "run_workspace_file_v1_files_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Workspace File"
+      }
+    },
+    "/v1/files/tree": {
+      "get": {
+        "operationId": "list_workspace_tree_v1_files_tree_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileTreeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Workspace Tree"
+      }
+    },
+    "/v1/files/write": {
+      "post": {
+        "operationId": "write_workspace_file_v1_files_write_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileWriteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilePreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write Workspace File"
       }
     },
     "/v1/health": {
@@ -5219,6 +5535,88 @@
           }
         },
         "summary": "Notice Reveal"
+      }
+    },
+    "/v1/personal/models": {
+      "get": {
+        "operationId": "personal_models_v1_personal_models_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Personal Models V1 Personal Models Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Personal Models"
+      },
+      "put": {
+        "operationId": "personal_models_save_v1_personal_models_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Personal Models Save V1 Personal Models Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Personal Models Save"
+      }
+    },
+    "/v1/personal/models/search": {
+      "post": {
+        "operationId": "personal_models_search_v1_personal_models_search_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Personal Models Search V1 Personal Models Search Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Personal Models Search"
       }
     },
     "/v1/project-runs": {

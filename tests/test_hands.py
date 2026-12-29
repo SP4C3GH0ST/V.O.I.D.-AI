@@ -39,6 +39,6 @@ def test_click_maps_screenshot_pixels_back_to_the_screen(monkeypatch: pytest.Mon
 
 def test_screen_see_looks_at_the_named_app(tmp_path: Path) -> None:
     lighting = Toolbox(tmp_path, "change the lighting to winter")
-    assert lighting._screen_focus() == "GREENTEK"
+    assert lighting._screen_focus() == "LUMENBOX"
     tile = Toolbox(tmp_path, "edit the Spotify tile and leave only the icon")
-    assert tile._screen_focus() == "Macro Deck"
+    assert tile._screen_focus() == "Tile Board"

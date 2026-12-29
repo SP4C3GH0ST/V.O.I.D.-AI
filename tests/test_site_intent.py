@@ -8,7 +8,10 @@ def test_site_names_resolve() -> None:
     assert site_for("search netflix") == "netflix.com"
     assert site_for("open ChatGPT") == "chatgpt.com"
     assert site_for("what is the weather") is None
-    assert search_url("hotstar.com", "harry potter") == "https://www.hotstar.com/in/explore?search_query=harry+potter"
+    assert (
+        search_url("hotstar.com", "harry potter")
+        == "https://www.hotstar.com/in/explore?search_query=harry+potter"
+    )
 
 
 def test_search_and_play_on_a_named_site() -> None:
@@ -33,9 +36,7 @@ def test_not_a_site_task() -> None:
 
 
 def test_a_tile_or_store_request_is_not_a_youtube_task() -> None:
-    tile = (
-        "edit the Spotify tile on macro deck and match the YouTube and the play, pause tiles"
-    )
+    tile = "edit the Spotify tile on tile board and match the YouTube and the play, pause tiles"
     assert requested_site_action(tile) is None
     history = [{"role": "user", "content": tile}]
     assert requested_site_action("search for any car games that are available?", history) is None

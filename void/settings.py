@@ -143,7 +143,7 @@ class Settings(BaseSettings):
             found = folder_for(kind)
             if found is not None:
                 return found
-        except Exception:
+        except Exception:  # noqa: S110
             pass
         return self.data_dir / "models" / kind
 
@@ -173,6 +173,6 @@ def get_settings() -> Settings:
         voice = str((load_profile().get("persona") or {}).get("voice") or "").strip()
         if voice:
             settings.tts_voice = voice
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     return settings

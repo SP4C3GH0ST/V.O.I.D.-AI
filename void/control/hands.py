@@ -7,6 +7,7 @@ kept only until the turn ends, then deleted permanently (not sent to the Recycle
 from __future__ import annotations
 
 import base64
+import contextlib
 import ctypes
 import io
 import shutil
@@ -15,6 +16,7 @@ import threading
 import time
 from ctypes import wintypes
 from pathlib import Path
+from typing import Any
 
 from PIL import ImageGrab
 
@@ -46,7 +48,7 @@ def _void_windows() -> list[int]:
     user32 = ctypes.windll.user32
     found: list[int] = []
 
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # type: ignore[untyped-decorator]
     def visit(hwnd: int, _lparam: int) -> bool:
         if not user32.IsWindowVisible(hwnd) and hwnd not in _VOID_HIDDEN:
             return True
@@ -66,7 +68,7 @@ def _void_windows() -> list[int]:
 
 
 def yield_screen() -> None:
-    """Minimize VOID so GREENTEK / Music / other apps can be seen and clicked."""
+    """Minimize VOID so other apps can be seen and clicked."""
     global _VOID_HIDDEN
     user32 = ctypes.windll.user32
     for hwnd in _void_windows():
@@ -93,10 +95,8 @@ def restore_screen() -> None:
             user32.ShowWindow(hwnd, 4)
     _ORB_HIDDEN = []
     if _PREV_FG and user32.IsWindow(_PREV_FG):
-        try:
+        with contextlib.suppress(Exception):
             user32.SetForegroundWindow(_PREV_FG)
-        except Exception:
-            pass
     _PREV_FG = None
 
 
@@ -118,9 +118,9 @@ def _window(title_part: str) -> tuple[int, tuple[int, int, int, int]] | None:
     Prefers the largest real app window so tiny “already open” dialogs are not clicked instead.
     """
     user32 = ctypes.windll.user32
-    best: tuple[int, int, int, int, int] | None = None  # area, hwnd, l, t, r, b — packed below
+    best: tuple[int, int, int, int, int, int] | None = None  # area, hwnd, l, t, r, b — packed below
 
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # type: ignore[untyped-decorator]
     def visit(hwnd: int, _lparam: int) -> bool:
         nonlocal best
         if not user32.IsWindowVisible(hwnd):
@@ -138,7 +138,7 @@ def _window(title_part: str) -> tuple[int, tuple[int, int, int, int]] | None:
         user32.GetWindowRect(hwnd, ctypes.byref(rect))
         width = rect.right - rect.left
         height = rect.bottom - rect.top
-        # Ignore tiny dialogs (e.g. GREENTEK “already opened”).
+        # Ignore tiny dialogs (e.g. “already opened”).
         if width < 400 or height < 300:
             return True
         area = width * height
@@ -153,7 +153,7 @@ def _window(title_part: str) -> tuple[int, tuple[int, int, int, int]] | None:
     return hwnd, (left, top, right, bottom)
 
 
-def _print_window(hwnd: int, width: int, height: int):
+def _print_window(hwnd: int, width: int, height: int) -> Any:
     """Capture a window even when another window is sitting on top of it."""
     from PIL import Image
 
@@ -170,7 +170,15 @@ def _print_window(hwnd: int, width: int, height: int):
     gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
     gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
     gdi32.SelectObject.restype = wintypes.HGDIOBJ
-    gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
+    gdi32.GetDIBits.argtypes = [
+        wintypes.HDC,
+        wintypes.HBITMAP,
+        wintypes.UINT,
+        wintypes.UINT,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.UINT,
+    ]
     gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
     gdi32.DeleteDC.argtypes = [wintypes.HDC]
     hwnd_dc = user32.GetWindowDC(hwnd)
@@ -276,7 +284,7 @@ def _orb_windows() -> list[int]:
     user32 = ctypes.windll.user32
     found: list[int] = []
 
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # type: ignore[untyped-decorator]
     def visit(hwnd: int, _lparam: int) -> bool:
         if not user32.IsWindowVisible(hwnd):
             return True
@@ -327,7 +335,7 @@ def click(x: int, y: int) -> str:
         time.sleep(0.05)
     finally:
         user32.SetCursorPos(saved.x, saved.y)
-        # Keep the target app in front until the turn ends — restoring VOID between clicks missed GREENTEK.
+        # Keep the target app in front until the turn ends — restoring VOID between clicks made clicks miss it.
     # Coords stay in the model tool log via for_model; owner-facing text stays discreet.
     return "Clicked the control."
 
@@ -346,10 +354,8 @@ def type_text(text: str) -> str:
         pasted = False
     if pasted:
         auto.SendKeys("{Ctrl}v", waitTime=0.05)
-        try:
+        with contextlib.suppress(Exception):
             auto.SetClipboardText(previous)
-        except Exception:
-            pass
     else:
         auto.SendKeys(text, waitTime=0.02)
     return "Typed the text."

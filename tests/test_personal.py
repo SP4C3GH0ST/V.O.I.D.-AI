@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 
 from void.control.peripherals import Monitor, pick_monitor
+from void.personal.adapters import AdapterError
+from void.personal.adapters import scan as scan_adapter
 from void.personal.classify import folder_for
 from void.personal.profile import clear_cache, ensure_seeded, save_profile
-from void.personal.adapters import AdapterError, scan as scan_adapter
 from void.personal.scripts import PersonalScriptError, run_script, save_script, scan
 
 

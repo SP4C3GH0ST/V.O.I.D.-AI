@@ -149,6 +149,6 @@ def requested_app_name(owner_text: str) -> str | None:
         media = _APP_MEDIA.search(owner_text)
         if media:
             key = re.sub(r"\s+", " ", (media.group("on") or media.group("named") or "").casefold()).strip()
-            if name := _APP_MEDIA_NAMES.get(key) or _APP_MEDIA_NAMES.get(key.replace(" ", "")):
-                return name
+            if known := _APP_MEDIA_NAMES.get(key) or _APP_MEDIA_NAMES.get(key.replace(" ", "")):
+                return known
     return None

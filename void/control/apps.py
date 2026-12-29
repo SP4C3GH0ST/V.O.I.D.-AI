@@ -6,6 +6,7 @@ default browser, or Chrome when the owner named Chrome.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -107,19 +108,16 @@ def match(wanted: str, names: list[str]) -> str:
         exact or [n for n in names if words(n) - _FILLER == core] or [n for n in names if core <= words(n)]
     )
     if not found:
-        # "MacroDeck" is the installed "Macro Deck"; speech also drops or swaps a letter.
+        # "VisualStudioCode" is the installed "Visual Studio Code"; speech also drops or swaps a letter.
+        from void.personal.profile import meant_app
+
         compact = _compact(wanted)
-        compact = {
-            "macrodig": "macrodeck",
-            "macrotech": "macrodeck",
-            "greentech": "greentek",
-            "greendeck": "greentek",
-            "greentechapp": "greentek",
-            "greendeckapplication": "greentek",
-        }.get(compact, compact)
-        if compact.endswith("app") and len(compact) > 6:
+        spoken = [compact, *(compact.removesuffix(end) for end in ("app", "application"))]
+        meant = next((app for name in spoken if (app := meant_app(name))), None)
+        if meant:
+            compact = _compact(meant)
+        elif compact.endswith("app") and len(compact) > 6:
             compact = compact[:-3]
-            compact = {"greentech": "greentek", "greendeck": "greentek"}.get(compact, compact)
         if len(compact) >= 4:
             found = [n for n in names if _compact(n) == compact]
         if not found and len(compact) >= 6:
@@ -151,10 +149,10 @@ def _shell_open(target: str) -> None:
         rc = int(ctypes.windll.shell32.ShellExecuteW(None, "open", target, None, None, 1))
         if rc > 32:
             return
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     try:
-        os.startfile(target)  # type: ignore[attr-defined]
+        os.startfile(target)  # noqa: S606 - opens like a double-click
         return
     except (AttributeError, OSError):
         pass
@@ -208,7 +206,7 @@ def _open_url(url: str, owner_text: str) -> str:
             )
             return "chrome"
     try:
-        os.startfile(url)  # type: ignore[attr-defined]
+        os.startfile(url)  # noqa: S606 - opens like a double-click
     except (AttributeError, OSError):
         _shell_open(url)
     return "default"
@@ -248,7 +246,11 @@ def first_youtube_watch(urls: list[str] | set[str] | tuple[str, ...]) -> str | N
         if host.endswith("youtube.com"):
             path = parts.path or "/"
             if path.startswith("/watch"):
-                return parts.geturl() if parts.scheme == "https" else f"https://www.youtube.com{path}?{parts.query}"
+                return (
+                    parts.geturl()
+                    if parts.scheme == "https"
+                    else f"https://www.youtube.com{path}?{parts.query}"
+                )
             if path.startswith("/shorts/"):
                 vid = path.split("/")[2] if len(path.split("/")) > 2 else ""
                 if vid:
@@ -340,15 +342,19 @@ def open_app(
             aliases = [str(x) for x in (load_profile().get("lighting") or {}).get("aliases") or []]
         except Exception:
             light_name = ""
-        named = bool(light_name) and name.casefold() == light_name.casefold() and (
-            _compact(light_name) in spoken
-            or any(_compact(alias) in spoken for alias in aliases if alias)
-            or bool(
-                re.search(
-                    r"\b(lighting|warm\s+light|cool\s+light|dynamic(\s+\w+){0,2}\s+themes?|music\s+sync|"
-                    r"(summer|winter|autumn|spring)\s+theme)\b",
-                    owner_text,
-                    re.IGNORECASE,
+        named = (
+            bool(light_name)
+            and name.casefold() == light_name.casefold()
+            and (
+                _compact(light_name) in spoken
+                or any(_compact(alias) in spoken for alias in aliases if alias)
+                or bool(
+                    re.search(
+                        r"\b(lighting|warm\s+light|cool\s+light|dynamic(\s+\w+){0,2}\s+themes?|music\s+sync|"
+                        r"(summer|winter|autumn|spring)\s+theme)\b",
+                        owner_text,
+                        re.IGNORECASE,
+                    )
                 )
             )
         )
@@ -363,10 +369,8 @@ def open_app(
             try:
                 focus_window(name.split()[0])
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     focus_window(name)
-                except Exception:
-                    pass
         return name, True
     before = _windows()
     _shell_open(f"shell:AppsFolder\\{apps[name]}")
@@ -391,16 +395,14 @@ def open_app(
                 focus_process(proc)
                 focused = True
                 break
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         if not focused:
             try:
                 focus_window(name.split()[0])
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     focus_window(name)
-                except Exception:
-                    pass
     return name, seen
 
 
@@ -474,7 +476,7 @@ def open_website(url: str, owner_text: str, known: set[str]) -> tuple[str, bool,
                     try:
                         focus_process(proc)
                         break
-                    except Exception:
+                    except Exception:  # noqa: S112
                         continue
             focused = True
         except Exception:

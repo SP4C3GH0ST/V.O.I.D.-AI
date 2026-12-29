@@ -1,7 +1,9 @@
 import asyncio
+import json
 import os
 import subprocess
 import sys
+import tempfile
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 
@@ -11,10 +13,30 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from void import aio
 from void.persistence.db import make_engine, make_sessionmaker
+from void.personal.profile import clear_cache
 from void.settings import Settings
 
 REPO = Path(__file__).resolve().parents[1]
 TEST_DB = "void_test"
+
+# Tests run as a made-up PC. The owner's own profile is never read or changed, and results match on any machine.
+_PERSONAL = Path(tempfile.mkdtemp(prefix="void-tests-")) / "personal"
+_PROFILE = {
+    "lighting": {"app": "LUMENBOX", "aliases": ["lumen box", "lumen fox", "lumen socks"]},
+    "music": {"app": "YouTube Music", "aliases": ["yt music"]},
+    "tile_app": {"app": "Tile Board", "aliases": [], "heard_as": ["tile bored"]},
+}
+os.environ["VOID_PERSONAL_DIR"] = str(_PERSONAL)
+os.environ["VOID_WORKSPACE_ROOT"] = str(_PERSONAL.parent / "workspace")
+
+
+@pytest.fixture(autouse=True)
+def _made_up_pc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Files the tests make must not land in the owner's Downloads folder.
+    monkeypatch.setenv("VOID_WORKSPACE_ROOT", str(tmp_path / "workspace"))
+    _PERSONAL.mkdir(parents=True, exist_ok=True)
+    (_PERSONAL / "profile.json").write_text(json.dumps(_PROFILE), encoding="utf-8")
+    clear_cache()
 
 
 def pytest_asyncio_loop_factories(

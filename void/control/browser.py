@@ -12,7 +12,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote, quote_plus, urlsplit
@@ -247,7 +247,9 @@ def best_music_target(page: Page, query: str) -> Item | None:
     if not hits:
         return None
     asked_alt = bool(_ALT_CUT.search(query))
-    songs = [item for item in hits if not re.search(r"\b(video|official video|music video)\b", item.name, re.I)]
+    songs = [
+        item for item in hits if not re.search(r"\b(video|official video|music video)\b", item.name, re.I)
+    ]
     if songs:
         hits = songs
 
@@ -300,7 +302,9 @@ def _player_title_ok(query: str, track: str) -> bool:
     compact_want = "".join(want)
     joined_missing = "".join(missing)
     # Player bar may show Bloom while the request is Innerbloom.
-    return any((joined_missing + token) in compact_want or (token + joined_missing) in compact_want for token in have)
+    return any(
+        (joined_missing + token) in compact_want or (token + joined_missing) in compact_want for token in have
+    )
 
 
 def music_playing(page: Page, query: str) -> bool:
@@ -313,9 +317,7 @@ def music_playing(page: Page, query: str) -> bool:
         return False
     pause = any(item.role == "button" and re.search(r"^pause\b", item.name, re.I) for item in page.items)
     audio = any("audio playing" in tab.lower() or "playing audio" in tab.lower() for tab in page.tabs)
-    player_play = any(
-        item.role == "button" and item.name.lower() == "play" for item in page.items[-16:]
-    )
+    player_play = any(item.role == "button" and item.name.lower() == "play" for item in page.items[-16:])
     if player_play and not pause:
         return False
     return pause or audio
@@ -404,7 +406,7 @@ def _document(auto: Any, window: Any) -> Any | None:
         try:
             if control.IsOffscreen:
                 continue
-        except Exception:
+        except Exception:  # noqa: S110
             pass
         count = len(control.GetChildren())
         if count > most:
@@ -458,7 +460,7 @@ def _elements(auto: Any, doc: Any, limit: int = 400) -> list[tuple[str, str, Any
                 continue
             name = " ".join(str(element.CachedName or "").split())
             role = names.get(int(element.CachedControlType), "other")
-        except Exception:
+        except Exception:  # noqa: S112
             continue
         if not name and role not in ("input",):
             continue
@@ -510,14 +512,10 @@ def _pick_window(auto: Any, site: str | None) -> tuple[Any, Any | None]:
 
 
 def _foreground(window: Any) -> None:
-    try:
+    with suppress(Exception):
         window.SetActive()
-    except Exception:
-        pass
-    try:
+    with suppress(Exception):
         window.SetFocus()
-    except Exception:
-        pass
     time.sleep(0.25)
 
 
@@ -596,12 +594,12 @@ def _press(item: Item) -> None:
     try:
         control.GetInvokePattern().Invoke()
         return
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     try:
         control.GetSelectionItemPattern().Select()
         return
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     control.Click(simulateMove=False, waitTime=0.2)
 
@@ -659,7 +657,7 @@ def type_text(target: int | str | None, text: str, submit: bool = True) -> Page:
 
             if not looks_like_title(text):
                 raise BrowserError("YouTube Music search needs the song title only, not leftover chat text")
-        item = _search_box(page) if target in (None, "") else _find(page, target)  # type: ignore[arg-type]
+        item = _search_box(page) if target in (None, "") else _find(page, target)
         if item is None:
             raise BrowserError("no search box is visible on this page")
         _foreground(window)
@@ -713,7 +711,7 @@ def _dismiss_chatgpt_promo(page: Page) -> None:
             try:
                 _press(item)
                 time.sleep(0.6)
-            except Exception:
+            except Exception:  # noqa: S110
                 pass
             return
 
@@ -763,10 +761,8 @@ def _fill(auto: Any, item: Item, text: str, submit: bool) -> None:
         if pasted:
             auto.SendKeys("{Ctrl}v", waitTime=0.08)
             time.sleep(0.05)
-            try:
+            with suppress(Exception):
                 auto.SetClipboardText(previous_clip)
-            except Exception:
-                pass
         else:
             _type(auto, text)
     try:
@@ -778,13 +774,11 @@ def _fill(auto: Any, item: Item, text: str, submit: bool) -> None:
                 try:
                     auto.SetClipboardText(text)
                     time.sleep(0.05)
-                except Exception:
+                except Exception:  # noqa: S110
                     pass
                 auto.SendKeys("{Ctrl}v", waitTime=0.08)
-                try:
+                with suppress(Exception):
                     auto.SetClipboardText(previous_clip)
-                except Exception:
-                    pass
             else:
                 try:
                     control.GetValuePattern().SetValue(text)
@@ -795,7 +789,7 @@ def _fill(auto: Any, item: Item, text: str, submit: bool) -> None:
             raise BrowserError(f"the box contains “{current[:80]}”, not “{text[:80]}”")
     except BrowserError:
         raise
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     if submit:
         time.sleep(0.2)
@@ -860,9 +854,10 @@ def site_search(site: str, query: str, *, open_url: Any = None) -> SearchResult:
         if tab is None and window is not None:
             # PWA / app window already on this host (YouTube Music) — no tab strip; reuse it.
             try:
-                on_host = site.lower() in (_url(auto, window) or "").lower() or site.split(".")[0] in (
-                    getattr(window, "Name", None) or ""
-                ).lower()
+                on_host = (
+                    site.lower() in (_url(auto, window) or "").lower()
+                    or site.split(".")[0] in (getattr(window, "Name", None) or "").lower()
+                )
             except Exception:
                 on_host = "music" in (getattr(window, "Name", None) or "").lower() and site.startswith(
                     "music."
@@ -1071,7 +1066,9 @@ def play(query: str, site: str | None = None) -> PlayResult:
                 else f"opened “{opened[:80]}” but the player is not on that track yet"
                 + (f" (now: {track})" if track else "")
             )
-            return PlayResult(opened, target.name if target.role == "button" else "", playing, page.title, page.url, note)
+            return PlayResult(
+                opened, target.name if target.role == "button" else "", playing, page.title, page.url, note
+            )
         if not any(i.role == "button" and _PLAY_NAME.search(i.name) for i in page.items) or _matches(
             page, query
         ):

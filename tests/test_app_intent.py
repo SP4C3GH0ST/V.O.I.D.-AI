@@ -14,9 +14,12 @@ def test_youtube_and_chrome_are_not_open_app() -> None:
     assert requested_app_name("Play a video on YouTube") is None
     assert requested_app_name("Open it on Chrome.") is None
     assert requested_app_name("List my open windows and notifications") is None
-    assert requested_app_name(
-        "Can you create a website about Formula 1? I want to see the artifact right here. Run it right here."
-    ) is None
+    assert (
+        requested_app_name(
+            "Can you create a website about Formula 1? I want to see the artifact right here. Run it right here."
+        )
+        is None
+    )
 
 
 def test_spotify_search_and_play_use_the_app() -> None:

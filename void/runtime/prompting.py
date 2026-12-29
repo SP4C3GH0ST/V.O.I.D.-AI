@@ -27,7 +27,7 @@ def current_style() -> str:
         if bits:
             bits.append("lead with the answer, no offers of help, no describing yourself, no emoji")
             return "(" + ". ".join(bits) + ".)"
-    except Exception:
+    except Exception:  # noqa: S110
         pass
     return STYLE
 

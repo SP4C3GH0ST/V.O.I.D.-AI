@@ -90,7 +90,7 @@ def _run(argv: list[str], cwd: Path, timeout_s: float) -> dict[str, object]:
     except subprocess.TimeoutExpired:
         if os.name == "nt":
             subprocess.run(  # noqa: S603
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],  # noqa: S607 - Windows' own tool
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -234,7 +234,9 @@ def look_at_image(path: Path, *, edge: int = 1024) -> tuple[str, str]:
     if not path.is_file():
         raise WorkbenchError(f"{path.name} does not exist")
     if path.suffix.lower() == ".svg":
-        raise WorkbenchError("an SVG cannot be viewed directly. Convert it to PNG first (for example with run_python).")
+        raise WorkbenchError(
+            "an SVG cannot be viewed directly. Convert it to PNG first (for example with run_python)."
+        )
     with Image.open(path) as img:
         info = f"{path.name}: {img.width}x{img.height} {img.mode}"
         view = img.convert("RGBA")

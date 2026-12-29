@@ -77,9 +77,9 @@ from void.domain.models import (
     ToolTestReport,
     utcnow,
 )
+from void.memory import looks_like_secret
 from void.persistence import agent_repo, memory_repo, project_repo, repo, speech_repo, tool_repo
 from void.persistence.db import make_engine, make_sessionmaker
-from void.memory import looks_like_secret
 from void.projects import ProjectPlanError, demo_report_plan, next_weekly_run, task_plan, validate_dag
 from void.runtime.assistant import AssistantRuntime
 from void.runtime.base import AgentRuntime, RuntimeUnavailable
@@ -910,7 +910,7 @@ def _routes(app: FastAPI) -> None:
                 Capability(
                     name="agents",
                     available=True,
-                    reason="propose/activate agents from chat; drafts also on the Agents screen",
+                    reason="propose/activate agents from chat",
                 ),
                 Capability(
                     name="projects",
@@ -1428,7 +1428,9 @@ def _routes(app: FastAPI) -> None:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "this file cannot be saved") from e
         kind, text = await asyncio.to_thread(documents.read_preview, path)
         rel = str(path.relative_to(st.settings.workspace_dir.resolve())).replace("\\", "/")
-        await _audit(st, p.id, Action.TOOL_EXECUTE, "file:write", PolicyDecisionKind.ALLOW, "ok", f"save {path.suffix}")
+        await _audit(
+            st, p.id, Action.TOOL_EXECUTE, "file:write", PolicyDecisionKind.ALLOW, "ok", f"save {path.suffix}"
+        )
         return FilePreviewOut(path=rel, location=str(path), name=path.name, kind=kind, text=text)
 
     @app.post("/v1/files/import", response_model=FilePreviewOut)
@@ -1440,12 +1442,22 @@ def _routes(app: FastAPI) -> None:
         st = _state(request)
         try:
             raw = base64.b64decode(body.data_base64, validate=True)
-            path = await asyncio.to_thread(documents.import_owner_file, st.settings.workspace_dir, body.name, raw)
+            path = await asyncio.to_thread(
+                documents.import_owner_file, st.settings.workspace_dir, body.name, raw
+            )
         except (ValueError, OSError) as e:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "this file cannot be attached") from e
         kind, text = await asyncio.to_thread(documents.read_preview, path)
         rel = str(path.relative_to(st.settings.workspace_dir.resolve())).replace("\\", "/")
-        await _audit(st, p.id, Action.TOOL_EXECUTE, "file:import", PolicyDecisionKind.ALLOW, "ok", f"import {path.suffix}")
+        await _audit(
+            st,
+            p.id,
+            Action.TOOL_EXECUTE,
+            "file:import",
+            PolicyDecisionKind.ALLOW,
+            "ok",
+            f"import {path.suffix}",
+        )
         return FilePreviewOut(path=rel, location=str(path), name=path.name, kind=kind, text=text)
 
     @app.post("/v1/files/run", response_model=FileRunOut)
@@ -1460,7 +1472,9 @@ def _routes(app: FastAPI) -> None:
             result = await asyncio.to_thread(run_file, st.settings.workspace_dir, path)
         except ScriptError as e:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
-        await _audit(st, p.id, Action.TOOL_EXECUTE, "file:run", PolicyDecisionKind.ALLOW, "ok", f"run {path.suffix}")
+        await _audit(
+            st, p.id, Action.TOOL_EXECUTE, "file:run", PolicyDecisionKind.ALLOW, "ok", f"run {path.suffix}"
+        )
         return FileRunOut(
             ok=bool(result["ok"]),
             code=int(result["code"]),
@@ -1475,10 +1489,14 @@ def _routes(app: FastAPI) -> None:
     ) -> FileRevealOut:
         st = _state(request)
         try:
-            path = await asyncio.to_thread(documents.make_workspace_folder, st.settings.workspace_dir, body.path)
+            path = await asyncio.to_thread(
+                documents.make_workspace_folder, st.settings.workspace_dir, body.path
+            )
         except (ValueError, OSError) as e:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "this folder cannot be created") from e
-        await _audit(st, p.id, Action.TOOL_EXECUTE, "file:mkdir", PolicyDecisionKind.ALLOW, "ok", "create folder")
+        await _audit(
+            st, p.id, Action.TOOL_EXECUTE, "file:mkdir", PolicyDecisionKind.ALLOW, "ok", "create folder"
+        )
         return FileRevealOut(revealed=True, location=str(path))
 
     @app.post("/v1/files/open", response_model=FileOpenOut)
@@ -1562,7 +1580,7 @@ def _routes(app: FastAPI) -> None:
 
         _ = p
         _ = request
-        return access_ctl.list_grants()  # type: ignore[return-value]
+        return access_ctl.list_grants()
 
     @app.patch("/v1/access/policy")
     async def patch_access_policy(
@@ -1587,7 +1605,7 @@ def _routes(app: FastAPI) -> None:
             "ok",
             f"updated access policy {pol}",
         )
-        return pol
+        return dict(pol)
 
     @app.post("/v1/access/grants")
     async def create_access_grant(
@@ -1610,7 +1628,9 @@ def _routes(app: FastAPI) -> None:
             f"access:{granted['app']}",
             PolicyDecisionKind.ALLOW,
             "ok",
-            f"granted forever access to {granted['app']}" if forever else f"granted access to {granted['app']}",
+            f"granted forever access to {granted['app']}"
+            if forever
+            else f"granted access to {granted['app']}",
         )
         return granted
 
@@ -3116,9 +3136,9 @@ def _routes(app: FastAPI) -> None:
     async def personal_models(
         request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
     ) -> dict[str, Any]:
-        from void.personal.models import status
+        from void.personal.models import status as model_status
 
-        return status()
+        return model_status()
 
     @app.put("/v1/personal/models")
     async def personal_models_save(
@@ -3126,7 +3146,8 @@ def _routes(app: FastAPI) -> None:
         body: dict[str, str],
         p: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))],
     ) -> dict[str, Any]:
-        from void.personal.models import save_models, status
+        from void.personal.models import save_models
+        from void.personal.models import status as model_status
 
         try:
             save_models(body)
@@ -3141,7 +3162,7 @@ def _routes(app: FastAPI) -> None:
             "ok",
             "model folders updated",
         )
-        out = status()
+        out = model_status()
         out["restart_required"] = True
         return out
 
@@ -3149,10 +3170,11 @@ def _routes(app: FastAPI) -> None:
     async def personal_models_search(
         request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
     ) -> dict[str, Any]:
-        from void.personal.models import discover, status
+        from void.personal.models import discover
+        from void.personal.models import status as model_status
 
         found = discover()
-        out = status()
+        out = model_status()
         out["suggested"] = found
         return out
 

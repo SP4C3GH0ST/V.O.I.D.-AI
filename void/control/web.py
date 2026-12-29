@@ -51,7 +51,7 @@ def public_addresses(host: str) -> tuple[str, ...]:
         infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
     except OSError as e:
         raise WebToolError(f"host {host!r} does not resolve") from e
-    addresses = tuple(dict.fromkeys(info[4][0] for info in infos))
+    addresses = tuple(dict.fromkeys(str(info[4][0]) for info in infos))
     if not addresses:
         raise WebToolError(f"host {host!r} does not resolve")
     for address in addresses:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import time
@@ -25,7 +26,7 @@ def open_store_page(query: str) -> str:
     exe = Path(r"C:\Program Files (x86)\Steam\steam.exe")
     if not exe.is_file():
         raise SteamError("Steam is not installed")
-    os.startfile(f"steam://url/StoreAppPage/{app_id}")  # type: ignore[attr-defined]
+    os.startfile(f"steam://url/StoreAppPage/{app_id}")  # noqa: S606 - app_id is a number from the store
     # The Steam window title stays "Steam". The store page is confirmed from the text inside the window.
     needle = name.lower()
     deadline = time.monotonic() + 14
@@ -45,12 +46,19 @@ def open_store_page(query: str) -> str:
     )
 
 
+def _store_region() -> str:
+    """The two-letter region set in Windows. The store hides games when it is not told one."""
+    region = ctypes.create_unicode_buffer(16)
+    ctypes.windll.kernel32.GetUserDefaultGeoName(region, 16)
+    return region.value if len(region.value) == 2 else "US"
+
+
 def _find(query: str) -> tuple[int, str]:
     url = "https://store.steampowered.com/api/storesearch/?" + urllib.parse.urlencode(
-        {"term": query, "cc": "IN", "l": "english"}
+        {"term": query, "cc": _store_region(), "l": "english"}
     )
     try:
-        with urllib.request.urlopen(url, timeout=12) as response:  # noqa: S310
+        with urllib.request.urlopen(url, timeout=12) as response:
             data = json.loads(response.read().decode("utf-8", "replace"))
     except OSError as e:
         raise SteamError("Steam store search did not answer") from e

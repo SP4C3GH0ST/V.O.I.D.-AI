@@ -32,7 +32,7 @@ def point_at_window(title_part: str) -> None:
     user32 = ctypes.windll.user32
     found = wintypes.HWND()
 
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # type: ignore[untyped-decorator]
     def visit(hwnd: int, _lparam: int) -> bool:
         if not user32.IsWindowVisible(hwnd):
             return True
@@ -112,7 +112,9 @@ def _run() -> None:
         fill="#f3d27a",
         outline="#fff4cc",
     )
-    caption = canvas.create_text(36, 16, text="VOID", fill="#f3d27a", anchor="w", font=("Segoe UI", 11, "bold"))
+    caption = canvas.create_text(
+        36, 16, text="VOID", fill="#f3d27a", anchor="w", font=("Segoe UI", 11, "bold")
+    )
     pos = [float(_pointer["x"]), float(_pointer["y"])]
     target = [float(_pointer["x"]), float(_pointer["y"])]
     visible = False
@@ -125,7 +127,7 @@ def _run() -> None:
                 kind = cmd[0]
                 if kind == "show":
                     _, x, y, label = cmd
-                    target[0], target[1] = float(x), float(y)
+                    target[0], target[1] = float(str(x)), float(str(y))
                     canvas.itemconfigure(caption, text=str(label))
                     if not visible:
                         pos[0], pos[1] = target[0], target[1]

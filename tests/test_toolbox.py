@@ -23,7 +23,7 @@ def _no_windows(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_new_chatgpt_tile_ask_is_not_lighting_and_allows_add(tmp_path: Path) -> None:
     ask = (
-        "Open macro deck and create a new tile for ChatGPT with the logo and no text. "
+        "Open tile board and create a new tile for ChatGPT with the logo and no text. "
         "Do not touch any existing other tiles."
     )
     box = Toolbox(tmp_path, ask)

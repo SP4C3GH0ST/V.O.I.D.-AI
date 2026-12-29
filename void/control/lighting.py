@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from void.personal.adapters import AdapterError
 from void.personal.adapters import lighting as load_lighting
 
@@ -33,9 +35,9 @@ def live_status() -> str | None:
     except AdapterError:
         return None
     if hasattr(module, "live_status"):
-        return module.live_status()
+        return cast(str | None, module.live_status())
     if hasattr(module, "status"):
-        return module.status()
+        return cast(str | None, module.status())
     return None
 
 
@@ -45,5 +47,5 @@ def status() -> str | None:
     except AdapterError:
         return None
     if hasattr(module, "status"):
-        return module.status()
+        return cast(str | None, module.status())
     return None

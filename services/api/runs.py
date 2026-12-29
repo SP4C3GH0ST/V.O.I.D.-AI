@@ -230,9 +230,7 @@ class RunManager:
         completed = False
         await voice.begin_reply()
         try:
-            completed = await self._generate(
-                run, session_ref, prompt, reasoning, voice, said, research_model
-            )
+            completed = await self._generate(run, session_ref, prompt, reasoning, voice, said, research_model)
         finally:
             if self._spoken_run == run.id:
                 self._spoken_run = None
@@ -251,7 +249,6 @@ class RunManager:
         """Runs the model to the end. True when the reply completed."""
         buffer: list[str] = []
         last_flush = time.monotonic()
-        spoke = False
 
         async def flush() -> None:
             nonlocal last_flush
@@ -291,7 +288,6 @@ class RunManager:
                 async for chunk in stream:
                     if isinstance(chunk, Delta):
                         buffer.append(chunk.text)
-                        spoke = True
                         if voice is not None:
                             voice.feed_reply(chunk.text)
                         if (
@@ -319,7 +315,9 @@ class RunManager:
                 await self._transition(run, RunStatus.FAILED, error=f"run exceeded {self._timeout:.0f}s")
             else:
                 log.exception("run %s hit a timeout that was not the run deadline", run.id)
-                await self._transition(run, RunStatus.FAILED, error="a step timed out before the reply finished")
+                await self._transition(
+                    run, RunStatus.FAILED, error="a step timed out before the reply finished"
+                )
         except RuntimeUnavailable as e:
             await flush()
             await self._transition(run, RunStatus.FAILED, error=str(e), degraded=True)

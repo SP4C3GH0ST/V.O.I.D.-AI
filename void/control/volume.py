@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 
 class VolumeError(RuntimeError):
     """Safe to show the owner."""
 
 
-def _endpoint():
+def _endpoint() -> Any:
     from pycaw.pycaw import AudioUtilities
 
     speakers = AudioUtilities.GetSpeakers()

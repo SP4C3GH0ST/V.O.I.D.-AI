@@ -103,7 +103,11 @@ def scan(source: str) -> None:
                 for alias in node.names:
                     if alias.name not in allowed:
                         raise AdapterError(f"personal adapters cannot import {module}.{alias.name}")
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {"exec", "eval", "open"}:
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in {"exec", "eval", "open"}
+        ):
             if node.func.id in {"exec", "eval"}:
                 raise AdapterError("personal adapters cannot run dynamic code")
 

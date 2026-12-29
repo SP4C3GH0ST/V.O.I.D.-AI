@@ -55,6 +55,8 @@ max-line-length = 120
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106", "S108", "S603", "S607", "ASYNC221"]
+# Whole web pages kept as text. Wrapping their lines would only make them harder to read.
+"void/runtime/page_design.py" = ["E501"]
 "void/tools/sandbox.py" = ["S603", "S607", "S108"]
 
 [tool.mypy]
@@ -66,7 +68,7 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 module = [
     "keyring.*", "faster_whisper.*", "sounddevice.*", "openpyxl.*", "onnxruntime.*", "kaldi_native_fbank.*",
-    "psutil.*", "winrt.*",
+    "psutil.*", "winrt.*", "pycaw.*",
 ]
 ignore_missing_imports = true
 

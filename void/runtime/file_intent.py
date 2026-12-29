@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from void.personal.profile import names_own_app
+
 _CREATE = re.compile(
     r"\b(create|make|generate|write|build|prepare|draft|produce|put together|any sort of)\b",
     re.IGNORECASE,
@@ -53,11 +55,17 @@ def requested_file_tools(owner_text: str) -> list[str]:
     wants_code_file = bool(
         _CODE.search(owner_text)
         and (create or _IN_CHAT.search(owner_text) or download)
-        and not re.search(r"\b(lighting|greentek|youtube\s*music|macro\s*deck)\b", owner_text, re.I)
+        and not re.search(r"\b(lighting|youtube\s*music)\b", owner_text, re.I)
+        and not names_own_app(owner_text, "lighting", "tile_app", nicknames=False)
     )
     wants_page = bool(
         _PAGE.search(owner_text)
-        and (create or _IN_CHAT.search(owner_text) or download or re.search(r"\b(see|show|preview|output)\b", owner_text, re.I))
+        and (
+            create
+            or _IN_CHAT.search(owner_text)
+            or download
+            or re.search(r"\b(see|show|preview|output)\b", owner_text, re.I)
+        )
     )
     # Questions like "what is a spreadsheet" must not force a file; create / dual deliverables / download do.
     if not create and not both and not download and not wants_code_file and not wants_page:

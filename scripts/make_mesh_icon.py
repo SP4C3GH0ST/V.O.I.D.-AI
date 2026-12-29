@@ -46,7 +46,7 @@ def _fit_square(mesh: Image.Image, *, margin: float = 0.12) -> Image.Image:
         return Image.new("RGBA", (512, 512), (0, 0, 0, 0))
     # Square large enough for the whole silhouette, plus margin so OS chrome cannot clip edges.
     inner = max(w, h)
-    pad = max(8, int(round(inner * margin)))
+    pad = max(8, round(inner * margin))
     side = inner + 2 * pad
     canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     canvas.paste(content, ((side - w) // 2, (side - h) // 2), content)

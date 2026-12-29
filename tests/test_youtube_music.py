@@ -1,5 +1,7 @@
 """YouTube Music stays on music.youtube.com — never youtube.com watch loops."""
 
+from pathlib import Path
+
 from void.control.browser import (
     Item,
     Page,
@@ -38,14 +40,14 @@ def test_youtube_music_prefers_app_name() -> None:
     assert requested_app_name(ask) == "YouTube Music"
 
 
-def test_site_coerces_youtube_com_to_music(tmp_path) -> None:
+def test_site_coerces_youtube_com_to_music(tmp_path: Path) -> None:
     ask = "play Don't They Know It's the End of the World on YouTube Music"
     box = Toolbox(tmp_path, ask)
     assert box._site({"site": "youtube.com"}, required=True) == "music.youtube.com"
     assert box._site({"site": "music.youtube.com"}, required=True) == "music.youtube.com"
 
 
-def test_open_website_refuses_youtube_watch_for_music(tmp_path) -> None:
+def test_open_website_refuses_youtube_watch_for_music(tmp_path: Path) -> None:
     ask = "play a song on YouTube Music"
     box = Toolbox(tmp_path, ask)
     result = box.run("open_website", {"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"})

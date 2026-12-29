@@ -164,7 +164,7 @@ def list_installed_with_access() -> dict[str, Any]:
     for key, meta in sorted(grants.items(), key=lambda x: x[0].casefold()):
         if not isinstance(meta, dict):
             continue
-        if any(r["name"].casefold() == key.casefold() for r in rows):
+        if any(str(r["name"]).casefold() == key.casefold() for r in rows):
             continue
         rows.append(
             {

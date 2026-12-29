@@ -8,9 +8,9 @@ cannot send data to an address of its choosing.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
-import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -24,15 +24,16 @@ from void.control import (
     browser,
     desktop,
     documents,
-    volume,
-    peripherals,
+    edge,
+    hands,
     inventory,
     move_risk,
     notices,
+    peripherals,
     search,
     steam,
-    hands,
     storage,
+    volume,
     web,
     workbench,
 )
@@ -44,7 +45,8 @@ from void.control.windows import (
     open_remote_desktop,
     save_screenshot,
 )
-from void.control import edge
+from void.personal.profile import lighting_app, names_own_app, tile_app
+from void.runtime.page_design import as_page
 
 MAX_ROWS = 500
 MAX_COLS = 30
@@ -55,8 +57,8 @@ _WANTS_SCREENSHOT = re.compile(
     r"\bscreen\s?-?shots?\b|\b(capture|snap|picture of|photo of)\b.{0,20}\bscreen\b", re.IGNORECASE
 )
 _WANTS_SCREEN = re.compile(
-    r"\b(screen|window|code|scanner|pairing|tile|button|icon|glyph|macro\s*deck|macrodeck|remote\s+session|"
-    r"audacity|new\s+session|lighting|greentek|green\s*tek|green\s*tech|dynamic\s+theme|warm|cool|"
+    r"\b(screen|window|code|scanner|pairing|tile|button|icon|glyph|remote\s+session|"
+    r"audacity|new\s+session|lighting|dynamic\s+theme|warm|cool|"
     r"what('?s| is) (on|showing)|read (the|my)|click|press|type into)\b",
     re.IGNORECASE,
 )
@@ -85,7 +87,8 @@ _WANTS_PERIPHERAL_READ = re.compile(
     re.IGNORECASE,
 )
 _WANTS_REVERT = re.compile(
-    r"\b(revert|undo|put (it|that|them) back)\b.{0,40}\b(brightness|volume|sound|speaker|microphone|mic|peripheral|monitor)\b|"
+    r"\b(revert|undo|put (it|that|them) back)\b.{0,40}\b(brightness|volume|sound|speaker|microphone|mic|"
+    r"peripheral|monitor)\b|"
     r"\b(brightness|volume|sound|speaker|microphone|mic)\b.{0,40}\b(revert|undo|back)\b",
     re.IGNORECASE,
 )
@@ -93,7 +96,7 @@ _WANTS_OPEN = re.compile(
     r"\b(open|launch|start|run|play|show|go to|bring up|pull up|switch to|browse|navigate|"
     r"youtube|chrome|google\s+search|search\s+on\s+(?:youtube|chrome|google)|youtube\s+music|"
     r"video|videos|don'?t\s+see|do\s+not\s+see|no\s+video|not\s+playing|where\s+is\s+the\s+video|"
-    r"any\s+video|in\s+chrome|lighting|greentek|green\s*te[ck]|dynamic\s+theme|warm\s+light)\b",
+    r"any\s+video|in\s+chrome|lighting|dynamic\s+theme|warm\s+light)\b",
     re.IGNORECASE,
 )
 # "what windows are open" must not count as an open-app ask.
@@ -140,16 +143,20 @@ _WANTS_FOLDER_SIZE = re.compile(
 )
 _GOES_ONLINE = {"web_search", "news_search", "read_article", "read_page", "open_website", "download_file"}
 _WORKBENCH = {"run_python", "run_shell", "download_file", "view_image"}
-_PRIVATE_BLOCK = _GOES_ONLINE | _WORKBENCH | {
-    "run_script",
-    "screen_see",
-    "screen_click_at",
-    "screen_keys",
-    "screen_press",
-    "screen_read",
-    "screen_click",
-    "screen_type",
-}
+_PRIVATE_BLOCK = (
+    _GOES_ONLINE
+    | _WORKBENCH
+    | {
+        "run_script",
+        "screen_see",
+        "screen_click_at",
+        "screen_keys",
+        "screen_press",
+        "screen_read",
+        "screen_click",
+        "screen_type",
+    }
+)
 MAX_NOTICES_READ = 16
 _RESULT_ROW = re.compile(r"\b(totals?|left\s?over|remaining|balance|net|savings left)\b", re.IGNORECASE)
 _URL = re.compile(r"https://[^\s<>\"')\]]+")
@@ -373,7 +380,7 @@ SPECS: dict[str, dict[str, Any]] = {
     ),
     "screen_read": _spec(
         "screen_read",
-        "Read the visible text and numbered controls of an open app window (Macro Deck, Settings, …). "
+        "Read the visible text and numbered controls of an open app window (Settings, a game launcher, …). "
         "`app` is the app name. Does not move the owner's mouse. "
         "Use this to read a code, a label, or what is on screen.",
         {"app": _TEXT},
@@ -502,7 +509,8 @@ SPECS: dict[str, dict[str, Any]] = {
     ),
     "view_image": _spec(
         "view_image",
-        "Look at an image under VOID's work folder (one you downloaded or made). Returns the picture so you can judge it "
+        "Look at an image under VOID's work folder (one you downloaded or made). Returns the picture "
+        "so you can judge it "
         "and fix it before using it. Transparent areas show as a grey checkerboard.",
         {"path": _TEXT},
         ["path"],
@@ -638,7 +646,8 @@ SPECS: dict[str, dict[str, Any]] = {
         "save_personal_script",
         "Save a personal task script for this PC only. Use for a repeated owner-specific task that the normal "
         "tools cannot cover. The script may use only json, re, math, datetime, and statistics. It cannot touch "
-        "files, VOID, Windows, or the network. `name` is a short id. `source` is the Python. `purpose` says when to use it.",
+        "files, VOID, Windows, or the network. `name` is a short id. `source` is the Python. "
+        "`purpose` says when to use it.",
         {"name": _TEXT, "source": _TEXT, "purpose": _TEXT},
         ["name", "source"],
     ),
@@ -780,14 +789,21 @@ class Toolbox:
         self._ops = ops
         self._allowed: set[str] | None = set(allowed_tools) if allowed_tools is not None else None
         self._screenshot_asked = bool(_WANTS_SCREENSHOT.search(owner_text))
-        self._screen_asked = bool(_WANTS_SCREEN.search(owner_text)) or bool(
-            re.search(
-                r"\b(remote|cursor|control|click|change|lighting|summer|session|tile|icon|chat\s*gpt)\b",
-                owner_text,
-                re.IGNORECASE,
+        own_app = names_own_app(owner_text, "lighting", "tile_app")
+        self._screen_asked = (
+            own_app
+            or bool(_WANTS_SCREEN.search(owner_text))
+            or bool(
+                re.search(
+                    r"\b(remote|cursor|control|click|change|lighting|summer|session|tile|icon|chat\s*gpt)\b",
+                    owner_text,
+                    re.IGNORECASE,
+                )
             )
         )
-        self._volume_asked = bool(_WANTS_VOLUME.search(owner_text)) and not bool(_WANTS_MIC.search(owner_text))
+        self._volume_asked = bool(_WANTS_VOLUME.search(owner_text)) and not bool(
+            _WANTS_MIC.search(owner_text)
+        )
         self._brightness_asked = bool(_WANTS_BRIGHTNESS.search(owner_text))
         self._mic_asked = bool(_WANTS_MIC.search(owner_text))
         self._peripheral_read = bool(
@@ -812,24 +828,18 @@ class Toolbox:
         music_task = bool(re.search(r"\byoutube\s*music\b|\byt\s*music\b", owner_text, re.IGNORECASE))
         lighting_task = bool(
             re.search(
-                r"greentek|green\s*te[ck]|green\s*deck|\blighting\b|"
+                r"\blighting\b|"
                 r"dynamic(\s+\w+){0,2}\s+themes?|warm\s+light|cool\s+light|music\s+sync|"
                 r"(summer|winter|autumn|spring)\s+theme",
                 owner_text,
                 re.IGNORECASE,
             )
+        ) or names_own_app(owner_text, "lighting")
+        tile_task = bool(re.search(r"\btile\b", owner_text, re.IGNORECASE)) or names_own_app(
+            owner_text, "tile_app"
         )
-        macro_task = bool(re.search(r"macro\s*deck|macrodeck|\btile\b", owner_text, re.IGNORECASE))
-        try:
-            from void.personal.profile import lighting_app
-
-            light_name = lighting_app()
-        except Exception:
-            light_name = ""
-        if light_name and light_name.casefold() in owner_text.casefold():
-            lighting_task = True
         # Lighting-only stays on the lighting app. Lighting + music may use both.
-        self._local_work = ((lighting_task or macro_task) and not music_task) or self._chatgpt_app
+        self._local_work = ((lighting_task or tile_task) and not music_task) or self._chatgpt_app
         self._lighting_asked = lighting_task
         self._personal_script_asked = bool(
             re.search(
@@ -858,12 +868,10 @@ class Toolbox:
         # "Do not open any app" still contains the word open — that must not enable open_app.
         self._open_asked = (
             not self._forbid_open
-            and bool(_WANTS_OPEN.search(owner_text))
+            and (bool(_WANTS_OPEN.search(owner_text)) or names_own_app(owner_text, "lighting"))
             and not (
                 _OPEN_WINDOWS_ONLY.search(owner_text)
-                and not re.search(
-                    r"\b(open|launch|start)\s+(?!windows\b)[A-Za-z]", owner_text, re.IGNORECASE
-                )
+                and not re.search(r"\b(open|launch|start)\s+(?!windows\b)[A-Za-z]", owner_text, re.IGNORECASE)
             )
         )
         self._inventory_asked = bool(_WANTS_INVENTORY.search(owner_text))
@@ -872,18 +880,14 @@ class Toolbox:
             or _WANTS_FOLDER_SIZE.search(owner_text)
             or storage.owner_wants_size(owner_text, history)
         )
-        self._move_risk_asked = bool(
-            force_move_risk or move_risk.owner_wants_move_risk(owner_text)
-        )
+        self._move_risk_asked = bool(force_move_risk or move_risk.owner_wants_move_risk(owner_text))
         self._reveal_asked = bool(_WANTS_REVEAL.search(owner_text))
         from void.runtime.pc_intent import requested_close, requested_edge_search
 
         self._close_asked = requested_close(owner_text) is not None
         self._edge_asked = requested_edge_search(owner_text) is not None
         self._windows_asked = bool(
-            _WANTS_WINDOWS.search(owner_text)
-            or _WANTS_REMOTE.search(owner_text)
-            or self._inventory_asked
+            _WANTS_WINDOWS.search(owner_text) or _WANTS_REMOTE.search(owner_text) or self._inventory_asked
         )
         self._remote_asked = bool(_WANTS_REMOTE.search(owner_text))
         from void.control.browser import site_for
@@ -893,7 +897,9 @@ class Toolbox:
         self._history_sites = [
             s
             for m in (history or [])[-8:]
-            if isinstance(m, dict) and m.get("role") == "user" and (s := site_for(str(m.get("content") or "")))
+            if isinstance(m, dict)
+            and m.get("role") == "user"
+            and (s := site_for(str(m.get("content") or "")))
         ]
         self._browser_asked = bool(
             self._site_action is not None
@@ -957,7 +963,13 @@ class Toolbox:
             and (name != "read_peripherals" or self._peripheral_read or self._revert_asked)
             and (name != "set_brightness" or self._brightness_asked)
             and (name != "set_microphone" or self._mic_asked)
-            and (name != "revert_peripheral" or self._revert_asked or self._brightness_asked or self._volume_asked or self._mic_asked)
+            and (
+                name != "revert_peripheral"
+                or self._revert_asked
+                or self._brightness_asked
+                or self._volume_asked
+                or self._mic_asked
+            )
             and (name != "steam_page" or self._steam_asked)
             and (name != "list_windows" or self._windows_asked or self._open_asked)
             and (name != "focus_window" or self._windows_asked or self._open_asked or self._close_asked)
@@ -977,13 +989,18 @@ class Toolbox:
             if self._allowed is not None and name not in self._allowed:
                 raise ToolRefused(f"{name} is not in this agent's tool allowlist")
             if self._private and name in _PRIVATE_BLOCK:
-                raise ToolRefused("that tool is off for the rest of a turn that has read private notifications")
+                raise ToolRefused(
+                    "nothing goes online, and no code runs, "
+                    "for the rest of a turn that has read private notifications"
+                )
             if name in _WORKBENCH and not (self._screen_asked or self._local_work):
                 raise ToolRefused("code, shell, downloads and image checks are only for a PC or app task")
             if self._local_work and name in _BROWSER_TOOLS | {"open_website", "browser_play"}:
                 raise ToolRefused("this request is on this PC. Use the app on screen, not a website.")
             if self._lighting_asked and name == "web_search" and not self._explicit_web:
-                raise ToolRefused("lighting is set in GREENTEK on this PC, not from a website.")
+                raise ToolRefused(
+                    f"lighting is set in {lighting_app() or 'the lighting app'} on this PC, not from a website."
+                )
             if self._forbid_open and name in {"open_app", "open_website", "reveal_file"} | _BROWSER_TOOLS:
                 raise ToolRefused(
                     "the owner said keep this in chat — do not open apps or Notepad. "
@@ -1003,7 +1020,9 @@ class Toolbox:
                 case "browser_search" if self._browser_asked or args.get("site"):
                     result = self._browser_search(args)
                 case "browser_search":
-                    raise ToolRefused("browser_search needs the site. For a general web search call web_search.")
+                    raise ToolRefused(
+                        "browser_search needs the site. For a general web search call web_search."
+                    )
                 case "browser_play" if self._browser_asked:
                     result = self._browser_play(args)
                 case "browser_look" if self._browser_asked:
@@ -1078,7 +1097,9 @@ class Toolbox:
                     result = self._brightness(args)
                 case "set_microphone" if self._mic_asked:
                     result = self._microphone(args)
-                case "revert_peripheral" if self._revert_asked or self._brightness_asked or self._volume_asked or self._mic_asked:
+                case "revert_peripheral" if (
+                    self._revert_asked or self._brightness_asked or self._volume_asked or self._mic_asked
+                ):
                     result = self._revert_peripheral()
                 case "steam_page" if self._steam_asked:
                     result = self._steam_page(args)
@@ -1164,8 +1185,10 @@ class Toolbox:
                 from void.personal.scripts import list_scripts
 
                 rows = list_scripts()
-                text = "No personal scripts yet." if not rows else "\n".join(
-                    f"- {r['name']}: {r['purpose'] or 'personal task'}" for r in rows
+                text = (
+                    "No personal scripts yet."
+                    if not rows
+                    else "\n".join(f"- {r['name']}: {r['purpose'] or 'personal task'}" for r in rows)
                 )
             case "save_personal_adapter":
                 from void.personal.adapters import AdapterError, save_adapter
@@ -1183,8 +1206,10 @@ class Toolbox:
                 from void.personal.adapters import list_adapters
 
                 rows = list_adapters()
-                text = "No personal adapters yet." if not rows else "\n".join(
-                    f"- {r['name']}: {r['purpose'] or 'personal adapter'}" for r in rows
+                text = (
+                    "No personal adapters yet."
+                    if not rows
+                    else "\n".join(f"- {r['name']}: {r['purpose'] or 'personal adapter'}" for r in rows)
                 )
             case "run_personal_script":
                 from void.personal.scripts import PersonalScriptError, run_script
@@ -1220,7 +1245,9 @@ class Toolbox:
 
     def _open_app(self, args: dict[str, Any]) -> ToolResult:
         wanted = _str(args, "name", 100)
-        remember = bool(args.get("remember") is True or str(args.get("remember") or "").lower() in ("1", "true", "yes"))
+        remember = bool(
+            args.get("remember") is True or str(args.get("remember") or "").lower() in ("1", "true", "yes")
+        )
         # Resolve the Start-menu name first so Permissions grants match the real label.
         try:
             resolved = apps.match(wanted, list(apps.installed()))
@@ -1246,10 +1273,8 @@ class Toolbox:
                 "Ask again when you are free, or say focus/bring to front only when you want the window.",
                 {"app": resolved, "deferred": True},
             )
-        # Do not open a browser for on-PC work (lighting, Macro Deck, …).
-        if self._local_work and re.search(
-            r"chrome|msedge|edge|firefox|brave", str(resolved), re.IGNORECASE
-        ):
+        # Do not open a browser for on-PC work (lighting, tiles, …).
+        if self._local_work and re.search(r"chrome|msedge|edge|firefox|brave", str(resolved), re.IGNORECASE):
             raise ToolRefused("this request is on this PC. Use the app on screen, not a website.")
         if self._local_work and re.search(r"^youtube$", str(resolved), re.IGNORECASE):
             raise ToolRefused("this request is on this PC. Use the app on screen, not a website.")
@@ -1306,15 +1331,21 @@ class Toolbox:
         raw = str(args.get("path") or "").strip()
         about_void = bool(re.search(r"\bvoid\b", raw or self._owner_text, re.I)) or not raw
         try:
-            data = storage.void_total() if about_void else storage.measure(storage.resolve_target(raw, self._workspace))
+            data = (
+                storage.void_total()
+                if about_void
+                else storage.measure(storage.resolve_target(raw, self._workspace))
+            )
         except (FileNotFoundError, PermissionError, OSError) as e:
             raise ToolRefused(str(e)) from e
         parts = data.get("parts") or []
         breakdown = ""
         if parts:
-            breakdown = "\nBy root:\n" + "\n".join(
-                f"- {p.get('role')}: {p.get('human')} ({p.get('path')})" for p in parts
-            ) + "\n"
+            breakdown = (
+                "\nBy root:\n"
+                + "\n".join(f"- {p.get('role')}: {p.get('human')} ({p.get('path')})" for p in parts)
+                + "\n"
+            )
         largest = data.get("largest") or []
         top = ""
         if largest:
@@ -1436,8 +1467,14 @@ class Toolbox:
             raise ToolRefused("`query` must be the actual title, not 'it' — take it from the conversation")
         found = browser.site_search(site, query, open_url=self._chrome_opener(site))
         self._readable.add(found.url)
-        how = "typed into the site's own search bar" if found.how == "search box" else f"used the site's {found.how}"
-        tab = "in the tab that was already open" if found.reused_tab else "in a new Chrome tab (none was open)"
+        how = (
+            "typed into the site's own search bar"
+            if found.how == "search box"
+            else f"used the site's {found.how}"
+        )
+        tab = (
+            "in the tab that was already open" if found.reused_tab else "in a new Chrome tab (none was open)"
+        )
         listing = "\n".join(f"- {m}" for m in found.matches) or "- (no result title matched every word)"
         return ToolResult(
             f"Searched {site} for “{query}”",
@@ -1489,12 +1526,18 @@ class Toolbox:
     def _browser_click(self, args: dict[str, Any]) -> ToolResult:
         target = _str(args, "target", 140).strip()
         page = browser.click(int(target) if target.isdigit() else target)
-        return ToolResult(f"Clicked {target[:40]}", True, "Done. After the click:\n" + browser.describe(page, 40))
+        return ToolResult(
+            f"Clicked {target[:40]}", True, "Done. After the click:\n" + browser.describe(page, 40)
+        )
 
     def _browser_type(self, args: dict[str, Any]) -> ToolResult:
         text = _str(args, "text", 500)
         target = str(args.get("target") or "").strip() or None
-        submit = args.get("submit") is not False and str(args.get("submit") or "").lower() not in ("false", "0", "no")
+        submit = args.get("submit") is not False and str(args.get("submit") or "").lower() not in (
+            "false",
+            "0",
+            "no",
+        )
         from void.runtime.site_intent import looks_like_title
 
         asked_music = bool(re.search(r"\byoutube\s*music\b|\byt\s*music\b", self._owner_text, re.I))
@@ -1551,7 +1594,9 @@ class Toolbox:
             log_path = self._workspace / "worker-log.md"
             log_path.parent.mkdir(parents=True, exist_ok=True)
             if not log_path.is_file():
-                log_path.write_text("# VOID worker log\n\nEvery tool action is recorded here.\n\n", encoding="utf-8")
+                log_path.write_text(
+                    "# VOID worker log\n\nEvery tool action is recorded here.\n\n", encoding="utf-8"
+                )
             with log_path.open("a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
             result.detail["worker"] = {"logged": True, "path": "worker-log.md", "line": line}
@@ -1610,7 +1655,9 @@ class Toolbox:
                 want = max(1, min(int(raw_limit), 20))
             except (TypeError, ValueError):
                 want = 12
-        asked = re.search(r"\b(\d{1,2})\s*(?:events?|headlines?|stories?|items?|news)\b", self._owner_text, re.I)
+        asked = re.search(
+            r"\b(\d{1,2})\s*(?:events?|headlines?|stories?|items?|news)\b", self._owner_text, re.I
+        )
         if asked:
             want = max(want, min(int(asked.group(1)), 20))
         found = search.news_search(_str(args, "query", search.MAX_QUERY_CHARS), limit=want)
@@ -1691,6 +1738,7 @@ class Toolbox:
             suffix = ".html"
             stem = "index"
             # Keep the model's page. The turn rewrites only if it is still a thin card.
+            text = as_page(text)
         # Run-only asks: scratch file under .scratch, deleted after run_script — keeps Downloads clean.
         ephemeral = bool(self._run_asked) and not bool(
             re.search(r"\b(save|keep|artifact|in\s+the\s+chat|download)\b", self._owner_text, re.I)
@@ -1786,10 +1834,8 @@ class Toolbox:
         if not ephemeral:
             detail["file"] = self._file(path)
         else:
-            try:
+            with contextlib.suppress(OSError):
                 path.unlink(missing_ok=True)
-            except OSError:
-                pass
             self._ephemeral_script = None
             if self._last_file == path:
                 self._last_file = None
@@ -1867,6 +1913,19 @@ class Toolbox:
         )
         return ToolResult(done, True, f"Done. {done} in {app}.")
 
+    def _audacity_new(self) -> ToolResult:
+        app = self._granted_app("Audacity")
+        if "welcome" in desktop.look(app).casefold():
+            for button in ("Close", "OK"):
+                try:
+                    desktop.click(app, button)
+                    break
+                except desktop.DesktopError:
+                    continue
+        desktop.hotkey(app, "{Ctrl}n")
+        done = "Asked Audacity for a new session"
+        return ToolResult(done, True, f"{done}. Look with screen_see before saying it is ready.")
+
     def _set_lighting(self) -> ToolResult:
         from void.control import lighting
         from void.personal.profile import lighting_app
@@ -1917,25 +1976,22 @@ class Toolbox:
 
     def _screen_focus(self) -> str | None:
         text = self._owner_text.lower()
-        if self._lighting_asked and re.search(
-            r"green\s*te[ck]|greentek|green\s*deck|lighting|summer|winter|autumn|spring|dynamic|warm|cool",
-            text,
+        if self._lighting_asked and (
+            re.search(r"lighting|summer|winter|autumn|spring|dynamic|warm|cool", text)
+            or names_own_app(text, "lighting")
         ):
-            try:
-                from void.personal.profile import lighting_app
-
-                return lighting_app() or None
-            except Exception:
-                return None
-        if re.search(r"macro\s*deck|macrodeck|tile", text):
-            return "Macro Deck"
+            return lighting_app() or None
+        if tile_app() and ("tile" in text or names_own_app(text, "tile_app")):
+            return tile_app()
         if "audacity" in text:
             return "Audacity"
         if "steam" in text:
             return "Steam"
         if re.search(r"microsoft\s+store", text):
             return "Microsoft Store"
-        if re.search(r"chat\s*gpt", text) and not re.search(r"chatgpt\.com|\b(website|browser|chrome)\b", text):
+        if re.search(r"chat\s*gpt", text) and not re.search(
+            r"chatgpt\.com|\b(website|browser|chrome)\b", text
+        ):
             return "ChatGPT"
         return None
 
@@ -2014,11 +2070,14 @@ class Toolbox:
         return ToolResult(text.split(".")[0], True, text)
 
     def _volume(self, args: dict[str, Any]) -> ToolResult:
-        try:
+        with contextlib.suppress(Exception):
             peripherals.remember_volume()
-        except Exception:
-            pass
-        if "mute" in args and isinstance(args.get("mute"), bool) and "percent" not in args and "delta" not in args:
+        if (
+            "mute" in args
+            and isinstance(args.get("mute"), bool)
+            and "percent" not in args
+            and "delta" not in args
+        ):
             level, muted = volume.set_mute(bool(args["mute"]))
         elif isinstance(args.get("percent"), int):
             level, muted = volume.set_level(int(args["percent"]))
