@@ -20,6 +20,7 @@ from services.api.events import EventWriter
 from void.control.documents import write_document, write_spreadsheet
 from void.control.pptx import write_presentation
 from void.control.report_page import build as build_report_page
+from void.control.report_page import final_text
 from void.domain.models import (
     EffectStatus,
     Event,
@@ -33,8 +34,17 @@ from void.domain.models import (
     utcnow,
 )
 from void.persistence import project_repo, repo
-from void.projects.dag import dependencies_of, next_weekly_run, parse_task_marker, validate_dag
-from void.runtime.base import AgentRuntime, Completed, Delta, RuntimeError_, RuntimeUnavailable
+from void.projects.dag import dependencies_of, next_weekly_run, owner_made, parse_task_marker, validate_dag
+from void.runtime.base import (
+    AgentRuntime,
+    Completed,
+    Delta,
+    RuntimeError_,
+    RuntimeUnavailable,
+    ToolFinished,
+    ToolStarted,
+    reading,
+)
 
 log = logging.getLogger("void.projects")
 
@@ -133,7 +143,10 @@ class ProjectService:
         task.cancel()
         return True
 
-    async def start_run(self, *, principal_id: str, plan: ProjectPlan) -> ProjectRunRecord:
+    async def start_run(
+        self, *, principal_id: str, plan: ProjectPlan, approved: bool = False
+    ) -> ProjectRunRecord:
+        """Start one run. `approved` when the owner pressed the button or set the schedule: saving is part of it."""
         if plan.status is not ProjectStatus.ACTIVE:
             raise ProjectRunRejected(f"project {plan.name!r} is {plan.status.value}, not active")
 
@@ -146,9 +159,11 @@ class ProjectService:
             if await project_repo.has_active_run(s, project_id=plan.id):
                 raise ProjectRunRejected(
                     f"{locked.name} already has a run in progress. "
-                    "Approve, deny, or cancel that run instead of starting another."
+                    "Wait for it, or cancel it, instead of starting another."
                 )
-            run = await project_repo.create_project_run(s, principal_id=principal_id, plan=locked)
+            run = await project_repo.create_project_run(
+                s, principal_id=principal_id, plan=locked, approved=approved or owner_made(locked.nodes)
+            )
             ev = await repo.append_event(
                 s,
                 EventType.PROJECT_RUN_STARTED,
@@ -199,18 +214,13 @@ class ProjectService:
 
             events: list[Event] = []
             if approve:
-                # Keep research/review text available after the gate; a bare "Approved" makes empty artifacts.
-                prior = "\n\n".join(
-                    f"## {n.node_id}\n\n{(n.output_text or '').strip()}"
-                    for n in run.node_states
-                    if n.status is NodeStatus.SUCCEEDED and (n.output_text or "").strip()
-                )
+                # The steps after it read the research and review themselves, so nothing is copied here.
                 await project_repo.update_checkpoint(
                     s,
                     run_id=run_id,
                     node_id=node_id,
                     status=NodeStatus.SUCCEEDED,
-                    output_text=prior or "Approved by owner.",
+                    output_text=project_repo.OWNER_APPROVED,
                 )
                 await project_repo.set_run_status(s, run_id=run_id, status=NodeStatus.QUEUED)
                 events.append(
@@ -294,7 +304,8 @@ class ProjectService:
                 continue
 
             try:
-                run = await self.start_run(principal_id=sched.principal_id, plan=plan)
+                # The owner set this schedule, so it does its work without waiting for another approval.
+                run = await self.start_run(principal_id=sched.principal_id, plan=plan, approved=True)
             except ProjectRunRejected:
                 async with self._writer.sm.begin() as s:
                     await project_repo.advance_schedule(s, schedule_id=sched.id, next_run_at=next_at)
@@ -397,6 +408,10 @@ class ProjectService:
                 upstream = self._upstream_context(node.id, deps, outputs, plan.nodes)
 
                 if node.kind is NodeKind.APPROVAL:
+                    if cp is not None and cp.output_text == project_repo.OWNER_APPROVED:
+                        await self._set_node(run_id, node.id, NodeStatus.SUCCEEDED)
+                        outputs[node.id] = project_repo.OWNER_APPROVED
+                        continue
                     await self._pause_for_approval(run_id, node)
                     return
 
@@ -526,20 +541,46 @@ class ProjectService:
                         extra_instruction=f"You are executing project step '{node.title}'.",
                         max_steps=steps,
                     )
-                    async for chunk in stream:
-                        if isinstance(chunk, Delta):
-                            out_chunks.append(chunk.text)
-                        elif isinstance(chunk, Completed):
-                            text = chunk.text or "".join(out_chunks)
-                            await self._set_node(
-                                run_id, node.id, NodeStatus.SUCCEEDED, attempts=attempt, output_text=text
-                            )
-                            return text, None, None
+                    async with reading(stream) as chunks:
+                        async for chunk in chunks:
+                            if isinstance(chunk, Delta):
+                                out_chunks.append(chunk.text)
+                            elif isinstance(chunk, ToolStarted | ToolFinished):
+                                await self._show_step(run_id, node.id, chunk)
+                            elif isinstance(chunk, Completed):
+                                text = chunk.text or "".join(out_chunks)
+                                await self._set_node(
+                                    run_id, node.id, NodeStatus.SUCCEEDED, attempts=attempt, output_text=text
+                                )
+                                return text, None, None
                 last_err = "runtime finished without completion"
             except (TimeoutError, RuntimeUnavailable, RuntimeError_) as e:
                 last_err = str(e)
             await self._set_node(run_id, node.id, NodeStatus.FAILED, attempts=attempt, error=last_err)
         return "", None, last_err
+
+    async def _show_step(self, run_id: UUID, node_id: str, chunk: ToolStarted | ToolFinished) -> None:
+        """What a running task does now, for the task card. Nothing depends on these events."""
+        payload: dict[str, Any] = {
+            "project_run_id": str(run_id),
+            "node_id": node_id,
+            "call_id": chunk.call_id,
+            "tool": chunk.tool,
+        }
+        if isinstance(chunk, ToolStarted):
+            payload |= {"state": "running", "label": chunk.label, "target": chunk.target}
+        else:
+            payload |= {"state": "done" if chunk.verified else "failed", "summary": chunk.summary}
+            if sources := chunk.detail.get("sources"):
+                payload["sources"] = sources[:8]
+
+        async def tx(s: AsyncSession) -> tuple[None, list[Event]]:
+            ev = await repo.append_event(
+                s, EventType.PROJECT_STEP, actor=ACTOR_VOID, correlation_id=run_id, payload=payload
+            )
+            return None, [ev]
+
+        await self._writer.write(tx)
 
     async def _pick_model(self, depth: str | None) -> str:
         """Use a stronger installed model for deeper research, and fall back to the default."""
@@ -629,6 +670,8 @@ class ProjectService:
                     ]
                     if chunks:
                         body = "\n\n".join(chunks)
+            # Every format holds the finished report. The notes of the steps before it say the same again.
+            body = final_text(body)
             if not body.strip() or len(body.strip()) < 80:
                 body = (
                     f"# {title}\n\n"
@@ -639,6 +682,8 @@ class ProjectService:
                 body = f"# {title}\n\n{body}\n"
             else:
                 body = f"{body.rstrip()}\n"
+            if (node.effect_key or "").startswith("save_"):
+                slug = await self._file_name(run_id) or slug
             rel = self._write_saved_file(run_id, slug, node.effect_key or "write_report", title, body)
             summary = f"Wrote artifact {rel} ({len(body)} chars)"
             async with self._writer.sm.begin() as s:
@@ -671,6 +716,12 @@ class ProjectService:
         await self._set_node(run_id, node.id, NodeStatus.SUCCEEDED, attempts=1, output_text=summary)
         return summary, None, None
 
+    async def _file_name(self, run_id: UUID) -> str:
+        """What the owner's folder shows for a task: its name, such as "solar-policy-task"."""
+        async with self._writer.sm() as s:
+            name = await project_repo.name_of_run(s, run_id)
+        return re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")[:60].strip("-")
+
     def _write_saved_file(self, run_id: UUID, slug: str, effect_key: str, title: str, body: str) -> str:
         """Write the chosen save format into the workspace and return the relative path."""
         kind = {
@@ -681,7 +732,7 @@ class ProjectService:
             "save_artifact": ".html",
             "write_report": ".md",
         }.get(effect_key, ".md")
-        rel = f"projects/{str(run_id)[:8]}-{slug}{kind}"
+        rel = f"projects/{slug}-{str(run_id)[:8]}{kind}"
         dest = self._workspace_dir / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         if kind == ".txt":

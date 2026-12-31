@@ -1,6 +1,8 @@
 import type { ProjectPlan, ProjectRunRecord, ProjectSchedule } from "@void/contracts";
+import { Archive, CalendarClock, Check, ChevronDown, ListChecks, LoaderCircle, Pause, Play, RotateCw, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArtifactCard, ArtifactPreview } from "../conversation/Artifact";
+import { inOrder, stepLine, TaskSteps, whenText, WORDS } from "../conversation/TaskCard";
 import type { VoidState } from "../useVoid";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -40,6 +42,7 @@ function defaultSaves(depth: Depth): SaveKind[] {
 
 export function Projects({ state }: { state: VoidState }) {
   const [notice, setNotice] = useState<string | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
   const [plans, setPlans] = useState<ProjectPlan[]>([]);
   const [runs, setRuns] = useState<ProjectRunRecord[]>([]);
   const [schedules, setSchedules] = useState<ProjectSchedule[]>([]);
@@ -56,6 +59,7 @@ export function Projects({ state }: { state: VoidState }) {
   const [loaded, setLoaded] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const [doing, setDoing] = useState<Record<string, Record<string, string>>>({});
 
   const reload = useCallback(async () => {
     const [p, r] = await Promise.all([window.void.listProjects(), window.void.listProjectRuns()]);
@@ -77,9 +81,11 @@ export function Projects({ state }: { state: VoidState }) {
 
   useEffect(() => {
     return state.subscribe((e) => {
-      if (e.type.startsWith("project.")) void reload();
+      const step = stepLine(e);
+      if (step) setDoing((d) => ({ ...d, [step.run]: { ...d[step.run], [step.node]: step.line } }));
+      else if (e.type.startsWith("project.") && e.type !== "project.step") void reload();
     });
-  }, [state, reload]);
+  }, [state.subscribe, reload]);
 
   const availableSaves = SAVE_FOR[depth];
 
@@ -161,13 +167,14 @@ export function Projects({ state }: { state: VoidState }) {
         void reload();
         return;
       }
-      setNotice(`Activated "${plan.name}" and started it.`);
+      setSaid(`“${plan.name}” is running.`);
     } else if (scheduleOn) {
       const names = days.map((d) => DAYS[d]).join(", ");
-      setNotice(`Activated "${plan.name}" and scheduled ${names} at ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}.`);
+      setSaid(`“${plan.name}” will run every ${names} at ${clock({ hour, minute })}.`);
     } else {
-      setNotice(`Activated "${plan.name}".`);
+      setSaid(`“${plan.name}” is ready.`);
     }
+    setNotice(null);
     setOpenId(plan.id);
     void reload();
   };
@@ -217,7 +224,7 @@ export function Projects({ state }: { state: VoidState }) {
       enabled: true,
     });
     if (r.ok) {
-      setNotice(`Weekly schedule enabled (next run: ${new Date(r.value.next_run_at).toLocaleString()}).`);
+      setSaid(`It runs every week from now on. Next: ${whenText(r.value.next_run_at)}.`);
       void reload();
     } else {
       setNotice(r.error);
@@ -234,17 +241,52 @@ export function Projects({ state }: { state: VoidState }) {
   const latestRun = new Map<string, ProjectRunRecord>();
   for (const run of runs) {
     const prev = latestRun.get(run.project_id);
-    if (!prev || (run.started_at ?? run.id) > (prev.started_at ?? prev.id)) latestRun.set(run.project_id, run);
+    if (!prev || run.created_at > prev.created_at) latestRun.set(run.project_id, run);
   }
-  const planned = plans.filter((p) => p.status !== "archived");
+  const nextRun = (id: string) =>
+    schedules
+      .filter((s) => s.project_id === id && s.enabled)
+      .map((s) => s.next_run_at)
+      .sort()[0];
+  const shown = plans.filter((p) => p.status !== "archived");
+  // A task that ran and is not on a schedule is done. It can run again, but it does not wait for anything.
+  const finished = shown.filter((p) => {
+    const last = latestRun.get(p.id);
+    return p.status === "active" && last !== undefined && !LIVE.has(last.status) && !nextRun(p.id);
+  });
+  const planned = shown
+    .filter((p) => !finished.includes(p))
+    .sort((a, b) => (nextRun(a.id) ?? "~").localeCompare(nextRun(b.id) ?? "~"));
   const live = runs.filter((r) => LIVE.has(r.status));
   const saveHint = useMemo(() => availableSaves.map((s) => SAVE_LABEL[s]).join(", "), [availableSaves]);
+
+  const card = (p: ProjectPlan) => (
+    <TaskRow
+      key={p.id}
+      plan={p}
+      last={latestRun.get(p.id)}
+      next={nextRun(p.id)}
+      schedules={schedules.filter((s) => s.project_id === p.id)}
+      open={openId === p.id}
+      onOpen={(open) => setOpenId(open ? p.id : null)}
+      onRun={startRun}
+      onLifecycle={lifecycle}
+      onWeekly={addWeeklySchedule}
+      onToggle={toggleSchedule}
+      onApprove={approveNode}
+      onCancel={cancelRun}
+      onExpand={setPreviewPath}
+    />
+  );
 
   return (
     <div className="screen tasks-screen">
       <header className="screen-head">
         <h1>Tasks</h1>
-        <p className="muted">Research, schedule, save, and run from one list. Approving continues the same run.</p>
+        <p className="muted">
+          Set up research here, or say “schedule a task” in chat or by voice. What you start yourself runs through to the end;
+          what you schedule runs at its time.
+        </p>
       </header>
 
       {notice && (
@@ -256,6 +298,16 @@ export function Projects({ state }: { state: VoidState }) {
         </div>
       )}
 
+      {!notice && said && (
+        <div className="notice said" role="status">
+          {said}
+          <button type="button" className="ghost small" onClick={() => setSaid(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="tasks-columns">
       <section className="card task-create">
         <h2>New Task</h2>
         <div className="hud-form project-create">
@@ -436,181 +488,235 @@ export function Projects({ state }: { state: VoidState }) {
         </div>
       </section>
 
-      <section className="card">
-        <h2>
-          Live now <span className="badge">{live.length}</span>
-        </h2>
-        {live.length === 0 ? (
-          <p className="muted">Nothing is running.</p>
-        ) : (
-          <div className="run-list">
+      <div className="tasks-list">
+        {live.length > 0 && (
+          <section className="card" aria-label="Live now">
+            <h2>
+              Live now <span className="badge">{live.length}</span>
+            </h2>
             {live.map((r) => (
               <RunCard
                 key={r.id}
                 run={r}
-                name={byProject.get(r.project_id)?.name ?? r.id.slice(0, 8)}
+                plan={byProject.get(r.project_id)}
+                name={byProject.get(r.project_id)?.name ?? "Task"}
+                doing={doing[r.id]}
                 onApprove={approveNode}
                 onCancel={cancelRun}
                 onExpand={setPreviewPath}
               />
             ))}
-          </div>
+          </section>
         )}
-      </section>
-
-      <section className="card">
-        <h2>
-          Tasks <span className="badge">{planned.length}</span>
-        </h2>
         {!loaded ? (
           <p className="muted">Loading tasks…</p>
-        ) : planned.length === 0 ? (
-          <p className="muted">No open tasks. Create one above, or ask in chat.</p>
+        ) : shown.length === 0 ? (
+          <section className="card">
+            <h2>Planned</h2>
+            <p className="muted">No tasks yet. Create one here, or ask in chat.</p>
+          </section>
         ) : (
-          <div className="plan-list task-list">
-            {planned.map((p) => {
-              const last = latestRun.get(p.id);
-              const busy = last != null && LIVE.has(last.status);
-              const open = openId === p.id;
-              const mine = schedules.filter((s) => s.project_id === p.id);
-              return (
-                <article key={p.id} className={`plan-card task-card ${open ? "open" : ""}`}>
-                  <header>
-                    <button type="button" className="task-open" onClick={() => setOpenId(open ? null : p.id)}>
-                      <strong>
-                        {p.name} <span className="muted">v{p.version}</span>
-                      </strong>
-                    </button>
-                    <span className={`run-chip ${p.status}`}>{p.status}</span>
-                    {last ? <span className={`run-chip ${last.status}`}>{last.status}</span> : null}
-                    <div className="plan-actions">
-                      {p.status === "draft" || p.status === "paused" ? (
-                        <button type="button" className="ghost small" aria-label={`Activate ${p.name}`} onClick={() => void lifecycle(p.id, "activate")}>
-                          Activate
-                        </button>
-                      ) : null}
-                      {p.status === "active" ? (
-                        <>
-                          <button type="button" className="primary small" aria-label={`Run ${p.name}`} disabled={busy} onClick={() => void startRun(p.id)}>
-                            {busy ? "Running" : "Run now"}
-                          </button>
-                          {mine.length === 0 && (
-                            <button type="button" className="ghost small" aria-label={`Schedule weekly ${p.name}`} onClick={() => void addWeeklySchedule(p.id)}>
-                              Schedule weekly
-                            </button>
-                          )}
-                          <button type="button" className="ghost small" aria-label={`Pause ${p.name}`} onClick={() => void lifecycle(p.id, "pause")}>
-                            Pause
-                          </button>
-                        </>
-                      ) : null}
-                      {p.status !== "archived" ? (
-                        <button type="button" className="ghost small" aria-label={`Archive ${p.name}`} onClick={() => void lifecycle(p.id, "archive")}>
-                          Archive
-                        </button>
-                      ) : null}
-                      <button type="button" className="ghost small" onClick={() => setOpenId(open ? null : p.id)}>
-                        {open ? "Hide details" : "Details"}
-                      </button>
-                    </div>
-                  </header>
-                  <p className="plan-desc">{p.description}</p>
-                  {mine.map((s) => (
-                    <label className="check" key={s.id}>
-                      <input
-                        type="checkbox"
-                        checked={s.enabled}
-                        aria-label={`Every ${DAYS[s.weekday]} at ${String(s.hour).padStart(2, "0")}:${String(s.minute).padStart(2, "0")}`}
-                        onChange={(e) => void toggleSchedule(s.id, e.target.checked)}
-                      />
-                      Every {DAYS[s.weekday]} at {String(s.hour).padStart(2, "0")}:{String(s.minute).padStart(2, "0")} ({s.timezone})
-                      {s.enabled ? `, next ${new Date(s.next_run_at).toLocaleString()}` : ", off"}
-                    </label>
-                  ))}
-                  {open ? (
-                    <>
-                      <ol className="task-steps">
-                        {p.nodes.map((n) => (
-                          <li key={n.id}>{n.title}</li>
-                        ))}
-                      </ol>
-                      {last && !LIVE.has(last.status) ? (
-                        <RunCard run={last} name={p.name} onApprove={approveNode} onCancel={cancelRun} onExpand={setPreviewPath} />
-                      ) : null}
-                    </>
-                  ) : null}
-                </article>
-              );
-            })}
-          </div>
+          <>
+            {planned.length > 0 && (
+              <section className="card" aria-label="Planned">
+                <h2>
+                  Planned <span className="badge">{planned.length}</span>
+                </h2>
+                {planned.map(card)}
+              </section>
+            )}
+            {finished.length > 0 && (
+              <section className="card" aria-label="Finished">
+                <h2>
+                  Finished <span className="badge">{finished.length}</span>
+                </h2>
+                {finished.map(card)}
+              </section>
+            )}
+          </>
         )}
-      </section>
+      </div>
+      </div>
       {previewPath ? <ArtifactPreview key={previewPath} path={previewPath} onClose={() => setPreviewPath(null)} /> : null}
     </div>
   );
 }
 
+type Decide = (runId: string, nodeId: string, approve: boolean) => Promise<void>;
+
+/** One task: what it is, where it stands in plain words, and the one thing to do next. */
+function TaskRow({
+  plan: p,
+  last,
+  next,
+  schedules,
+  open,
+  onOpen,
+  onRun,
+  onLifecycle,
+  onWeekly,
+  onToggle,
+  onApprove,
+  onCancel,
+  onExpand,
+}: {
+  plan: ProjectPlan;
+  last: ProjectRunRecord | undefined;
+  next: string | undefined;
+  schedules: readonly ProjectSchedule[];
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  onRun: (projectId: string) => Promise<void>;
+  onLifecycle: (id: string, action: "activate" | "pause" | "archive") => Promise<void>;
+  onWeekly: (projectId: string) => Promise<void>;
+  onToggle: (scheduleId: string, enabled: boolean) => Promise<void>;
+  onApprove: Decide;
+  onCancel: (runId: string) => Promise<void>;
+  onExpand: (path: string) => void;
+}) {
+  const busy = last !== undefined && LIVE.has(last.status);
+  const active = p.status === "active";
+  const ended = last?.ended_at ? whenText(last.ended_at) : "";
+  const state = busy
+    ? (WORDS[last.status] ?? last.status)
+    : !active
+      ? p.status === "paused"
+        ? "Paused"
+        : "Not active yet"
+      : next
+        ? `Next: ${whenText(next)}`
+        : last
+          ? [WORDS[last.status] ?? last.status, ended].filter(Boolean).join(" · ")
+          : "Ready";
+  const Icon = busy ? LoaderCircle : !active ? Pause : next ? CalendarClock : last?.status === "failed" ? TriangleAlert : last ? Check : ListChecks;
+  return (
+    <article className={`plan-card task-card ${open ? "open" : ""} ${busy ? "busy" : ""}`} aria-label={p.name}>
+      <header>
+        <Icon size={15} className={busy ? "task-icon spin" : last?.status === "failed" && !next ? "task-icon bad" : "task-icon"} aria-hidden />
+        <button type="button" className="task-open" aria-expanded={open} onClick={() => onOpen(!open)}>
+          <strong>{p.name}</strong>
+          {p.version > 1 && <span className="muted">version {p.version}</span>}
+        </button>
+        <span className="task-state">{state}</span>
+      </header>
+      <p className="plan-desc">{p.description}</p>
+      {schedules.map((s) => (
+        <label className="check task-when" key={s.id}>
+          <input
+            type="checkbox"
+            checked={s.enabled}
+            aria-label={`Every ${DAYS[s.weekday]} at ${clock(s)}`}
+            onChange={(e) => void onToggle(s.id, e.target.checked)}
+          />
+          Every {DAYS[s.weekday]} at {clock(s)}
+          <span className="muted">{s.enabled ? s.timezone : "off"}</span>
+        </label>
+      ))}
+      <div className="plan-actions">
+        {active ? (
+          <button type="button" className="primary small" aria-label={`Run ${p.name}`} disabled={busy} onClick={() => void onRun(p.id)}>
+            {last && !next ? <RotateCw size={12} aria-hidden /> : <Play size={12} aria-hidden />}
+            {busy ? "Running" : last && !next ? "Run again" : "Run now"}
+          </button>
+        ) : (
+          <button type="button" className="primary small" aria-label={`Activate ${p.name}`} onClick={() => void onLifecycle(p.id, "activate")}>
+            Activate
+          </button>
+        )}
+        {active && schedules.length === 0 && (
+          <button type="button" className="ghost small" aria-label={`Schedule weekly ${p.name}`} onClick={() => void onWeekly(p.id)}>
+            <CalendarClock size={12} aria-hidden /> Weekly
+          </button>
+        )}
+        <button type="button" className="ghost small" aria-expanded={open} onClick={() => onOpen(!open)}>
+          <ChevronDown size={13} className={open ? "turned" : undefined} aria-hidden /> {open ? "Hide details" : "Details"}
+        </button>
+        <span className="plan-actions-end">
+          {active && (
+            <button type="button" className="ghost small" aria-label={`Pause ${p.name}`} title="Stop its schedule until you activate it again" onClick={() => void onLifecycle(p.id, "pause")}>
+              Pause
+            </button>
+          )}
+          <button type="button" className="ghost small" aria-label={`Archive ${p.name}`} title="Take it off this list; its files stay" onClick={() => void onLifecycle(p.id, "archive")}>
+            <Archive size={12} aria-hidden /> Archive
+          </button>
+        </span>
+      </div>
+      {open &&
+        (last && !busy ? (
+          <RunCard run={last} plan={p} name="" onApprove={onApprove} onCancel={onCancel} onExpand={onExpand} />
+        ) : (
+          <TaskSteps steps={p.nodes.map((n) => ({ node_id: n.id, title: n.title, status: "pending" }))} />
+        ))}
+    </article>
+  );
+}
+
+function clock(s: { hour: number; minute: number }): string {
+  return `${String(s.hour).padStart(2, "0")}:${String(s.minute).padStart(2, "0")}`;
+}
+
+/** One run: its steps as they happen, a decision when one is needed, and the files it made. */
 function RunCard({
   run,
+  plan,
   name,
+  doing,
   onApprove,
   onCancel,
   onExpand,
 }: {
   run: ProjectRunRecord;
+  plan: ProjectPlan | undefined;
   name: string;
-  onApprove: (runId: string, nodeId: string, approve: boolean) => Promise<void>;
+  doing?: Readonly<Record<string, string>> | undefined;
+  onApprove: Decide;
   onCancel: (runId: string) => Promise<void>;
   onExpand: (path: string) => void;
 }) {
+  const live = !TERMINAL.has(run.status);
+  const waiting = run.node_states.filter((n) => n.status === "waiting_approval");
+  const files = run.artifacts ?? [];
+  const checked = (run.effects ?? []).length > 0 && (run.effects ?? []).every((e) => e.status === "confirmed");
   return (
-    <article className="run-card">
-      <header>
-        <strong>{name}</strong>
-        <code>{run.id.slice(0, 8)}</code>
-        <span className={`run-chip ${run.status}`}>{run.status}</span>
-      </header>
+    <article className={live ? "run-card live" : "run-card"}>
+      {name && (
+        <header>
+          <strong>{name}</strong>
+          <span className="task-state">{WORDS[run.status] ?? run.status}</span>
+        </header>
+      )}
       {run.error ? <div className="notice-inline">{run.error}</div> : null}
-      <div className="run-steps">
-        {run.node_states.map((n) => (
-          <div key={n.node_id} className="run-step">
-            <span className={`run-chip ${n.status}`}>{n.status}</span>
-            <span>{n.title}</span>
-            {n.status === "waiting_approval" ? (
-              <span className="run-actions">
-                <button type="button" className="primary small" aria-label={`Approve ${n.node_id}`} onClick={() => void onApprove(run.id, n.node_id, true)}>
-                  Approve
-                </button>
-                <button type="button" className="danger small" aria-label={`Deny ${n.node_id}`} onClick={() => void onApprove(run.id, n.node_id, false)}>
-                  Deny
-                </button>
-              </span>
-            ) : (
-              <span />
-            )}
-          </div>
-        ))}
-      </div>
-      {(run.artifacts ?? []).length > 0 ? (
-        <>
-          <p className="muted">Artifacts: {(run.artifacts ?? []).join(", ")}</p>
-          <div className="artifact-stack">
-            {(run.artifacts ?? []).map((a) => (
-              <ArtifactCard key={a} path={a} name={a.split(/[/\\]/).pop()} expanded onExpand={onExpand} />
-            ))}
-          </div>
-        </>
-      ) : null}
-      {(run.effects ?? []).length > 0 ? (
-        <p className="muted">Effects: {(run.effects ?? []).map((e) => `${e.effect_kind}:${e.status}`).join(", ")}</p>
-      ) : null}
-      {!TERMINAL.has(run.status) ? (
-        <div className="run-actions">
-          <button type="button" className="ghost small" aria-label={`Cancel project run ${run.id}`} onClick={() => void onCancel(run.id)}>
-            Cancel
+      <TaskSteps steps={inOrder(run.node_states, plan)} doing={doing ?? {}} />
+      {waiting.map((n) => (
+        <div key={n.node_id} className="run-actions">
+          <span>{n.title}</span>
+          <button type="button" className="primary small" aria-label={`Approve ${n.node_id}`} onClick={() => void onApprove(run.id, n.node_id, true)}>
+            Approve
+          </button>
+          <button type="button" className="danger small" aria-label={`Deny ${n.node_id}`} onClick={() => void onApprove(run.id, n.node_id, false)}>
+            Deny
           </button>
         </div>
-      ) : null}
+      ))}
+      {files.length > 0 && (
+        <div className="artifact-stack">
+          <p className="muted">
+            {files.length === 1 ? "1 file saved" : `${files.length} files saved`}
+            {checked && " and checked"}
+          </p>
+          {files.map((a) => (
+            <ArtifactCard key={a} path={a} name={a.split(/[/\\]/).pop()} expanded onExpand={onExpand} />
+          ))}
+        </div>
+      )}
+      {live && (
+        <div className="run-actions">
+          <button type="button" className="ghost small" aria-label={`Cancel project run ${run.id}`} onClick={() => void onCancel(run.id)}>
+            Stop
+          </button>
+        </div>
+      )}
     </article>
   );
 }

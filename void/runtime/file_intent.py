@@ -250,8 +250,9 @@ _ASR_FIXES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bjar vis\b", re.I), "Jarvis"),
     (re.compile(r"\bin this channel\b", re.I), "in this chat"),
     (re.compile(r"\bpreview it here\b", re.I), "preview it here in the chat"),
-    (re.compile(r"\bavoid\b", re.I), "a VOID"),
-    (re.compile(r"\bhey avoid\b", re.I), "Hey VOID"),
+    # Only where V.O.I.D. is spoken to: "how do I avoid traffic" is the ordinary word.
+    (re.compile(r"\b(hey|hi|hello|okay|ok) avoid\b", re.I), r"\1 VOID"),
+    (re.compile(r"^\s*avoid(?=\s*,)", re.I), "VOID"),
     (re.compile(r"\bhey boyd\b", re.I), "Hey VOID"),
     (re.compile(r"\bhey void\b", re.I), "Hey VOID"),
     (re.compile(r"\bthe void\b", re.I), "VOID"),

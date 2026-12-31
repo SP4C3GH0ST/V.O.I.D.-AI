@@ -175,36 +175,60 @@ async def test_scheduler_prevents_overlapping_runs(api: Api) -> None:
     sched_id = UUID(str(s_res.json()["id"]))
 
     st = api.app.state.void
-    # Force schedule due now and tick twice while the first run is paused at waiting_approval
-    future_now = utcnow() + timedelta(days=8)
-    started1 = await st.projects.tick_schedules(now=future_now)
-    assert len(started1) == 1
-    await _wait_status(api, str(started1[0]), ("waiting_approval",))
+    # The owner set the schedule, so its run saves the report without waiting for an approval.
+    started = await st.projects.tick_schedules(now=utcnow() + timedelta(days=8))
+    assert len(started) == 1
+    done = await _wait_status(api, str(started[0]), ("succeeded", "waiting_approval"))
+    assert done["status"] == "succeeded" and done["artifacts"]
 
-    # Even if the schedule is due again, overlap prevention must NOT start a second run
+    # A run started by the model still waits. While it does, a due schedule must NOT start a second one.
+    held = await api.http.post(f"/v1/projects/{plan_id}/runs")
+    await _wait_status(api, str(held.json()["id"]), ("waiting_approval",))
     async with st.sm.begin() as s:
         await project_repo.advance_schedule(
             s, schedule_id=sched_id, next_run_at=utcnow() - timedelta(minutes=1)
         )
-    started2 = await st.projects.tick_schedules(now=utcnow())
-    assert started2 == []
+    assert await st.projects.tick_schedules(now=utcnow()) == []
 
-    # A manual or chat start must not open a second run while approval is waiting.
-    again = await api.http.post(f"/v1/projects/{plan_id}/runs")
+    # A manual start must not open a second run either.
+    again = await api.http.post(f"/v1/projects/{plan_id}/runs", params={"approved": True})
     assert again.status_code == 409
+
+
+async def test_a_task_the_owner_made_runs_to_the_end_and_saves_the_report_once(
+    api: Api, tmp_path: Path
+) -> None:
+    body = {"topic": "tide tables", "online": False, "depth": "brief", "saves": ["note", "docx"]}
+    plan = (await api.http.post("/v1/projects/demo-report", json=body)).json()
+    assert (await api.http.post(f"/v1/projects/{plan['id']}/activate")).status_code == 200
+    async with api.app.state.void.sm() as s:
+        stored = await project_repo.get_plan(s, principal_id="owner", project_id=UUID(plan["id"]))
+    report = "# Tide tables\n\n" + "The sea rises and falls twice a day. " * 10
+    worker = _worker(api, _Steps(0, report), tmp_path)
+    try:
+        assert stored is not None
+        run = await worker.start_run(principal_id="owner", plan=stored)
+        done = await _wait_status(api, str(run.id), ("succeeded", "failed", "waiting_approval"))
+    finally:
+        await worker.shutdown()
+    assert done["status"] == "succeeded", done["error"]
+    saved = next(a for a in done["artifacts"] if a.endswith(".txt"))
+    note = await asyncio.to_thread((tmp_path / saved).read_text, "utf-8")
+    assert note.count("The sea rises and falls twice a day.") == 10, "research and review were both saved"
 
 
 class _Steps:
     """A model whose steps take as long as the test wants."""
 
-    def __init__(self, seconds: float) -> None:
+    def __init__(self, seconds: float, text: str = "done") -> None:
         self.seconds = seconds
+        self.text = text
         self.started = asyncio.Event()
 
     async def stream(self, **_: Any) -> AsyncIterator[Completed]:
         self.started.set()
         await asyncio.sleep(self.seconds)
-        yield Completed("done")
+        yield Completed(self.text)
 
 
 async def _active_plan(api: Api, topic: str) -> Any:

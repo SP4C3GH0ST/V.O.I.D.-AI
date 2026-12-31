@@ -7,7 +7,14 @@ from datetime import UTC, datetime
 import pytest
 
 from void.domain.models import NodeKind, ProjectEdgeSpec, ProjectNodeSpec
-from void.projects.dag import ProjectPlanError, demo_report_plan, next_weekly_run, task_plan, validate_dag
+from void.projects.dag import (
+    ProjectPlanError,
+    demo_report_plan,
+    next_weekly_run,
+    owner_made,
+    task_plan,
+    validate_dag,
+)
 
 
 def test_validate_dag_orders_topologically() -> None:
@@ -68,7 +75,10 @@ def test_task_plan_depth_saves_and_offline_thesis() -> None:
     )
     assert "medium" in desc
     ids = [n.id for n in nodes]
-    assert ids[:3] == ["research", "review", "approve_publish"]
+    # Filling in and activating the task is the approval, so it does not stop again before saving.
+    assert ids[:2] == ["research", "review"] and "approve_publish" not in ids
+    assert owner_made(nodes)
+    assert not owner_made(demo_report_plan("solar policy")[2])
     assert "write_note" in ids and "write_docx" in ids and "write_sheet" in ids
     assert "write_ppt" not in ids
     validate_dag(nodes, edges)

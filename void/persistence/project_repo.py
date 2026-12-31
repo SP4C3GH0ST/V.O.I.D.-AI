@@ -32,6 +32,7 @@ from void.persistence.tables import (
 )
 
 MAX_NODE_OUTPUT_CHARS = 40_000
+OWNER_APPROVED = "Approved by owner."
 
 
 def _plan(row: ProjectPlanRow) -> ProjectPlan:
@@ -225,7 +226,10 @@ async def set_plan_status(
     return _plan(row)
 
 
-async def create_project_run(s: AsyncSession, *, principal_id: str, plan: ProjectPlan) -> ProjectRunRecord:
+async def create_project_run(
+    s: AsyncSession, *, principal_id: str, plan: ProjectPlan, approved: bool = False
+) -> ProjectRunRecord:
+    """`approved` when the owner started or scheduled the run: its approval steps are answered beforehand."""
     now = utcnow()
     run_id = uuid4()
     row = ProjectRunRow(
@@ -253,7 +257,7 @@ async def create_project_run(s: AsyncSession, *, principal_id: str, plan: Projec
                 title=node.title,
                 status=NodeStatus.QUEUED.value,
                 attempts=0,
-                output_text=None,
+                output_text=OWNER_APPROVED if approved and node.kind is NodeKind.APPROVAL else None,
                 artifact_path=None,
                 error=None,
                 updated_at=now,
@@ -268,6 +272,14 @@ async def get_project_run(s: AsyncSession, *, principal_id: str, run_id: UUID) -
     if row is None or row.principal_id != principal_id:
         return None
     return await _hydrate_run(s, row)
+
+
+async def name_of_run(s: AsyncSession, run_id: UUID) -> str | None:
+    return await s.scalar(
+        select(ProjectPlanRow.name)
+        .join(ProjectRunRow, ProjectRunRow.project_id == ProjectPlanRow.id)
+        .where(ProjectRunRow.id == run_id)
+    )
 
 
 async def list_project_runs(

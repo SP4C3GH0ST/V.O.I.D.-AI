@@ -23,6 +23,9 @@ Test run: ruff, mypy, pytest 216 passed / 1 skipped, desktop build, TypeScript, 
 - A step cut off by a restart counted as a failed attempt. It no longer does.
 - Weekly schedules could be created in the app but not seen or turned off. The Projects screen now does both.
 
+- A task the owner started asked for approval again and stayed "ready to run" after it ran (H15). It now runs to the end, and `test_dialogue.py` and `projects.spec.ts` check that.
+- Every save format was written three times with the same text (H15).
+
 ## Still open
 
 - `agent_id` on a step and `autostart` on a project are stored but have no effect.

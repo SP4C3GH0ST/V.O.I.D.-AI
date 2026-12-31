@@ -1,16 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ProjectPlan, ProjectRunRecord } from "@void/contracts";
 
-const LIVE = new Set(["queued", "running", "waiting_approval"]);
-
-function statusLine(run: ProjectRunRecord, plan: ProjectPlan | undefined): string {
-  const name = plan?.name ?? `Run ${run.id.slice(0, 8)}`;
-  if (run.status === "waiting_approval") return `${name} needs your approval before the report is saved.`;
-  if (run.status === "queued") return `${name} is queued.`;
-  return `${name} is running.`;
-}
-
-/** Compact project approve / deny in chat. A finished task does not offer Start again. */
+/** Tasks that wait for a decision. What a task is doing shows in its own chat and on the Tasks page, not here. */
 export function ChatProjectRuns({
   subscribe,
 }: {
@@ -27,15 +18,15 @@ export function ChatProjectRuns({
       return;
     }
     setError(null);
-    setRuns(r.value.filter((run) => LIVE.has(run.status)));
+    setRuns(r.value.filter((run) => run.status === "waiting_approval"));
     if (p.ok) setPlans(p.value);
   }, []);
 
   useEffect(() => {
     void load();
-    const tick = window.setInterval(() => void load(), 3000);
+    const tick = window.setInterval(() => void load(), 15_000);
     const off = subscribe((e) => {
-      if (e.type.startsWith("project.")) void load();
+      if (e.type.startsWith("project.") && e.type !== "project.step") void load();
     });
     return () => {
       window.clearInterval(tick);
@@ -65,7 +56,9 @@ export function ChatProjectRuns({
         const waiting = run.node_states.filter((n) => n.status === "waiting_approval");
         return (
           <article key={run.id} className="chat-approval-card chat-approval-simple">
-            <p className="chat-approval-preview">{statusLine(run, byProject.get(run.project_id))}</p>
+            <p className="chat-approval-preview">
+              {byProject.get(run.project_id)?.name ?? "A task"} needs your approval before the report is saved.
+            </p>
             <div className="chat-approval-actions">
               {waiting.map((n) => (
                 <span key={n.node_id} className="chat-approval-actions">

@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { launchDesktop, setContentPixels, shot, TestApi, type Desktop } from "./harness";
 
-// Phase 6 UI gate: create cited report project, activate, run, approve interrupt, verify artifact + effects.
+// Phase 6 UI gate: create a cited report task, activate it, run it without a second question, verify its files.
 test.describe.configure({ mode: "serial" });
 
 const api = new TestApi(8786);
@@ -19,7 +19,7 @@ test.afterAll(async () => {
   await api.stop();
 });
 
-test("owner creates, activates, runs, and approves a durable project from the Projects screen", async () => {
+test("owner creates, activates and runs a task from the Tasks screen, and it stops when it is done", async () => {
   const { page } = main;
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Tasks", level: 1 })).toBeVisible();
@@ -38,17 +38,14 @@ test("owner creates, activates, runs, and approves a durable project from the Pr
 
   await page.getByRole("button", { name: "Run Solar policy task" }).click();
 
-  // Wait for the approval interrupt
-  const approveBtn = page.getByRole("button", { name: "Approve approve_publish" });
-  await expect(approveBtn).toBeVisible({ timeout: 15_000 });
-  await approveBtn.click();
-
-  // Should complete with artifact and confirmed effects
-  await expect(page.getByText(/Artifacts: projects\//)).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText(/artifact:confirmed/)).toBeVisible();
-  await expect(page.getByText(/Artifacts: .*write_artifact\.html/)).toBeVisible();
-  await expect(page.getByText(/Artifacts: .*write_note\.txt/)).toBeVisible();
-  await page.locator(".artifact-card", { hasText: "write_artifact.html" }).getByRole("button", { name: "Expand" }).click();
+  // The owner pressed the button, so nothing asks again: the run goes through to the end and stays finished.
+  const task = page.getByRole("region", { name: "Finished" }).getByRole("article", { name: "Solar policy task" });
+  await expect(task).toContainText("Done", { timeout: 20_000 });
+  await expect(page.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Live now" })).toHaveCount(0);
+  await expect(task.getByRole("button", { name: "Run Solar policy task" })).toHaveText("Run again");
+  await expect(task.getByText("2 files saved and checked")).toBeVisible();
+  await page.locator(".artifact-card", { hasText: /solar-policy-task-\w{8}\.html/ }).getByRole("button", { name: "Expand" }).click();
   await expect(page.frameLocator(".artifact-modal iframe").getByRole("heading", { level: 1 })).toContainText("report");
   await shot(page, "report-page");
   await page.getByRole("button", { name: "Close preview" }).click();
@@ -57,9 +54,15 @@ test("owner creates, activates, runs, and approves a durable project from the Pr
   await page.getByRole("button", { name: "Schedule weekly Solar policy task" }).click();
   const weekly = page.getByRole("checkbox", { name: /Every Monday at 09:00/ });
   await expect(weekly).toBeChecked();
+  await expect(page.getByRole("region", { name: "Planned" })).toContainText("Next: Monday");
   await shot(page, "projects-phase6");
   await weekly.click();
   await expect(weekly).not.toBeChecked();
+  for (const [w, h] of [[1366, 728], [1100, 640]] as const) {
+    await setContentPixels(main.app, w, h);
+    await page.waitForTimeout(400);
+    await shot(page, `tasks-${w}`);
+  }
 
   const result = await new AxeBuilder({ page })
     .setLegacyMode(true)

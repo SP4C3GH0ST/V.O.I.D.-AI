@@ -234,6 +234,11 @@ def parse_task_marker(prompt: str) -> tuple[str | None, bool | None, str]:
     return match.group(1), match.group(2) == "1", text[match.end() :]
 
 
+def owner_made(nodes: list[ProjectNodeSpec]) -> bool:
+    """True for a task the owner set up in the New Task form or by answering its questions."""
+    return any(parse_task_marker(node.prompt)[0] is not None for node in nodes)
+
+
 def default_saves(depth: str) -> list[str]:
     if depth in {"brief", "medium", "deep"}:
         return ["note", "docx"]
@@ -270,7 +275,8 @@ def task_plan(
 
     title = f"{clean[0].upper()}{clean[1:]} task"
     mode = "online research" if online else "offline research"
-    desc = f"{depth} {mode} on {clean}, with owner approval before saving."
+    # The owner fills in and activates the task, which is the approval. It does not stop to ask again.
+    desc = f"{depth} {mode} on {clean}. Saves by itself when the report is ready."
     marker = task_marker(depth=depth, online=online)
     source_line = (
         "Use web search, news search, encyclopedia article reads, and page reads. Keep every source URL."
@@ -299,18 +305,8 @@ def task_plan(
             ),
             max_retries=1,
         ),
-        ProjectNodeSpec(
-            id="approve_publish",
-            kind=NodeKind.APPROVAL,
-            title="Owner approval before saving",
-            prompt="Review the researched and checked brief before writing the chosen files.",
-            max_retries=0,
-        ),
     ]
-    edges = [
-        ProjectEdgeSpec(source="research", target="review"),
-        ProjectEdgeSpec(source="review", target="approve_publish"),
-    ]
+    edges = [ProjectEdgeSpec(source="research", target="review")]
     for item in picked:
         node_id, node_title, effect = _SAVE_NODE[item]
         nodes.append(
@@ -323,7 +319,7 @@ def task_plan(
                 effect_key=effect,
             )
         )
-        edges.append(ProjectEdgeSpec(source="approve_publish", target=node_id))
+        edges.append(ProjectEdgeSpec(source="review", target=node_id))
         edges.append(ProjectEdgeSpec(source=node_id, target="notify_done"))
     nodes.append(
         ProjectNodeSpec(
