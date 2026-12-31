@@ -1313,7 +1313,7 @@ async def _nothing() -> None:
 def _place(typed: str) -> Path:
     """A path as people paste it: in quotation marks, or with %USERPROFILE% in it. Only on this PC's own drives."""
     path = Path(os.path.expandvars(typed.strip().strip('"').strip()))
-    if not path.is_absolute() or path.drive.startswith("\\\\"):
+    if not path.is_absolute() or str(path).startswith(("\\\\", "//")):
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "Name the whole path on this PC, such as D:\\Models\\model.gguf",

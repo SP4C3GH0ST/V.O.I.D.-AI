@@ -293,7 +293,8 @@ Not a numbered build-spec phase. Security controls added on top of Phases 3 and 
 | `pip-audit` over the locked Python packages | One: Pillow 13.0.0, CVE-2026-137940. No fixed version is released yet; V.O.I.D. does not use the affected part |
 | Search for personal data in everything that is pushed: names, addresses, accounts, device names, folders, keys | Nothing found |
 | Unit, database, interface and window tests | 1,052, 89, 80 and 55 passed |
-| GitHub: Dependabot alerts | On; looked at after each push |
+| GitHub: Dependabot alerts | One open, the same fault in Pillow. There were 109 before H31 |
+| GitHub: secret scanning and code scanning | Not switched on for this repository. The search for keys above is done by hand instead |
 
 To repeat the first two:
 

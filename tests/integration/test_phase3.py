@@ -224,9 +224,12 @@ async def test_any_saved_file_can_be_shown_beside_the_chat(api: Api, tmp_path: P
     space = tmp_path / "workspace"
     report = "# Tides\n\n## Why they move\n\nThe moon pulls the sea.\n\n- Spring tide\n- Neap tide\n"
     story = make.from_text("Tides", report)
-    made = [space / "made" / f"Tides.{ending}" for ending in ("pptx", "docx", "pdf", "txt")]
+    kinds = {"pptx": "deck", "docx": "word", "txt": "text"}
+    if sys.platform == "win32":  # printed by the browser that comes with Windows
+        kinds["pdf"] = "pdf"
+    made = [space / "made" / f"Tides.{ending}" for ending in kinds]
     made[0].parent.mkdir()
-    for path, kind in zip(made, ("deck", "word", "pdf", "text"), strict=True):
+    for path, kind in zip(made, kinds.values(), strict=True):
         assert make.write(path, kind, story)
     (space / "note.py").write_text("print('hi')", encoding="utf-8")
     Image.new("RGB", (40, 20)).save(space / "shot.png")

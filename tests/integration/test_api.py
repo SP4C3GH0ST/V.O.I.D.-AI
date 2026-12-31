@@ -4,6 +4,7 @@ import asyncio
 import json
 import secrets
 import socket
+import sys
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -335,12 +336,16 @@ async def test_health_and_capabilities_label_fixture(api: Api) -> None:
     assert items["voice"]["available"] is True
 
 
-async def test_models_are_named_and_a_picture_is_asked_for_with_its_settings(api: Api) -> None:
+async def test_models_are_listed_by_name(api: Api) -> None:
     caps = (await api.http.get("/v1/capabilities")).json()
-    listed = {m["id"]: m for m in caps["models"]}
     talks = [m for m in caps["models"] if m["kind"] == "talk"]
     assert [m["id"] for m in talks] == caps["allowed_models"]
     assert not any(m["name"].startswith(("ollama/", "hf.co/")) for m in caps["models"])
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the picture engine is a Windows program")
+async def test_a_picture_is_asked_for_with_its_settings(api: Api) -> None:
+    listed = {m["id"]: m for m in (await api.http.get("/v1/capabilities")).json()["models"]}
     assert listed["krea2-turbo"]["kind"] == "picture" and listed["krea2-turbo"]["name"] == "Krea 2 Turbo"
 
     conv = await _new_conversation(api)
