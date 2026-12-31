@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import struct
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ import pytest
 from void.models import choice, fetch, suite
 from void.models.facts import Facts, licence_name, read_facts
 from void.models.fetch import Fetcher, FetchError
-from void.models.pc import Pc, this_pc
+from void.models.pc import Pc, _fastest, fast_cores, this_pc
 from void.models.shelf import BEST, ROLES, SHELF, advice, best
 from void.models.tune import WINDOW, tune
 from void.runtime.assistant import AssistantRuntime
@@ -71,6 +72,19 @@ def test_a_model_is_read_from_its_own_words() -> None:
     assert facts.per_token == 2 * 2 * 1_024 and facts.fixed == 10 * 2 * 8 * 512 * 1_024
 
 
+def test_what_only_the_file_of_a_model_advises_counts_too() -> None:
+    """A file from Hugging Face has the maker's settings inside, and Ollama does not look there."""
+    inside = {"general.sampling.temp": 1, "general.sampling.top_k": 20, "general.sampling.top_p": 0.95}
+    shown = {**OLD, "model_info": {**OLD["model_info"], **inside}}  # type: ignore[dict-item]
+    facts = read_facts("file:1", shown, 3_800_000_000)
+    assert tune(facts, HERE).for_ollama() == {
+        "num_ctx": 4_096, "temperature": 1, "top_k": 20, "top_p": 0.95,
+    }  # fmt: skip
+    # What Ollama does know stays its business.
+    told = read_facts("file:1", {**shown, "parameters": "temperature 0.6\ntop_k 64"}, 3_800_000_000)
+    assert tune(told, HERE).for_ollama() == {"num_ctx": 4_096, "top_p": 0.95}
+
+
 def test_an_old_model_without_key_sizes_is_read_too() -> None:
     facts = read_facts("old:7b", OLD, 3_800_000_000)
     assert not facts.tools and not facts.thinking and not facts.vision
@@ -88,6 +102,8 @@ def test_a_model_that_says_nothing_is_not_ruled_out(shown: dict[str, Any]) -> No
     [
         ("Apache License\nVersion 2.0", "Apache 2.0"),
         ("MIT License\n\nCopyright", "MIT"),
+        ("apache-2.0", "Apache 2.0"),
+        ("mit", "MIT"),
         ("LLAMA 3.2 COMMUNITY LICENSE AGREEMENT", "Llama 3.2 Community License"),
         ("Gemma Terms of Use\nLast modified", "Gemma Terms of Use"),
         ("  \n# Somebody's own licence\nmore", "Somebody's own licence"),
@@ -264,6 +280,7 @@ async def test_a_model_that_cannot_be_fetched_is_told(
 
 def test_the_owner_sees_who_does_what(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(suite, "this_pc", lambda: HERE)
+    monkeypatch.setattr(fetch, "store", lambda: None)
     monkeypatch.setattr(
         suite, "load_choices", lambda: {"code": "gpt-oss:20b", "chat": "gone:1b", "video": "film"}
     )
@@ -272,7 +289,10 @@ def test_the_owner_sees_who_does_what(monkeypatch: pytest.MonkeyPatch) -> None:
         "gemma4:12b": _facts("gemma4:12b", 8, abilities=seeing),
         "gpt-oss:20b": _facts("gpt-oss:20b", 13.8),
     }
-    film = {"id": "film", "name": "Film", "kind": "video", "ready": True, "allowed": True, "used": True}
+    film = {
+        "id": "film", "name": "Film", "kind": "video", "ready": True, "allowed": True, "used": True, "size": 9,
+        "folder": "D:/films", "fits": True, "slow": False, "licence": "MIT",
+    }  # fmt: skip
     seen = suite.overview(facts, [film, film | {"id": "x", "kind": "picture", "ready": False}])
     roles = {r["id"]: r for r in seen["roles"]}
     assert set(roles) == {*ROLES, "picture", "video"}
@@ -284,6 +304,27 @@ def test_the_owner_sees_who_does_what(monkeypatch: pytest.MonkeyPatch) -> None:
     shelf = {b["id"]: b for b in seen["shelf"]}
     assert shelf["gemma4:12b"]["installed"] and "Talking" in shelf["gemma4:12b"]["advised"]
     assert not shelf["qwen3:14b"]["installed"] and shelf["qwen3:14b"]["fits"] == "card"
+    assert not shelf["qwen3.5:4b"]["advised"]
+    monkeypatch.setattr(suite, "slow", lambda _: True)
+    monkeypatch.setattr(fetch, "store", lambda: Path("E:/models"))
+
+    def quick(facts: dict[str, Facts | None]) -> list[str]:
+        shown = suite.overview(facts, [])["shelf"]
+        return next(list(b["advised"]) for b in shown if b["id"] == "qwen3.5:4b")
+
+    # On a slow drive a small model is worth having, unless one is here.
+    assert quick(dict(facts)) == ["Quick answers after the start"]
+    assert quick({**facts, "small:3b": _facts("small:3b", 2)}) == []
+    monkeypatch.setattr(fetch, "store", lambda: None)
+    # One list with everything that is here, whatever it does.
+    items = {i["id"]: i for i in seen["items"]}
+    assert items["film"]["group"] == "Videos" and items["film"]["path"] == "D:/films"
+    assert items["film"]["used_for"] == ("Making videos",)
+    assert "Talking" in items["gemma4:12b"]["used_for"] and items["gemma4:12b"]["can"] == (
+        "uses tools", "sees pictures",
+    )  # fmt: skip
+    assert items["gpt-oss:20b"]["used_for"] == ("Pages and code", "Deep research")
+    assert items["gpt-oss:20b"]["optimise"]
 
 
 # In the assistant
@@ -363,3 +404,15 @@ async def test_a_model_that_cannot_see_is_told_what_a_picture_shows(tmp_path: Pa
     assert [b["model"] for b in bodies] == ["gemma4:12b", "old:7b", "old:7b"]
     assert "images" not in bodies[1]["messages"][0]
     assert "A blue button at 40, 20." in bodies[2]["messages"][0]["content"]
+
+
+def test_the_full_cores_of_a_mixed_processor_are_counted() -> None:
+    def core(speed: int, more: int = 0) -> bytes:
+        return struct.pack("<IIBB", 0, 48 + more, 0, speed) + bytes(38 + more)
+
+    assert _fastest(core(1) * 8 + core(0) * 12) == 8
+    assert _fastest(core(0) * 6) == 0 and _fastest(b"") == 0
+    # Entries of other lengths and kinds are stepped over, and a damaged list ends the count.
+    assert _fastest(core(0, 16) + struct.pack("<II", 3, 32) + bytes(24) + core(2)) == 1
+    assert _fastest(core(1) + bytes(48)) == 0
+    assert fast_cores() >= 0

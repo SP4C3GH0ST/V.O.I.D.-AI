@@ -127,6 +127,30 @@ def save_models(patch: dict[str, str]) -> dict[str, str]:
     return current
 
 
+def _places_path() -> Path:
+    return models_path().with_name("places.json")
+
+
+def more_places() -> list[Path]:
+    """Folders the owner added, in which picture and video models are looked for as well."""
+    try:
+        raw = json.loads(_places_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [Path(p) for p in raw if isinstance(p, str)] if isinstance(raw, list) else []
+
+
+def remember_place(folder: Path) -> None:
+    now = [str(p) for p in more_places()]
+    if str(folder) not in now:
+        _places_path().write_text(json.dumps([*now, str(folder)], indent=2), encoding="utf-8")
+
+
+def forget_place(folder: Path) -> None:
+    now = [str(p) for p in more_places() if p != folder]
+    _places_path().write_text(json.dumps(now, indent=2), encoding="utf-8")
+
+
 def folder_for(kind: str) -> Path | None:
     value = load_models().get(kind) or ""
     return Path(value) if value else None

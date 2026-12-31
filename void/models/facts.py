@@ -17,6 +17,9 @@ Fit = str
 
 SCRATCH_GB = 0.7
 """What the runner needs beside the weights and the conversation."""
+BRIM_GB = 1.5
+"""What stays free on the graphics card beside a model that is too large for it: for whatever is opened meanwhile, and
+because layers are not all of one size."""
 
 
 @dataclass(frozen=True)
@@ -24,6 +27,8 @@ class Facts:
     name: str
     size: int = 0
     """The file, in bytes: close to what the weights take in memory."""
+    resting: int = 0
+    """The part of it that stays on the drive while the model works."""
     family: str = ""
     parameters: float = 0.0
     """In billions."""
@@ -40,8 +45,12 @@ class Facts:
     """What each token of the conversation costs in memory, in bytes."""
     fixed: int = 0
     """What a conversation costs however long it is, for layers that look back only a little."""
+    layers: int = 0
+    """How many layers it has. 0 when it is not said."""
     settings: Mapping[str, str] = field(default_factory=dict)
     """The maker's own settings, which Ollama uses unless it is told otherwise."""
+    advised: Mapping[str, float] = field(default_factory=dict)
+    """More of the maker's settings, written in the file of the model. Ollama does not look there."""
     licence: str = ""
 
     @property
@@ -62,7 +71,23 @@ class Facts:
         return not self.known or "completion" in self.abilities
 
     def needs_gb(self, window: int) -> float:
-        return (self.size + self.fixed + self.per_token * window) / GB + SCRATCH_GB
+        return (self.size - self.resting + self.fixed + self.per_token * window) / GB + SCRATCH_GB
+
+    def layers_on_card(self, pc: Pc, window: int) -> int:
+        """How many layers go on the graphics card of a model that is too large for it. -1: Ollama decides.
+
+        A driver tells Ollama how much a program may take, not how much is free. Ollama then fills the card over the
+        brim, Windows moves pieces to and fro, and the model gets ten times slower.
+        """
+        if not self.layers or pc.cards > 1 or pc.card_gb <= 0 or self.fits(pc, window) == "card":
+            return -1
+        weights = (self.size - self.resting) / GB
+        room = pc.card_gb - DESKTOP_GB - BRIM_GB - (self.needs_gb(window) - weights)
+        return max(0, min(self.layers, int(self.layers * room / weights))) if weights > 0 else -1
+
+    def heavy(self, pc: Pc, window: int) -> bool:
+        """It is shared, and takes more than half of the PC's memory. Then it must not be held there twice."""
+        return self.fits(pc, window) != "card" and self.needs_gb(window) > pc.memory_gb / 2
 
     def fits(self, pc: Pc, window: int) -> Fit:
         needs, card = self.needs_gb(window), max(0.0, pc.card_gb - DESKTOP_GB)
@@ -73,8 +98,8 @@ class Facts:
 
 
 _LICENCES = (
-    (r"apache license", "Apache 2.0"),
-    (r"^\s*mit license|permission is hereby granted, free of charge", "MIT"),
+    (r"apache license|^\s*apache-2\.0\s*$", "Apache 2.0"),
+    (r"^\s*mit(?: license|\s*$)|permission is hereby granted, free of charge", "MIT"),
     (r"llama ([\d.]+)[^\n]{0,40}community license", "Llama {0} Community License"),
     (r"gemma terms of use", "Gemma Terms of Use"),
     (r"openmdw", "OpenMDW"),
@@ -103,6 +128,21 @@ def _settings(text: object) -> dict[str, str]:
         if key and value.strip():
             found[key] = value.strip().strip('"')
     return found
+
+
+_IN_THE_FILE = {
+    "temp": "temperature", "top_k": "top_k", "top_p": "top_p", "min_p": "min_p",
+    "penalty_repeat": "repeat_penalty", "penalty_last_n": "repeat_last_n",
+}  # fmt: skip
+
+
+def _advised(info: Mapping[str, Any], settings: Mapping[str, str]) -> dict[str, float]:
+    found = {ours: info.get(f"general.sampling.{theirs}") for theirs, ours in _IN_THE_FILE.items()}
+    return {
+        k: v
+        for k, v in found.items()
+        if isinstance(v, int | float) and not isinstance(v, bool) and k not in settings
+    }
 
 
 def _conversation(info: Mapping[str, Any], arch: str) -> tuple[int, int]:
@@ -144,6 +184,7 @@ def read_facts(name: str, shown: Mapping[str, Any], size: int = 0) -> Facts:
     if not count and (said := re.match(r"([\d.]+)\s*([BM])", str(details.get("parameter_size") or ""))):
         count = float(said[1]) / (1 if said[2] == "B" else 1000)
     per_token, fixed = _conversation(info, arch)
+    settings = _settings(shown.get("parameters"))
     return Facts(
         name=name,
         size=size,
@@ -156,6 +197,8 @@ def read_facts(name: str, shown: Mapping[str, Any], size: int = 0) -> Facts:
         sparse=_number(info.get(f"{arch}.expert_count")) > 1,
         per_token=per_token,
         fixed=fixed,
-        settings=_settings(shown.get("parameters")),
+        layers=_number(info.get(f"{arch}.block_count")),
+        settings=settings,
+        advised=_advised(info, settings),
         licence=licence_name(str(shown.get("license") or info.get("general.license") or "")),
     )

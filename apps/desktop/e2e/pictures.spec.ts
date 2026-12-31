@@ -106,11 +106,14 @@ test("a video plays in the reply, in its own player", async () => {
 test("Settings says what each picture and video model is and needs before anything is fetched", async () => {
   const { page } = main;
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const section = page.getByRole("region", { name: "Pictures and videos" });
+  const section = page.getByRole("region", { name: "Models", exact: true });
   const krea = section.getByRole("listitem", { name: "Krea 2 Turbo" });
   await expect(krea.getByRole("button", { name: "Get Krea 2 Turbo" })).toHaveText(/^Get it \(18\.\d GB\)$/);
   await expect(krea.getByRole("link", { name: "Krea 2 Community License" })).toBeVisible();
-  await expect(krea.getByRole("combobox", { name: "Folder for Krea 2 Turbo" })).toBeVisible();
+  // Which of the two depends on how full the drives of this PC are.
+  const folder = krea.getByRole("combobox", { name: "Folder for Krea 2 Turbo" });
+  await expect(folder.or(krea.getByText("No drive on this PC has that much free."))).toBeVisible();
+  expect(await krea.getByRole("button", { name: "Get Krea 2 Turbo" }).isEnabled()).toBe((await folder.count()) === 1);
   await expect(section.getByRole("listitem", { name: "Z-Image Turbo" })).toContainText("Free for every use");
   await expect(section.getByRole("listitem", { name: "MiniMax H3" })).toContainText("Not for use in the European Union");
   await expect(section).toContainText("stable-diffusion.cpp");
@@ -120,15 +123,54 @@ test("Settings says what each picture and video model is and needs before anythi
 
 test("Settings shows who does what, and which other models suit this PC", async () => {
   const { page } = main;
-  const section = page.getByRole("region", { name: "AI models" });
+  const section = page.getByRole("region", { name: "Models", exact: true });
   await expect(section.getByRole("combobox", { name: "Talking" })).toBeVisible();
   await expect(section.getByRole("combobox", { name: "Pages and code" })).toBeVisible();
-  const gemma = section.getByRole("listitem", { name: "Gemma 4 12B" });
-  await expect(gemma.getByRole("link", { name: "Apache 2.0" })).toBeVisible();
-  // A name that is none is told at once, and nothing is fetched.
-  await section.getByLabel("Any other open model").fill("not a model name");
-  await section.locator("form").getByRole("button", { name: "Get it" }).click();
-  await expect(section.getByRole("alert")).toContainText("That is not a model name");
+  const gemma = section.getByRole("listitem", { name: "Gemma 4 12B" }).first();
+  await expect(gemma).toContainText("Apache 2.0");
   await section.scrollIntoViewIfNeeded();
   await shot(page, "settings-models");
 });
+
+test("a model is added by its path or its name, and told what it is before anything happens", async () => {
+  const { page } = main;
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "void-e2e-models-"));
+  const file = path.join(folder, "Little-Poet-Q4_K_M.gguf");
+  fs.writeFileSync(file, tinyModel());
+  const adding = page.getByRole("form", { name: "Add a model" });
+  const field = adding.getByLabel("Add a model", { exact: true });
+  await field.fill(file);
+  await adding.getByRole("button", { name: "Look at it" }).click();
+  await expect(adding).toContainText("Language model: Little Poet");
+  await expect(adding.getByRole("button", { name: "Add it" })).toBeEnabled();
+  await adding.scrollIntoViewIfNeeded();
+  await shot(page, "settings-add-model");
+  // What is no model is told as such, and cannot be added.
+  const other = path.join(folder, "notes.txt");
+  fs.writeFileSync(other, "only words");
+  await field.fill(other);
+  await adding.getByRole("button", { name: "Look at it" }).click();
+  await expect(adding.getByRole("button", { name: "Add it" })).toHaveCount(0);
+  // A name that is none is told at once, and nothing is fetched.
+  await field.fill("not a model name");
+  await adding.getByRole("button", { name: "Get it from the internet" }).click();
+  await expect(adding.getByRole("alert")).toContainText("That is not a model name");
+  await field.fill("");
+  fs.rmSync(folder, { recursive: true, force: true });
+});
+
+/** The head of a model file with a name and a build, and nothing else in it. */
+function tinyModel(): Buffer {
+  const text = (s: string) => {
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64LE(BigInt(Buffer.byteLength(s)));
+    return Buffer.concat([length, Buffer.from(s)]);
+  };
+  const word = Buffer.from([8, 0, 0, 0]);
+  const facts = { "general.architecture": "llama", "general.type": "model", "general.name": "Little Poet" };
+  const head = Buffer.alloc(20);
+  head.writeUInt32LE(3, 0);
+  head.writeBigUInt64LE(0n, 4);
+  head.writeBigUInt64LE(BigInt(Object.keys(facts).length), 12);
+  return Buffer.concat([Buffer.from("GGUF"), head, ...Object.entries(facts).flatMap(([k, v]) => [text(k), word, text(v)]), Buffer.alloc(64)]);
+}

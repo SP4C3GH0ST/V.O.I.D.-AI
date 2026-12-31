@@ -10,12 +10,17 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from void.models.facts import SCRATCH_GB, Facts
+from void.models.learned import Measured
 from void.models.pc import DESKTOP_GB, Pc
 from void.models.tune import WINDOW
 
 APACHE = "Apache 2.0"
 APACHE_URL = "https://www.apache.org/licenses/LICENSE-2.0"
+MIT = "MIT"
+MIT_URL = "https://opensource.org/license/mit"
 LIBRARY = "https://ollama.com/library/"
+QWEN_4 = "hf.co/bartowski/Qwen4-35B-A3B-GGUF:IQ2_M"
+KIMI = "hf.co/bartowski/moonshotai_Kimi-Linear-48B-A3B-Instruct-GGUF:IQ3_M"
 
 
 @dataclass(frozen=True)
@@ -29,14 +34,18 @@ class Book:
     sparse: bool = False
     licence: str = APACHE
     licence_url: str = APACHE_URL
+    rests: float = 0.0
+    """What of it stays on the drive while it works, in the same GB."""
 
     @property
     def page(self) -> str:
-        return LIBRARY + self.id.partition(":")[0]
+        where = self.id.partition(":")[0]
+        return "https://huggingface.co/" + where[6:] if where.startswith("hf.co/") else LIBRARY + where
 
     def fits(self, pc: Pc) -> str:
         """`card`, `shared` or `no`, as for a model that is here."""
-        return Facts(self.id, int(self.gb * 1e9), sparse=self.sparse, per_token=60_000).fits(pc, WINDOW)
+        needs = int((self.gb - self.rests) * 1e9)
+        return Facts(self.id, needs, sparse=self.sparse, per_token=60_000).fits(pc, WINDOW)
 
 
 SHELF: tuple[Book, ...] = (
@@ -45,11 +54,17 @@ SHELF: tuple[Book, ...] = (
     Book("gemma4:e2b", "Gemma 4 E2B", "Google", "The same for a small graphics card, or for none", 4.6),
     Book("inkling-2-mini:26b-a5b", "Inkling 2 Mini", "Thinking Machines", "Pages, code and long work", 19.0, True),
     Book("qwen4:35b-a3b", "Qwen 4 35B", "Alibaba", "Code and long work, with much memory and a fast drive", 37.0, True),
+    Book(QWEN_4, "Qwen 4 35B compact", "Alibaba", "The same for 16 GB cards and a fast SSD", 26.4, True, rests=11.5),
+    Book(KIMI, "Kimi Linear 48B", "Moonshot AI", "Very long texts, with 32 GB of memory", 22.7, True, MIT, MIT_URL),
     Book("gpt-oss:20b", "gpt-oss 20B", "OpenAI", "Pages and code on a 16 GB graphics card", 13.8, True),
     Book("qwen3:14b", "Qwen3 14B", "Alibaba", "Deep research and code on a 12 GB graphics card", 9.3),
     Book("ornith:9b", "Ornith 9B", "Ornith", "Code on a graphics card with 8 to 10 GB", 5.6),
     Book("qwen3:8b", "Qwen3 8B", "Alibaba", "Answers while a game or an editor needs the card", 5.2),
+    Book("qwen3.5:4b", "Qwen3.5 4B", "Alibaba", "Answers at once, until a larger model is loaded", 3.3),
 )  # fmt: skip
+STARTER = "qwen3.5:4b"
+"""Small enough to come from a slow drive in under a minute, and it uses tools."""
+SMALL_GB = 4.0
 
 ROLES: dict[str, str] = {
     "chat": "Talking",
@@ -82,8 +97,28 @@ def _tier(facts: Facts | None, pc: Pc) -> int:
     return 2 if fit == "no" else 0 if fit == "card" or facts.sparse or not pc.card_gb else 1
 
 
-def best(role: str, installed: Mapping[str, Facts | None], pc: Pc) -> list[str]:
-    """The models that are here, best first for this work on this PC. Those that cannot do it are left out."""
+BRISK: dict[str, float] = {"chat": 25.0, "code": 12.0, "documents": 15.0, "deep": 10.0, "seeing": 10.0}
+"""Tokens a second that feel quick for this work. Slower than that costs a model some of its marks."""
+
+
+def worth(role: str, measured: Measured) -> float | None:
+    """How good a model turned out to be at this work here, 0 to 1. None when that was not measured."""
+    mark, brisk = measured.marks.get(role), BRISK.get(role)
+    if mark is None or brisk is None:
+        return None
+    return mark * (0.6 + 0.4 * min(1.0, measured.writes / brisk))
+
+
+def best(
+    role: str,
+    installed: Mapping[str, Facts | None],
+    pc: Pc,
+    measured: Mapping[str, Measured] | None = None,
+) -> list[str]:
+    """The models that are here, best first for this work on this PC. Those that cannot do it are left out.
+
+    A model that "Optimise" measured stands by what it showed. The others stand by the list, or by their size.
+    """
     able = {
         name: facts
         for name, facts in ((_plain(n), f) for n, f in installed.items())
@@ -93,11 +128,14 @@ def best(role: str, installed: Mapping[str, Facts | None], pc: Pc) -> list[str]:
         able = {n: f for n, f in able.items() if f is not None or n in BEST["seeing"]}
     order = BEST.get(role, ())
 
-    def rank(name: str) -> tuple[int, int, float, str]:
+    def rank(name: str) -> tuple[int, float, int, float, str]:
         facts = able[name]
         listed = order.index(name) if name in order else len(order)
+        shown = worth(role, m) if (m := (measured or {}).get(name)) is not None else None
+        # What the list promises, between the first place and a model nobody listed.
+        value = shown if shown is not None else 0.9 - 0.08 * listed
         # Among models nobody listed, the larger one that still runs well knows more.
-        return _tier(facts, pc), listed, -(facts.parameters if facts else 0.0), name
+        return _tier(facts, pc), -round(value, 2), listed, -(facts.parameters if facts else 0.0), name
 
     return sorted(able, key=rank)
 

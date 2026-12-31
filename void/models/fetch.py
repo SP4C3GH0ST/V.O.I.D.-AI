@@ -12,6 +12,7 @@ from pathlib import Path
 
 import httpx
 
+from void.awake import awake_for
 from void.models.pc import free
 from void.personal.models import candidates, folder_for
 
@@ -70,6 +71,7 @@ class Fetcher:
             raise FetchError("Another model is still being fetched.")
         work = self.work = Fetch(named(model))
         self._task = asyncio.create_task(self._run(work), name="fetch-model")
+        awake_for(self._task, "fetching a model")
         return work
 
     async def cancel(self) -> None:

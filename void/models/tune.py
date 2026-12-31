@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from void.models.facts import Facts
+from void.models.learned import Measured, signature
 from void.models.pc import DESKTOP_GB, Pc
 
 WINDOW = 12_288
@@ -41,18 +42,36 @@ class Tune:
         return options
 
 
-def tune(facts: Facts | None, pc: Pc, window: int = WINDOW) -> Tune:
-    """`facts` is None for a model Ollama says nothing about: then the settings V.O.I.D. always used."""
+def tune(facts: Facts | None, pc: Pc, window: int = WINDOW, measured: Measured | None = None) -> Tune:
+    """`facts` is None for a model Ollama says nothing about: then the settings V.O.I.D. always used.
+
+    `measured` is what "Optimise" found out about it. It counts only for this PC and this very file.
+    """
     if facts is None:
         return Tune(window=window)
+    if measured is not None and measured.for_pc != signature(facts, pc):
+        measured = None
+    if measured is not None and measured.window:
+        window = min(window, measured.window)
     if facts.context:
         window = max(SMALLEST, min(window, facts.context))
-    options: dict[str, Any] = {}
-    if facts.name in MEASURED or "temperature" not in facts.settings:
+    options: dict[str, Any] = dict(facts.advised)
+    if facts.name in MEASURED or "temperature" not in {**facts.settings, **facts.advised}:
         options["temperature"] = WARMTH
     fit = facts.fits(pc, window)
     if fit != "card" and "draft_num_predict" in facts.settings:
         # Guessing words ahead needs room on the card, and without room it costs more than it saves.
         options["draft_num_predict"] = 0
+    if (layers := facts.layers_on_card(pc, window)) >= 0:
+        options["num_gpu"] = layers
+    if fit != "card" and pc.fast:
+        # All cores wait for the slowest one: the small ones hold the others up.
+        options["num_thread"] = pc.fast
+    if facts.resting or facts.heavy(pc, window):
+        # Only then the table stays on the drive, and the rest is used where Windows keeps the file anyway. Ollama would
+        # otherwise make a copy of its own on Windows, and with that the PC runs out of memory.
+        options["use_mmap"] = True
+    if measured is not None:
+        options |= measured.options
     crowded = pc.card_gb > 0 and facts.needs_gb(window) + LISTENING_GB > pc.card_gb - DESKTOP_GB
     return Tune(window, options, facts.tools, facts.thinking, facts.context, crowded)
