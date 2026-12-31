@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-KINDS = ("ollama", "whisper", "kokoro", "speaker", "image")
+KINDS = ("ollama", "whisper", "kokoro", "speaker", "image", "video")
 
 _MARKERS = {
     "whisper": ("model.bin", "config.json", "tokenizer.json"),
@@ -20,6 +20,7 @@ _MARKERS = {
         "model.safetensors",
         "diffusion_pytorch_model.safetensors",
     ),
+    "video": ("diffusion_models", "text_encoders"),
 }
 
 
@@ -45,7 +46,7 @@ def _looks_like(kind: str, folder: Path) -> bool:
         return any((folder / name).exists() for name in ("large-v3-turbo", "small.en", "base")) or any(
             folder.glob("**/model.bin")
         )
-    if kind == "image":
+    if kind in ("image", "video"):
         return any((folder / name).exists() for name in markers)
     return any((folder / name).exists() for name in markers) or any(folder.iterdir())
 
@@ -62,7 +63,8 @@ def candidates() -> list[Path]:
     for item in extras:
         if item and item.exists() and item not in found:
             found.append(item)
-    for drive in "CDEFG":
+    # Which drives are looked through. The tests name none, so that they see the same on every PC.
+    for drive in os.environ.get("VOID_MODEL_DRIVES", "CDEFG"):
         root = Path(f"{drive}:/ollama-models")
         if root.exists() and root not in found:
             found.append(root)
@@ -78,7 +80,7 @@ def discover() -> dict[str, str]:
         ollama = str(roots[0])
     out["ollama"] = ollama
     base = Path(ollama) if ollama else None
-    for kind in ("whisper", "kokoro", "speaker", "image"):
+    for kind in ("whisper", "kokoro", "speaker", "image", "video"):
         options = []
         if base:
             options.extend([base / kind, base])
@@ -149,7 +151,7 @@ def status() -> dict[str, Any]:
             "Point each model type at the folder that holds its files. "
             "Ollama is the chat-model store. Whisper is speech recognition. "
             "Kokoro is speech output. Speaker is the voiceprint. "
-            "Image is the model that paints pictures. "
+            "Image is the model that paints pictures, and video the one that films. "
             "Use Browse to pick a folder from File Explorer, or Search to look on this PC."
         ),
         "folders": rows,
@@ -164,4 +166,5 @@ def _hint(kind: str) -> str:
         "kokoro": "The folder that contains kokoro-v1.0.onnx and voices-v1.0.bin.",
         "speaker": "The folder that contains the speaker voiceprint model.",
         "image": "The folder that contains the picture model, with diffusion_models, text_encoders and vae in it.",
+        "video": "The folder that contains the video model, with diffusion_models, text_encoders and vae in it.",
     }.get(kind, "Choose the folder that holds these model files.")

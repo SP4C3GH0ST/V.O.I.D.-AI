@@ -63,9 +63,10 @@ try {
 Write-Ok 'void and void_test at head'
 
 Write-Step 'Local models'
-$models = ollama list 2>$null
-foreach ($m in 'gemma4:12b') {
-    if ($models -match [regex]::Escape($m)) { Write-Ok "$m pulled" } else { Write-Warn2 "$m missing: run 'ollama pull $m'" }
+foreach ($m in Get-ModelAdvice) {
+    if ($m.installed) { Write-Ok "$($m.name) is here (for: $($m.why))" }
+    elseif ($m.needed) { Write-Warn2 "$($m.name) is missing: run 'ollama pull $($m.name)'" }
+    else { Write-Host "  $($m.name) would help here (for: $($m.why)): 'ollama pull $($m.name)'" }
 }
 
 if (-not $SkipDesktopBuild) {

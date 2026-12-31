@@ -34,9 +34,10 @@ Check 'postgres bound to loopback only' {
 } 'compose must publish it on 127.0.0.1 only'
 Check 'postgres reachable' { $p = Get-DatabasePort; if ($p) { "127.0.0.1:$p" } } 'close V.O.I.D. and start it again; it picks a free port'
 Check 'ollama reachable' { (Invoke-RestMethod http://127.0.0.1:11434/api/version -TimeoutSec 3).version } 'start the Ollama app'
-Check 'model gemma4:12b' { (ollama list 2>$null) -match 'gemma4:12b' } 'ollama pull gemma4:12b'
-Check 'model qwen3:8b (on demand)' { (ollama list 2>$null) -match 'qwen3:8b' } 'ollama pull qwen3:8b' -Optional
-Check 'model qwen3:14b (on demand)' { (ollama list 2>$null) -match 'qwen3:14b' } 'ollama pull qwen3:14b' -Optional
+Check 'a language model' { (Invoke-RestMethod http://127.0.0.1:11434/api/tags -TimeoutSec 3).models.Count } 'get one in V.O.I.D. under Settings, AI models'
+foreach ($m in Get-ModelAdvice) {
+    Check "$($m.name) (suits this PC for: $($m.why))" { if ($m.installed) { 'here' } } "ollama pull $($m.name)" -Optional
+}
 
 Write-Step 'Secrets (presence only)'
 foreach ($name in 'db-password', 'openclaw-gateway-token') {

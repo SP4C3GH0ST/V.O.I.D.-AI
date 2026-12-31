@@ -139,6 +139,9 @@ class ModelRouter:
     def route(self, req: RouteRequest) -> RouteDecision:
         if req.preferred_model:
             spec = next((m for m in self.catalog if m.id == req.preferred_model), None)
+            if spec is None and req.preferred_model.startswith("ollama/"):
+                # Any open model the owner fetched. How well it fits the graphics card is `void.models`' business.
+                spec = ModelSpec(req.preferred_model, "ollama", True, vram_gb=0.0, context_tokens=12_288)
             if spec is None:
                 raise RoutingError(f"model {req.preferred_model!r} is not in the catalog")
             if self.privacy_mode == "local_only" and not spec.local:

@@ -20,13 +20,6 @@ $programs = @(
     @{ Name = 'Docker Desktop'; Command = 'docker'; Id = 'Docker.DockerDesktop'; Why = 'holds the database' }
     @{ Name = 'Ollama'; Command = 'ollama'; Id = 'Ollama.Ollama'; Why = 'runs the language models on this PC' }
 )
-$models = @(
-    @{ Name = 'gemma4:12b'; GB = 8.0; Why = 'everyday chat and voice'; Needed = $true }
-    @{ Name = 'qwen3:8b'; GB = 5.2; Why = 'answers while a game or editor needs the graphics card'; Needed = $true }
-    @{ Name = 'qwen3:14b'; GB = 9.3; Why = 'Deep mode'; Needed = $false }
-    @{ Name = 'gpt-oss:20b'; GB = 13.0; Why = 'web pages and code'; Needed = $false }
-)
-
 function Update-ProcessPath {
     # A program that was just installed is on the PATH of new windows only.
     $env:Path = @([Environment]::GetEnvironmentVariable('Path', 'Machine'), [Environment]::GetEnvironmentVariable('Path', 'User')) -join ';'
@@ -43,11 +36,6 @@ function Confirm-Step([string]$Question, [switch]$Optional) {
 function Test-Program($Program) {
     if (-not (Test-Command $Program.Command)) { return $false }
     return ($Program.Command -ne 'node') -or (Test-NodeVersion)
-}
-
-function Get-MissingModels {
-    $have = if (Test-Ollama) { (ollama list 2>$null) -join "`n" } else { '' }
-    return @($models | Where-Object { $have -notmatch "(?m)^$([regex]::Escape($_.Name))\s" })
 }
 
 function Wait-Docker([int]$TimeoutSec) {
@@ -72,16 +60,17 @@ foreach ($p in $programs) {
 Write-Step 'Hardware'
 $gpu = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object Name -match 'NVIDIA' | Select-Object -First 1
 if ($gpu) { Write-Ok $gpu.Name } else { Write-Warn2 'no NVIDIA graphics card found: V.O.I.D. works, but answers and speech are much slower' }
+$models = Get-ModelAdvice
 $free = [math]::Round((Get-PSDrive -Name (Split-Path -Qualifier $script:Root).TrimEnd(':')).Free / 1GB)
-$wanted = Get-MissingModels
-$need = [math]::Ceiling(($wanted | Where-Object { $_.Needed } | ForEach-Object { $_.GB } | Measure-Object -Sum).Sum)
-if (-not (Test-Path $script:Python)) { $need += 12 }
+$need = [math]::Ceiling(($models | Where-Object { $_.needed -and -not $_.installed } | ForEach-Object { $_.gb } | Measure-Object -Sum).Sum)
+if (-not (Test-Path $script:Python)) { $need += 20 }
 if ($free -ge $need) { Write-Ok "$free GB free" } else { Write-Warn2 "$free GB free; about $need GB is needed" }
 
 Write-Step 'Language models'
+if (-not $models) { Write-Host '  chosen for this PC once V.O.I.D. is set up' }
 foreach ($m in $models) {
-    if ($wanted -notcontains $m) { Write-Ok $m.Name }
-    else { Write-Warn2 "$($m.Name) is missing ($($m.GB) GB, $($m.Why)$(if (-not $m.Needed) { ', optional' }))" }
+    if ($m.installed) { Write-Ok $m.name }
+    else { Write-Warn2 "$($m.name) is missing ($($m.gb) GB, for: $($m.why)$(if (-not $m.needed) { '; optional' }))" }
 }
 
 if ($Check) { Write-Host "`nNothing was changed." ; exit 0 }
@@ -117,13 +106,16 @@ Write-Ok 'running'
 Write-Step 'Ollama'
 if (-not (Start-OllamaIfNeeded)) { throw 'Ollama does not start. Open it from the Start menu, then start this again.' }
 Write-Ok 'running'
-foreach ($m in (Get-MissingModels)) {
-    if (-not (Confirm-Step "Download $($m.Name) ($($m.GB) GB, $($m.Why))?" -Optional:(-not $m.Needed))) { continue }
-    ollama pull $m.Name
-    if ($LASTEXITCODE -ne 0) { throw "$($m.Name) could not be downloaded. Start this again to go on." }
-}
 
 & "$PSScriptRoot\setup.ps1"
+
+Write-Step 'Language models for this PC'
+foreach ($m in (Get-ModelAdvice | Where-Object { -not $_.installed })) {
+    if (-not (Confirm-Step "Download $($m.name) ($($m.gb) GB, licence $($m.licence), for: $($m.why))?" -Optional:(-not $m.needed))) { continue }
+    ollama pull $m.name
+    if ($LASTEXITCODE -ne 0) { throw "$($m.name) could not be downloaded. Start this again to go on." }
+}
+Write-Host '  more of them, and models for pictures and videos, are in V.O.I.D. under Settings, AI models'
 
 Write-Step 'Speech and voice (about 2.5 GB the first time)'
 & $script:Python "$PSScriptRoot\setup_voice.py"

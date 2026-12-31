@@ -116,6 +116,8 @@ function Start-OllamaIfNeeded {
     if (Test-Ollama) { return $true }
     # Prefer keeping models resident — VOID also passes keep_alive=24h on every warm/chat.
     $env:OLLAMA_KEEP_ALIVE = '24h'
+    # From a slow drive a large model takes longer than the five minutes Ollama waits by itself.
+    if (-not $env:OLLAMA_LOAD_TIMEOUT) { $env:OLLAMA_LOAD_TIMEOUT = '20m' }
     $ollamaApp = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama app.exe'
     if (Test-Path $ollamaApp) {
         Start-Process -FilePath $ollamaApp -WindowStyle Minimized
@@ -137,6 +139,24 @@ function Get-PreferredModel([string]$Fallback = 'gemma4:12b') {
     return $Fallback
 }
 
+# What V.O.I.D. told Ollama last time: the talking model of this PC, with the settings it is tuned to.
+function Get-WarmOrder {
+    $file = Join-Path $env:LOCALAPPDATA 'VOID\warm-model.json'
+    if (-not (Test-Path -LiteralPath $file)) { return $null }
+    try {
+        $order = Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if ($order.model -match '^[\w./:-]{1,160}$' -and $order.options.num_ctx) { return $order }
+    } catch { Write-Verbose "no warm order: $_" }
+    return $null
+}
+
+# Which models suit this PC: { name, gb, why, needed, installed, licence }. Empty until setup.ps1 has run.
+function Get-ModelAdvice {
+    if (-not (Test-Path -LiteralPath $script:Python)) { return @() }
+    Push-Location $script:Root
+    try { return @(& $script:Python -m void.models | ForEach-Object { $_ | ConvertFrom-Json }) } finally { Pop-Location }
+}
+
 # Same folder as electron.exe (needs electron.asar / resources). Renamed so the taskbar says V.O.I.D.
 function Get-VoidDesktopExe {
     $dist = Join-Path $script:Root 'node_modules\electron\dist'
@@ -155,10 +175,12 @@ function Get-VoidDesktopExe {
 
 function Start-ModelWarmup([string]$Model = '') {
     if (-not (Test-Ollama)) { return }
-    if (-not $Model) { $Model = Get-PreferredModel }
+    $order = if ($Model) { $null } else { Get-WarmOrder }
+    if (-not $Model) { $Model = if ($order) { $order.model } else { Get-PreferredModel } }
     New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null
     # Same ctx as void.runtime.assistant.CONTEXT_TOKENS (12k) — mismatched ctx forces a full reload.
-    $payload = '{"model":"' + $Model + '","keep_alive":"24h","prompt":"","stream":false,"options":{"num_ctx":12288}}'
+    $payload = if ($order) { $order | ConvertTo-Json -Compress -Depth 5 }
+    else { '{"model":"' + $Model + '","keep_alive":"24h","prompt":"","stream":false,"options":{"num_ctx":12288}}' }
     # One file, written again each time: curl reads it after this script has moved on, so nobody could delete it.
     $body = Join-Path $script:LogDir 'model-warm.json'
     Set-Content -LiteralPath $body -Value $payload -Encoding ASCII
@@ -171,5 +193,5 @@ function Start-ModelWarmup([string]$Model = '') {
         '--max-time', '600',
         '-o', "`"$log`""
     ) | Out-Null
-    Write-Ok "loading $Model in the background (12k ctx, keep 24h)"
+    Write-Ok "loading $Model in the background (keep 24h)"
 }

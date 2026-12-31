@@ -1,12 +1,15 @@
-"""Pick the local model for Auto: chat stays on Gemma, coding and pages use the strongest installed coder."""
+"""Pick the local model for a turn: the owner's own pick first, then what does this work best on this PC."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+
+from void.models.facts import Facts
+from void.models.pc import Pc, this_pc
+from void.models.shelf import BEST, best
 
 AUTO = "auto"
-CHAT_MODELS = ("ollama/gemma4:12b", "ollama/qwen3:8b")
-CODE_MODELS = ("ollama/gpt-oss:20b", "ollama/qwen3:14b", "ollama/qwen3:8b", "ollama/gemma4:12b")
+FALLBACK = "ollama/gemma4:12b"
 
 
 def is_auto(model: str | None) -> bool:
@@ -16,11 +19,36 @@ def is_auto(model: str | None) -> bool:
     return name == AUTO
 
 
-def _first(candidates: tuple[str, ...], installed: set[str]) -> str | None:
-    for name in candidates:
-        if name in installed:
-            return name
-    return None
+def _full(model: str) -> str:
+    return model if model.startswith("ollama/") else f"ollama/{model}"
+
+
+def for_role(
+    role: str,
+    installed: Iterable[str],
+    *,
+    loaded: Iterable[str] = (),
+    facts: Mapping[str, Facts | None] | None = None,
+    pc: Pc | None = None,
+    picked: Mapping[str, str] | None = None,
+) -> str | None:
+    """The best installed model for one kind of work on this PC. None when none can do it.
+
+    A coder that is loaded already is taken first: reading another one from the disk can take minutes, and the
+    pages and scripts they write are of the same quality. A model the owner picked for this work is worth the wait.
+    """
+    have = {_full(m) for m in installed}
+    if (mine := _full((picked or {}).get(role, ""))) in have:
+        return mine
+    known = {m: (facts or {}).get(m.removeprefix("ollama/")) for m in have}
+    ranked = [_full(m) for m in best(role, known, pc or this_pc())]
+    if role == "code":
+        ready = {_full(m) for m in loaded}
+        if warm := next(
+            (m for m in ranked if m in ready and m.removeprefix("ollama/") in BEST["code"]), None
+        ):
+            return warm
+    return ranked[0] if ranked else None
 
 
 def pick_model(
@@ -30,22 +58,13 @@ def pick_model(
     spoken: bool = False,
     code: bool = False,
     loaded: Iterable[str] = (),
+    facts: Mapping[str, Facts | None] | None = None,
+    pc: Pc | None = None,
+    picked: Mapping[str, str] | None = None,
 ) -> str:
-    """Best installed model for this turn. Spoken turns stay on the chat model.
-
-    A coder that is loaded already is taken first: reading another one from the disk can take minutes, and the
-    pages and scripts they write are of the same quality.
-    """
-    have = {m if m.startswith("ollama/") else f"ollama/{m}" for m in installed}
-    if spoken or not code:
-        return _first(CHAT_MODELS, have) or next(iter(have), "ollama/gemma4:12b")
-    ready = have & {m if m.startswith("ollama/") else f"ollama/{m}" for m in loaded}
-    return (
-        _first(CODE_MODELS, ready)
-        or _first(CODE_MODELS, have)
-        or _first(CHAT_MODELS, have)
-        or "ollama/gemma4:12b"
-    )
+    """Best installed model for this turn. Spoken turns stay on the chat model."""
+    role = "code" if code and not spoken else "chat"
+    return for_role(role, installed, loaded=loaded, facts=facts, pc=pc, picked=picked) or FALLBACK
 
 
 def wants_code_model(asked: str) -> bool:
