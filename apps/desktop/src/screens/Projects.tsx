@@ -1,16 +1,22 @@
 import type { ProjectPlan, ProjectRunRecord, ProjectSchedule } from "@void/contracts";
 import { Archive, CalendarClock, Check, ChevronDown, ListChecks, LoaderCircle, Pause, Play, RotateCw, TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArtifactCard, ArtifactPreview } from "../conversation/Artifact";
+import { useEffect, useMemo, useState } from "react";
+import { PaneContext, taskPane } from "../artifacts";
+import { ArtifactPane } from "../conversation/ArtifactPane";
+import { FileChip } from "../conversation/FileChip";
 import { inOrder, stepLine, TaskSteps, whenText, WORDS } from "../conversation/TaskCard";
+import { overview, reloadOverview } from "../overview";
+import { useStore } from "../store";
 import type { VoidState } from "../useVoid";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 const LIVE = new Set(["queued", "running", "waiting_approval"]);
+/** Rail and task list at a comfortable width; the artifact pane comes on top of that. */
+const TASKS_NEED = 96 + 860;
 
 type Depth = "brief" | "medium" | "deep" | "full" | "thesis";
-type SaveKind = "note" | "docx" | "sheet" | "ppt" | "artifact";
+type SaveKind = "artifact" | "docx" | "pdf" | "ppt" | "sheet" | "note";
 
 const DEPTHS: { id: Depth; label: string; hint: string }[] = [
   { id: "brief", label: "Brief", hint: "Shortest pass, lighter model" },
@@ -20,33 +26,21 @@ const DEPTHS: { id: Depth; label: string; hint: string }[] = [
   { id: "thesis", label: "Thesis", hint: "Longest pass, strongest model" },
 ];
 
-const SAVE_FOR: Record<Depth, SaveKind[]> = {
-  brief: ["note", "docx"],
-  medium: ["note", "docx", "sheet"],
-  deep: ["note", "docx", "sheet", "ppt"],
-  full: ["artifact", "note", "docx", "sheet", "ppt"],
-  thesis: ["artifact", "note", "docx", "sheet", "ppt"],
-};
+const SAVES: { id: SaveKind; label: string; hint: string }[] = [
+  { id: "artifact", label: "Artifact", hint: "A designed page that opens right here" },
+  { id: "docx", label: "Word", hint: "Word document with cover and contents" },
+  { id: "pdf", label: "PDF", hint: "Ready to print or send" },
+  { id: "ppt", label: "PowerPoint", hint: "Slides with pictures, charts and notes" },
+  { id: "sheet", label: "Excel", hint: "Workbook with tables and charts" },
+  { id: "note", label: "Text file", hint: "Plain text" },
+];
 
-const SAVE_LABEL: Record<SaveKind, string> = {
-  note: "Notepad",
-  docx: "Save as DOCX",
-  sheet: "Spreadsheet",
-  ppt: "PPT",
-  artifact: "Artifact",
-};
-
-function defaultSaves(depth: Depth): SaveKind[] {
-  return depth === "full" || depth === "thesis" ? ["artifact"] : ["note", "docx"];
-}
-
-export function Projects({ state }: { state: VoidState }) {
+export function Projects({ state, onOpenCode }: { state: VoidState; onOpenCode: (path: string) => void }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
-  const [plans, setPlans] = useState<ProjectPlan[]>([]);
-  const [runs, setRuns] = useState<ProjectRunRecord[]>([]);
-  const [schedules, setSchedules] = useState<ProjectSchedule[]>([]);
-  const [topic, setTopic] = useState("solar policy");
+  const { projects: plans, runs, schedules, loaded, error } = useStore(overview);
+  const pane = useStore(taskPane);
+  const [topic, setTopic] = useState("");
   const [projectName, setProjectName] = useState("");
   const [guidelines, setGuidelines] = useState("");
   const [online, setOnline] = useState(true);
@@ -56,47 +50,19 @@ export function Projects({ state }: { state: VoidState }) {
   const [days, setDays] = useState<number[]>([0]);
   const [hour, setHour] = useState(9);
   const [minute, setMinute] = useState(0);
-  const [loaded, setLoaded] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [doing, setDoing] = useState<Record<string, Record<string, string>>>({});
-
-  const reload = useCallback(async () => {
-    const [p, r] = await Promise.all([window.void.listProjects(), window.void.listProjectRuns()]);
-    if (p.ok) {
-      setPlans(p.value);
-      const found = await Promise.all(p.value.map((plan) => window.void.listProjectSchedules(plan.id)));
-      setSchedules(found.flatMap((s) => (s.ok ? s.value : [])));
-    } else setNotice(p.error);
-    if (r.ok) setRuns(r.value);
-    else setNotice(r.error);
-    setLoaded(true);
-  }, []);
-
-  useEffect(() => {
-    void reload();
-    const tick = window.setInterval(() => void reload(), 3000);
-    return () => window.clearInterval(tick);
-  }, [reload]);
 
   useEffect(() => {
     return state.subscribe((e) => {
       const step = stepLine(e);
       if (step) setDoing((d) => ({ ...d, [step.run]: { ...d[step.run], [step.node]: step.line } }));
-      else if (e.type.startsWith("project.") && e.type !== "project.step") void reload();
     });
-  }, [state.subscribe, reload]);
-
-  const availableSaves = SAVE_FOR[depth];
+  }, [state.subscribe]);
 
   const pickDepth = (next: Depth) => {
     if (!online && next === "thesis") return;
     setDepth(next);
-    setSaves((cur) => {
-      const allowed = SAVE_FOR[next];
-      const kept = cur.filter((s) => allowed.includes(s));
-      return kept.length ? kept : defaultSaves(next);
-    });
   };
 
   const pickOnline = (next: boolean) => {
@@ -105,7 +71,6 @@ export function Projects({ state }: { state: VoidState }) {
   };
 
   const toggleSave = (kind: SaveKind) => {
-    if (!availableSaves.includes(kind)) return;
     setSaves((cur) => (cur.includes(kind) ? cur.filter((s) => s !== kind) : [...cur, kind]));
   };
 
@@ -139,7 +104,7 @@ export function Projects({ state }: { state: VoidState }) {
     const on = await window.void.projectLifecycle(plan.id, "activate");
     if (!on.ok) {
       setNotice(`Created "${plan.name}", but activate failed: ${on.error}`);
-      void reload();
+      void reloadOverview();
       return;
     }
     plan = on.value;
@@ -155,7 +120,7 @@ export function Projects({ state }: { state: VoidState }) {
         });
         if (!scheduled.ok) {
           setNotice(`Activated "${plan.name}", but a schedule failed: ${scheduled.error}`);
-          void reload();
+          void reloadOverview();
           return;
         }
       }
@@ -164,7 +129,7 @@ export function Projects({ state }: { state: VoidState }) {
       const started = await window.void.startProjectRun(plan.id);
       if (!started.ok) {
         setNotice(`Activated "${plan.name}", but the run did not start: ${started.error}`);
-        void reload();
+        void reloadOverview();
         return;
       }
       setSaid(`“${plan.name}” is running.`);
@@ -176,14 +141,14 @@ export function Projects({ state }: { state: VoidState }) {
     }
     setNotice(null);
     setOpenId(plan.id);
-    void reload();
+    void reloadOverview();
   };
 
   const lifecycle = async (id: string, action: "activate" | "pause" | "archive") => {
     const r = await window.void.projectLifecycle(id, action);
     if (r.ok) {
       setNotice(null);
-      void reload();
+      void reloadOverview();
     } else {
       setNotice(r.error);
     }
@@ -193,7 +158,7 @@ export function Projects({ state }: { state: VoidState }) {
     const r = await window.void.startProjectRun(projectId);
     if (r.ok) {
       setNotice(null);
-      void reload();
+      void reloadOverview();
     } else {
       setNotice(r.error);
     }
@@ -203,7 +168,7 @@ export function Projects({ state }: { state: VoidState }) {
     const r = await window.void.approveProjectNode(runId, nodeId, approve);
     if (r.ok) {
       setNotice(null);
-      void reload();
+      void reloadOverview();
     } else {
       setNotice(r.error);
     }
@@ -211,7 +176,7 @@ export function Projects({ state }: { state: VoidState }) {
 
   const cancelRun = async (runId: string) => {
     const r = await window.void.cancelProjectRun(runId);
-    if (r.ok) void reload();
+    if (r.ok) void reloadOverview();
     else setNotice(r.error);
   };
 
@@ -225,7 +190,7 @@ export function Projects({ state }: { state: VoidState }) {
     });
     if (r.ok) {
       setSaid(`It runs every week from now on. Next: ${whenText(r.value.next_run_at)}.`);
-      void reload();
+      void reloadOverview();
     } else {
       setNotice(r.error);
     }
@@ -233,7 +198,7 @@ export function Projects({ state }: { state: VoidState }) {
 
   const toggleSchedule = async (scheduleId: string, enabled: boolean) => {
     const r = await window.void.toggleProjectSchedule(scheduleId, enabled);
-    if (r.ok) void reload();
+    if (r.ok) void reloadOverview();
     else setNotice(r.error);
   };
 
@@ -249,16 +214,17 @@ export function Projects({ state }: { state: VoidState }) {
       .map((s) => s.next_run_at)
       .sort()[0];
   const shown = plans.filter((p) => p.status !== "archived");
+  const live = runs.filter((r) => LIVE.has(r.status));
+  // What runs now is shown there and nowhere else.
+  const running = new Set(live.map((r) => r.project_id));
   // A task that ran and is not on a schedule is done. It can run again, but it does not wait for anything.
   const finished = shown.filter((p) => {
     const last = latestRun.get(p.id);
-    return p.status === "active" && last !== undefined && !LIVE.has(last.status) && !nextRun(p.id);
+    return p.status === "active" && last !== undefined && !running.has(p.id) && !nextRun(p.id);
   });
   const planned = shown
-    .filter((p) => !finished.includes(p))
+    .filter((p) => !finished.includes(p) && !running.has(p.id))
     .sort((a, b) => (nextRun(a.id) ?? "~").localeCompare(nextRun(b.id) ?? "~"));
-  const live = runs.filter((r) => LIVE.has(r.status));
-  const saveHint = useMemo(() => availableSaves.map((s) => SAVE_LABEL[s]).join(", "), [availableSaves]);
 
   const card = (p: ProjectPlan) => (
     <TaskRow
@@ -275,11 +241,12 @@ export function Projects({ state }: { state: VoidState }) {
       onToggle={toggleSchedule}
       onApprove={approveNode}
       onCancel={cancelRun}
-      onExpand={setPreviewPath}
     />
   );
 
   return (
+    <PaneContext.Provider value={taskPane}>
+    <div className="tasks-layout">
     <div className="screen tasks-screen">
       <header className="screen-head">
         <h1>Tasks</h1>
@@ -289,16 +256,16 @@ export function Projects({ state }: { state: VoidState }) {
         </p>
       </header>
 
-      {notice && (
+      {(notice ?? error) && (
         <div className="notice" role="alert">
-          {notice}
+          {notice ?? error}
           <button type="button" className="ghost small" onClick={() => setNotice(null)}>
             Dismiss
           </button>
         </div>
       )}
 
-      {!notice && said && (
+      {!notice && !error && said && (
         <div className="notice said" role="status">
           {said}
           <button type="button" className="ghost small" onClick={() => setSaid(null)}>
@@ -320,7 +287,7 @@ export function Projects({ state }: { state: VoidState }) {
                 aria-label="Project topic"
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                placeholder="solar policy"
+                placeholder="What should it find out?"
               />
             </label>
             <label className="hud-field" htmlFor="project-demo-name">
@@ -455,17 +422,17 @@ export function Projects({ state }: { state: VoidState }) {
 
           <div className="task-choice">
             <span className="hud-label">Save</span>
-            <p className="muted task-save-hint">Available at this depth: {saveHint}.</p>
             <div className="task-choice-row" role="group" aria-label="Save options">
-              {availableSaves.map((kind) => (
+              {SAVES.map(({ id, label, hint }) => (
                 <button
-                  key={kind}
+                  key={id}
                   type="button"
-                  className={saves.includes(kind) ? "task-pick on" : "task-pick"}
-                  aria-pressed={saves.includes(kind)}
-                  onClick={() => toggleSave(kind)}
+                  className={saves.includes(id) ? "task-pick on" : "task-pick"}
+                  aria-pressed={saves.includes(id)}
+                  title={hint}
+                  onClick={() => toggleSave(id)}
                 >
-                  {SAVE_LABEL[kind]}
+                  {label}
                 </button>
               ))}
             </div>
@@ -503,7 +470,6 @@ export function Projects({ state }: { state: VoidState }) {
                 doing={doing[r.id]}
                 onApprove={approveNode}
                 onCancel={cancelRun}
-                onExpand={setPreviewPath}
               />
             ))}
           </section>
@@ -537,8 +503,10 @@ export function Projects({ state }: { state: VoidState }) {
         )}
       </div>
       </div>
-      {previewPath ? <ArtifactPreview key={previewPath} path={previewPath} onClose={() => setPreviewPath(null)} /> : null}
+      </div>
+      {pane.open && pane.active && <ArtifactPane store={taskPane} beside={TASKS_NEED} onOpenCode={onOpenCode} />}
     </div>
+    </PaneContext.Provider>
   );
 }
 
@@ -558,7 +526,6 @@ function TaskRow({
   onToggle,
   onApprove,
   onCancel,
-  onExpand,
 }: {
   plan: ProjectPlan;
   last: ProjectRunRecord | undefined;
@@ -572,7 +539,6 @@ function TaskRow({
   onToggle: (scheduleId: string, enabled: boolean) => Promise<void>;
   onApprove: Decide;
   onCancel: (runId: string) => Promise<void>;
-  onExpand: (path: string) => void;
 }) {
   const busy = last !== undefined && LIVE.has(last.status);
   const active = p.status === "active";
@@ -644,7 +610,7 @@ function TaskRow({
       </div>
       {open &&
         (last && !busy ? (
-          <RunCard run={last} plan={p} name="" onApprove={onApprove} onCancel={onCancel} onExpand={onExpand} />
+          <RunCard run={last} plan={p} name="" onApprove={onApprove} onCancel={onCancel} />
         ) : (
           <TaskSteps steps={p.nodes.map((n) => ({ node_id: n.id, title: n.title, status: "pending" }))} />
         ))}
@@ -664,7 +630,6 @@ function RunCard({
   doing,
   onApprove,
   onCancel,
-  onExpand,
 }: {
   run: ProjectRunRecord;
   plan: ProjectPlan | undefined;
@@ -672,7 +637,6 @@ function RunCard({
   doing?: Readonly<Record<string, string>> | undefined;
   onApprove: Decide;
   onCancel: (runId: string) => Promise<void>;
-  onExpand: (path: string) => void;
 }) {
   const live = !TERMINAL.has(run.status);
   const waiting = run.node_states.filter((n) => n.status === "waiting_approval");
@@ -706,7 +670,7 @@ function RunCard({
             {checked && " and checked"}
           </p>
           {files.map((a) => (
-            <ArtifactCard key={a} path={a} name={a.split(/[/\\]/).pop()} expanded onExpand={onExpand} />
+            <FileChip key={a} path={a} />
           ))}
         </div>
       )}

@@ -214,7 +214,9 @@ async def test_a_task_the_owner_made_runs_to_the_end_and_saves_the_report_once(
     assert done["status"] == "succeeded", done["error"]
     saved = next(a for a in done["artifacts"] if a.endswith(".txt"))
     note = await asyncio.to_thread((tmp_path / saved).read_text, "utf-8")
-    assert note.count("The sea rises and falls twice a day.") == 10, "research and review were both saved"
+    assert " ".join(note.split()).count("The sea rises and falls twice a day.") == 10, (
+        "research and review were both saved"
+    )
 
 
 class _Steps:

@@ -167,14 +167,13 @@ def test_thesis_needs_online_research() -> None:
     assert "needs online" in turn.say
 
 
-def test_only_formats_of_that_depth_are_offered_and_kept() -> None:
+def test_every_format_is_offered_and_several_can_be_named_at_once() -> None:
     turn = talk("schedule a task", "solar", "skip", "skip", "online", "brief", "no")
-    assert "PowerPoint" not in turn.options
-    refused = answer(turn.state or {}, "powerpoint", "sir")
-    assert refused.state is not None and refused.state["step"] == "saves"
-    part = answer(turn.state or {}, "word and powerpoint", "sir")
-    assert part.state is not None and part.state["draft"]["saves"] == ["docx"]
-    assert "left it out" in part.say
+    assert turn.options == ("Artifact", "Word", "PDF", "PowerPoint", "Excel", "Text file", "All of them")
+    some = answer(turn.state or {}, "word and powerpoint and pdf", "sir")
+    assert some.state is not None and some.state["draft"]["saves"] == ["docx", "pdf", "ppt"]
+    usual = answer(turn.state or {}, "the usual", "sir")
+    assert usual.state is not None and usual.state["draft"]["saves"] == ["artifact"]
 
 
 def test_yes_runs_a_task_that_has_no_schedule_and_only_activates_one_that_has() -> None:

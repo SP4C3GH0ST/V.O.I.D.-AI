@@ -15,8 +15,8 @@ function readWidth(key: string, initial: number, min: number, max: number): numb
   }
 }
 
-/** Drag the right edge of a side menu. Width is remembered for the next launch. */
-export function usePaneWidth(key: string, initial: number, min: number, max: number) {
+/** Drag the edge of a pane: its right one, or the left one of a pane on the right. The width is remembered. */
+export function usePaneWidth(key: string, initial: number, min: number, max: number, edge: "right" | "left" = "right") {
   const [width, setWidth] = useState(() => readWidth(key, initial, min, max));
 
   const onResizeStart = useCallback(
@@ -25,11 +25,15 @@ export function usePaneWidth(key: string, initial: number, min: number, max: num
       e.preventDefault();
       const origin = e.clientX;
       const start = width;
+      const sign = edge === "left" ? -1 : 1;
+      // Frames would swallow the pointer on its way.
+      document.body.classList.add("resizing");
       const move = (ev: PointerEvent) => {
-        setWidth(clamp(start + (ev.clientX - origin), min, max));
+        setWidth(clamp(start + sign * (ev.clientX - origin), min, max));
       };
       const up = (ev: PointerEvent) => {
-        const next = clamp(start + (ev.clientX - origin), min, max);
+        document.body.classList.remove("resizing");
+        const next = clamp(start + sign * (ev.clientX - origin), min, max);
         setWidth(next);
         try {
           localStorage.setItem(key, String(next));
@@ -42,7 +46,7 @@ export function usePaneWidth(key: string, initial: number, min: number, max: num
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", up);
     },
-    [key, max, min, width],
+    [edge, key, max, min, width],
   );
 
   return { width, onResizeStart };

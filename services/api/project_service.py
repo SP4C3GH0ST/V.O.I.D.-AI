@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -17,10 +18,7 @@ from uuid import UUID, uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.api.events import EventWriter
-from void.control.documents import write_document, write_spreadsheet
-from void.control.pptx import write_presentation
-from void.control.report_page import build as build_report_page
-from void.control.report_page import final_text
+from void.control.documents import new_file
 from void.domain.models import (
     EffectStatus,
     Event,
@@ -41,10 +39,12 @@ from void.runtime.base import (
     Delta,
     RuntimeError_,
     RuntimeUnavailable,
+    Stage,
     ToolFinished,
     ToolStarted,
     reading,
 )
+from void.studio import make
 
 log = logging.getLogger("void.projects")
 
@@ -62,23 +62,48 @@ DEPTH_PROFILE: dict[str, dict[str, Any]] = {
 ONLINE_TOOLS = {"web_search", "news_search", "read_article", "read_page"}
 
 
-def _sheet_rows(body: str) -> list[list[Any]]:
-    rows: list[list[Any]] = []
-    for raw in body.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        if line.startswith("#"):
-            rows.append([line.lstrip("#").strip()[:80], ""])
-            continue
-        if ":" in line and len(line) < 240:
-            left, right = line.split(":", 1)
-            rows.append([left.strip()[:80], right.strip()[:400]])
-        else:
-            rows.append([f"Point {len(rows) + 1}", line[:400]])
-        if len(rows) >= 80:
-            break
-    return rows or [["Report", body[:400]]]
+# Of the local models this one stays closest to its sources. The larger ones added figures and events of their own.
+_WRITER = "ollama/gemma4:12b"
+# What each step may take when it writes a whole document part by part.
+_DOCUMENT_TIMEOUT_S = {"brief": 480, "medium": 720, "deep": 1_080, "full": 1_440, "thesis": 2_400}
+_REPORT_TOPIC = re.compile(r"^Research (.+?)(?:\. Use (?:web|only)\b| from public web sources)", re.DOTALL)
+_GUIDELINES = re.compile(r"\n# Owner guidelines\n(.+)\Z", re.DOTALL)
+_FINAL_STEP = re.compile(r"^## review[ \t]*\n+", re.MULTILINE)
+_ANY_STEP = re.compile(r"^## (?:research|review)[ \t]*\n+", re.MULTILINE)
+_SAVED_AS = {
+    "save_note": "text",
+    "save_docx": "word",
+    "save_pdf": "pdf",
+    "save_sheet": "sheet",
+    "save_ppt": "deck",
+    "save_artifact": "page",
+    "write_report": "page",
+}
+
+
+def final_text(body: str) -> str:
+    """The reviewed report on its own. Earlier steps' notes would repeat the same content."""
+    found = list(_FINAL_STEP.finditer(body))
+    if found:
+        last = body[found[-1].end() :].strip()
+        if len(last) >= 80:
+            return last
+    return _ANY_STEP.sub("", body).strip()
+
+
+def report_request(nodes: list[ProjectNodeSpec]) -> str | None:
+    """What a "research, then write it up" task is asked to write. None for any other plan."""
+    by_id = {n.id: n for n in nodes}
+    first, second = by_id.get("research"), by_id.get("review")
+    if first is None or second is None or {first.kind, second.kind} != {NodeKind.AGENT}:
+        return None
+    _depth, _online, prompt = parse_task_marker(first.prompt)
+    topic = _REPORT_TOPIC.match(prompt)
+    if topic is None:
+        return None
+    wishes = _GUIDELINES.search(prompt)
+    asked = f"Write a report on {topic[1].strip()}."
+    return f"{asked}\n\nWhat I want from it: {wishes[1].strip()}" if wishes else asked
 
 
 class ProjectRunRejected(ValueError):
@@ -421,6 +446,7 @@ class ProjectService:
                     upstream_context=upstream,
                     # An attempt cut off by a restart did not fail, so it does not count.
                     prior_attempts=(cp.attempts - (cp.status is NodeStatus.RUNNING)) if cp else 0,
+                    request=report_request(plan.nodes),
                 )
                 if err is not None:
                     await self._finish_run(run_id, NodeStatus.FAILED, error=f"node {node.id}: {err}")
@@ -512,6 +538,7 @@ class ProjectService:
         node: ProjectNodeSpec,
         upstream_context: str,
         prior_attempts: int,
+        request: str | None = None,
     ) -> tuple[str, str | None, str | None]:
         """Execute one non-approval node with bounded retries and effect-ledger idempotency."""
         if node.kind in (NodeKind.ARTIFACT, NodeKind.NOTIFY):
@@ -526,25 +553,49 @@ class ProjectService:
         steps = int(profile["steps"]) if profile else 6
         tools = set() if online is False else ONLINE_TOOLS
         model = await self._pick_model(depth)
+        # A report is written part by part from pages that were read, when the runtime can do that.
+        compose = getattr(self._runtime, "compose", None) if request else None
+        writes = callable(compose) and node.id in ("research", "review")
+        if writes:
+            timeout_s = _DOCUMENT_TIMEOUT_S[depth or "deep"]
+            model = await self._pick_model(None, first=_WRITER)
         for attempt in range(prior_attempts + 1, max_attempts + 1):
             await self._set_node(run_id, node.id, NodeStatus.RUNNING, attempts=attempt)
             prompt = clean_prompt if not upstream_context else f"{clean_prompt}\n\n{upstream_context}"
             try:
                 out_chunks: list[str] = []
                 async with asyncio.timeout(timeout_s):
-                    stream = self._runtime.stream(
-                        session_ref=f"project-run-{run_id}-{node.id}",
-                        model=model,
-                        text=prompt,
-                        reasoning=True,
-                        allowed_tools=tools,
-                        extra_instruction=f"You are executing project step '{node.title}'.",
-                        max_steps=steps,
-                    )
+                    if writes and compose is not None:
+                        stream = compose(
+                            model=model,
+                            request=request,
+                            size=depth or "deep",
+                            online=online is not False,
+                            key=f"run-{run_id}",
+                            stage="research" if node.id == "research" else "write",
+                        )
+                    else:
+                        stream = self._runtime.stream(
+                            session_ref=f"project-run-{run_id}-{node.id}",
+                            model=model,
+                            text=prompt,
+                            reasoning=True,
+                            allowed_tools=tools,
+                            extra_instruction=f"You are executing project step '{node.title}'.",
+                            max_steps=steps,
+                        )
+                    stage: ToolStarted | None = None
                     async with reading(stream) as chunks:
                         async for chunk in chunks:
+                            if stage is not None and not isinstance(chunk, Delta):
+                                over = ToolFinished(stage.call_id, stage.tool, stage.label, True)
+                                await self._show_step(run_id, node.id, over)
+                                stage = None
                             if isinstance(chunk, Delta):
                                 out_chunks.append(chunk.text)
+                            elif isinstance(chunk, Stage) and writes:
+                                stage = ToolStarted(uuid4().hex, "write_part", chunk.label)
+                                await self._show_step(run_id, node.id, stage)
                             elif isinstance(chunk, ToolStarted | ToolFinished):
                                 await self._show_step(run_id, node.id, chunk)
                             elif isinstance(chunk, Completed):
@@ -582,10 +633,10 @@ class ProjectService:
 
         await self._writer.write(tx)
 
-    async def _pick_model(self, depth: str | None) -> str:
+    async def _pick_model(self, depth: str | None, first: str = "") -> str:
         """Use a stronger installed model for deeper research, and fall back to the default."""
         profile = DEPTH_PROFILE.get(depth or "")
-        candidates: list[str] = list(profile["models"]) if profile else []
+        candidates: list[str] = [*([first] if first else []), *(profile["models"] if profile else [])]
         candidates.append(self._default_model)
         allows = getattr(self._runtime, "allows", None)
         allowed = getattr(self._runtime, "_allowed", None)
@@ -643,7 +694,6 @@ class ProjectService:
             )
 
         if node.kind is NodeKind.ARTIFACT:
-            slug = re.sub(r"[^a-z0-9_-]+", "-", node.id.lower()).strip("-") or "artifact"
             title = (node.prompt or node.title).strip() or "Project report"
             body = upstream_context.strip()
             stub = body.lower() in {"approved by owner.", "approved by owner", "approved.", ""}
@@ -672,19 +722,30 @@ class ProjectService:
                         body = "\n\n".join(chunks)
             # Every format holds the finished report. The notes of the steps before it say the same again.
             body = final_text(body)
-            if not body.strip() or len(body.strip()) < 80:
-                body = (
-                    f"# {title}\n\n"
-                    "_No research content was available from earlier steps. "
-                    "Re-run the project after the research step succeeds._\n"
+            if not body.strip():
+                msg = "there is no report text to save: the steps before this one wrote nothing"
+                await self._set_node(run_id, node.id, NodeStatus.FAILED, error=msg)
+                return "", None, msg
+            name = await self._name_of(run_id)
+            try:
+                rel = await asyncio.to_thread(
+                    self._write_saved_file, run_id, name, node.effect_key or "write_report", title, body
                 )
-            elif not body.lstrip().startswith("#"):
-                body = f"# {title}\n\n{body}\n"
-            else:
-                body = f"{body.rstrip()}\n"
-            if (node.effect_key or "").startswith("save_"):
-                slug = await self._file_name(run_id) or slug
-            rel = self._write_saved_file(run_id, slug, node.effect_key or "write_report", title, body)
+            except Exception as e:
+                log.exception("could not save %s", node.effect_key)
+                msg = f"the file could not be made: {str(e)[:200] or type(e).__name__}"
+                async with self._writer.sm.begin() as s:
+                    await project_repo.record_effect(
+                        s,
+                        run_id=run_id,
+                        node_id=node.id,
+                        idempotency_key=idem_key,
+                        effect_kind="artifact",
+                        status=EffectStatus.FAILED,
+                        summary=msg,
+                    )
+                await self._set_node(run_id, node.id, NodeStatus.FAILED, error=msg)
+                return "", None, msg
             summary = f"Wrote artifact {rel} ({len(body)} chars)"
             async with self._writer.sm.begin() as s:
                 await project_repo.record_effect(
@@ -716,39 +777,21 @@ class ProjectService:
         await self._set_node(run_id, node.id, NodeStatus.SUCCEEDED, attempts=1, output_text=summary)
         return summary, None, None
 
-    async def _file_name(self, run_id: UUID) -> str:
-        """What the owner's folder shows for a task: its name, such as "solar-policy-task"."""
+    async def _name_of(self, run_id: UUID) -> str:
         async with self._writer.sm() as s:
-            name = await project_repo.name_of_run(s, run_id)
-        return re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")[:60].strip("-")
+            return await project_repo.name_of_run(s, run_id) or "Report"
 
-    def _write_saved_file(self, run_id: UUID, slug: str, effect_key: str, title: str, body: str) -> str:
-        """Write the chosen save format into the workspace and return the relative path."""
-        kind = {
-            "save_note": ".txt",
-            "save_docx": ".docx",
-            "save_sheet": ".xlsx",
-            "save_ppt": ".pptx",
-            "save_artifact": ".html",
-            "write_report": ".md",
-        }.get(effect_key, ".md")
-        rel = f"projects/{slug}-{str(run_id)[:8]}{kind}"
-        dest = self._workspace_dir / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if kind == ".txt":
-            dest.write_text(body, encoding="utf-8")
-        elif kind == ".docx":
-            write_document(dest, title[:120], body)
-        elif kind == ".xlsx":
-            rows = _sheet_rows(body)
-            write_spreadsheet(dest, "Report", ["Item", "Detail"], rows)
-        elif kind == ".pptx":
-            write_presentation(dest, title[:120], body)
-        elif kind == ".html":
-            dest.write_text(build_report_page(title, body), encoding="utf-8")
-        else:
-            dest.write_text(body, encoding="utf-8")
-        return rel
+    def _write_saved_file(self, run_id: UUID, name: str, effect_key: str, title: str, body: str) -> str:
+        """Make the file in the format the task asks for, in the task's own folder, and return its path."""
+        kind = _SAVED_AS.get(effect_key, "page")
+        kept = make.recall(self._workspace_dir, f"run-{run_id}")
+        story = kept[0] if kept is not None else make.from_text(title, body, name)
+        folder = re.sub(r"\s+", " ", re.sub(r"[^\w \-]", " ", name)).strip()[:60].strip() or "Report"
+        called = f"{story.title[:64].strip()} {datetime.now():%Y-%m-%d}"
+        dest = new_file(self._workspace_dir, f"projects/{folder}", called, make.FORMATS[kind][0])
+        if not make.write(dest, kind, story):
+            raise RuntimeError("it did not open again after it was saved")
+        return dest.relative_to(self._workspace_dir).as_posix()
 
     async def _set_node(
         self,

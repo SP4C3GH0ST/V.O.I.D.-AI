@@ -8,6 +8,8 @@ import pytest
 
 from void.domain.models import NodeKind, ProjectEdgeSpec, ProjectNodeSpec
 from void.projects.dag import (
+    DEPTHS,
+    SAVES,
     ProjectPlanError,
     demo_report_plan,
     next_weekly_run,
@@ -84,8 +86,8 @@ def test_task_plan_depth_saves_and_offline_thesis() -> None:
     validate_dag(nodes, edges)
     with pytest.raises(ProjectPlanError, match="thesis"):
         task_plan("solar policy", online=False, depth="thesis")
-    with pytest.raises(ProjectPlanError, match="not available"):
-        task_plan("solar policy", online=True, depth="brief", saves=["artifact"])
+    with pytest.raises(ProjectPlanError, match="unknown save format"):
+        task_plan("solar policy", online=True, depth="brief", saves=["stone tablet"])
 
 
 def test_next_weekly_run_handles_dst_and_invalid_timezone() -> None:
@@ -99,9 +101,11 @@ def test_next_weekly_run_handles_dst_and_invalid_timezone() -> None:
         next_weekly_run(timezone="Not/A_Zone", weekday=0, hour=9, minute=0)
 
 
-def test_a_full_report_offers_every_format_and_builds_a_page() -> None:
-    every = ["artifact", "note", "docx", "sheet", "ppt"]
-    _name, _desc, nodes, _edges = task_plan("solar policy", depth="full", saves=every)
-    effects = {n.id: n.effect_key for n in nodes}
-    assert effects["write_artifact"] == "save_artifact"
-    assert {"write_note", "write_docx", "write_sheet", "write_ppt"} <= set(effects)
+@pytest.mark.parametrize("depth", DEPTHS)
+def test_every_depth_saves_in_every_format(depth: str) -> None:
+    _name, _desc, nodes, _edges = task_plan("solar policy", depth=depth, saves=list(SAVES))
+    effects = {n.id: n.effect_key for n in nodes if (n.effect_key or "").startswith("save_")}
+    assert effects["write_artifact"] == "save_artifact" and effects["write_pdf"] == "save_pdf"
+    assert len(effects) == len(SAVES)
+    nodes = task_plan("solar policy", depth=depth)[2]
+    assert [n.effect_key for n in nodes if n.kind is NodeKind.ARTIFACT] == ["save_artifact"]

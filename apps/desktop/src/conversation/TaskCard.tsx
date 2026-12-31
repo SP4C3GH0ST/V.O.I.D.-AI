@@ -1,7 +1,9 @@
-import type { ProjectPlan, ProjectRunRecord, ProjectSchedule, VoidEvent } from "@void/contracts";
+import type { ProjectPlan, VoidEvent } from "@void/contracts";
 import { CalendarClock, Check, Circle, ListChecks, LoaderCircle, Play, RotateCw, Square, TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TaskRef } from "../chat";
+import { overview, reloadOverview } from "../overview";
+import { useStore } from "../store";
 import { FileChip } from "./FileChip";
 
 const LIVE = new Set(["queued", "running", "waiting_approval"]);
@@ -69,60 +71,35 @@ interface Props {
 
 /** A task that was set up in this chat: every step as it happens, its files, and one button to stop or repeat it. */
 export function TaskCard({ task, subscribe, onOpenTasks }: Props) {
-  const [plan, setPlan] = useState<ProjectPlan | null>(null);
-  const [run, setRun] = useState<ProjectRunRecord | null>(null);
-  const [next, setNext] = useState<ProjectSchedule | null>(null);
+  const all = useStore(overview);
+  const plan = all.projects.find((p) => p.id === task.projectId) ?? null;
+  const run = all.runs
+    .filter((r) => r.project_id === task.projectId)
+    .reduce<(typeof all.runs)[number] | null>((best, r) => (!best || r.created_at > best.created_at ? r : best), null);
+  const next =
+    all.schedules.filter((s) => s.project_id === task.projectId && s.enabled).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at))[0] ?? null;
+  const gone = all.loaded && (!plan || plan.status === "archived");
   const [doing, setDoing] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [gone, setGone] = useState(false);
   const shownRun = useRef<string | null>(null);
+  shownRun.current = run?.id ?? null;
 
-  const load = useCallback(async () => {
-    const [plans, runs, schedules] = await Promise.all([
-      window.void.listProjects(),
-      window.void.listProjectRuns(task.projectId),
-      window.void.listProjectSchedules(task.projectId),
-    ]);
-    if (plans.ok) {
-      const found = plans.value.find((p) => p.id === task.projectId) ?? null;
-      setPlan(found);
-      setGone(!found || found.status === "archived");
-    }
-    if (runs.ok) {
-      const latest = runs.value.reduce<ProjectRunRecord | null>((best, r) => (!best || r.created_at > best.created_at ? r : best), null);
-      shownRun.current = latest?.id ?? null;
-      setRun(latest);
-    }
-    if (schedules.ok) {
-      const on = schedules.value.filter((s) => s.enabled).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
-      setNext(on[0] ?? null);
-    }
-  }, [task.projectId]);
-
-  useEffect(() => {
-    void load();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const off = subscribe((e) => {
-      if (!e.type.startsWith("project.")) return;
-      const step = stepLine(e);
-      if (step?.run === shownRun.current && step) setDoing((d) => ({ ...d, [step.node]: step.line }));
-      if (e.type === "project.step") return;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => void load(), 120);
-    });
-    return () => {
-      off();
-      if (timer) clearTimeout(timer);
-    };
-  }, [load, subscribe]);
+  useEffect(
+    () =>
+      subscribe((e) => {
+        const step = stepLine(e);
+        if (step && step.run === shownRun.current) setDoing((d) => ({ ...d, [step.node]: step.line }));
+      }),
+    [subscribe],
+  );
 
   const act = async (what: () => Promise<{ ok: true } | { ok: false; error: string }>) => {
     setBusy(true);
     setError(null);
     const r = await what();
     if (!r.ok) setError(r.error);
-    await load();
+    await reloadOverview();
     setBusy(false);
   };
 

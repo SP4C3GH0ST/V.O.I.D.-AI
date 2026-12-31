@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from void.memory import looks_like_secret
-from void.projects.dag import DEPTHS, SAVE_FOR_DEPTH, default_saves
+from void.projects.dag import DEPTHS, SAVES
 
 KIND = "task"
 TOPIC_CHARS = 120
@@ -28,11 +28,12 @@ DEPTH_LABEL = {
     "thesis": "Thesis",
 }
 SAVE_LABEL = {
-    "note": "Notepad",
+    "artifact": "Artifact",
     "docx": "Word",
-    "sheet": "Spreadsheet",
+    "pdf": "PDF",
     "ppt": "PowerPoint",
-    "artifact": "Report page",
+    "sheet": "Excel",
+    "note": "Text file",
 }
 # After this many answers in a row that fit no choice, the owner is let go rather than trapped.
 MAX_MISSES = 3
@@ -127,6 +128,7 @@ _DEPTH_WORDS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 _SAVE_WORDS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("artifact", re.compile(r"\b(artifacts?|report\s+page|web\s*page|html|page)\b", re.I)),
+    ("pdf", re.compile(r"\bpdfs?\b", re.I)),
     ("note", re.compile(r"\b(note\s*pad|notes?|text(?:\s+file)?|txt)\b", re.I)),
     ("docx", re.compile(r"\b(word|docx?|document)\b", re.I)),
     ("sheet", re.compile(r"\b(spread\s*sheets?|excel|xlsx|sheets?)\b", re.I)),
@@ -433,7 +435,7 @@ def summary(draft: Draft) -> str:
         if draft.days
         else "not on a schedule"
     )
-    saved = join([SAVE_LABEL[s] for s in (draft.saves or default_saves(depth))])
+    saved = join([SAVE_LABEL[s] for s in (draft.saves or SAVES[:1])])
     named = f" named “{draft.name}”" if draft.name else ""
     where = "online research" if draft.online is not False else "offline"
     return f"{draft.topic}{named}: {DEPTH_LABEL[depth]}, {where}, {when}, saved as {saved}"
@@ -474,14 +476,12 @@ def _ask(draft: Draft, address: str, *, lead: str = "", misses: int = 0, asked: 
         text = f"At what time {days_text(draft.days or [])}?"
         options = ("09:00", "12:00", "18:00")
     elif step == "saves":
-        depth = draft.depth or "medium"
-        allowed = [SAVE_LABEL[s] for s in SAVE_FOR_DEPTH[depth]]
-        usual = join([SAVE_LABEL[s] for s in default_saves(depth)])
+        allowed = [SAVE_LABEL[s] for s in SAVES]
         text = (
-            f"{join(allowed, 'or')} are available at this depth. Name one or more, or say the usual, "
-            f"which is {usual}. How should I save it{sir}?"
+            f"How should I save it{sir}? {join(allowed, 'or')}. Name one or more. "
+            "If you are not sure, take the artifact: it opens right here."
         )
-        options = ("The usual", *allowed, "All of them") if len(allowed) > 1 else ("The usual", *allowed)
+        options = (*allowed, "All of them")
     else:
         text = (
             f"So: {summary(draft)}. Activate and run, only activate, change something, or cancel. "
@@ -621,7 +621,7 @@ def answer(state: dict[str, Any], text: str, address: str = "") -> Turn:
         draft.days = [] if draft.days is None else draft.days
         if draft.days and draft.hour is None:
             draft.hour = 9
-        draft.saves = draft.saves or default_saves(draft.depth)
+        draft.saves = draft.saves or list(SAVES[:1])
         return _ask(draft, address)
     turn = _STEP[step if step in _STEP else "topic"](draft, said, address)
     if turn is not None:
@@ -732,23 +732,16 @@ def _on_time(draft: Draft, said: str, address: str) -> Turn | None:
 
 
 def _on_saves(draft: Draft, said: str, address: str) -> Turn | None:
-    depth = draft.depth or "medium"
-    allowed = SAVE_FOR_DEPTH[depth]
     asked = parse_saves(said)
     if not asked:
         if _ALL.search(said):
-            asked = list(allowed)
+            asked = list(SAVES)
         elif _USUAL.search(said) or _SKIP.match(said) or _YES.match(said):
-            asked = default_saves(depth)
+            asked = list(SAVES[:1])
         else:
             return None
-    kept = [s for s in allowed if s in asked]
-    refused = [SAVE_LABEL[s] for s in asked if s not in allowed]
-    if not kept:
-        return _ask(draft, address, lead=f"{join(refused)} is not available at {DEPTH_LABEL[depth]} depth.")
-    draft.saves = kept
-    lead = f"{join(refused)} needs more depth, so I left it out." if refused else ""
-    return _ask(draft, address, lead=lead)
+    draft.saves = [s for s in SAVES if s in asked]
+    return _ask(draft, address)
 
 
 def _on_confirm(draft: Draft, said: str, address: str) -> Turn | None:
@@ -791,7 +784,6 @@ def _new_choice(draft: Draft, said: str) -> bool:
     changed = False
     if picked.depth is not None and picked.depth != draft.depth:
         draft.depth = picked.depth
-        draft.saves = [s for s in draft.saves or [] if s in SAVE_FOR_DEPTH[picked.depth]] or None
         changed = True
     if picked.online is not None and picked.online != draft.online:
         draft.online = picked.online

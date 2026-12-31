@@ -1,9 +1,8 @@
-"""Detect when the owner asked for a real file, and build a safe default if the model stalls."""
+"""Detect when the owner asked for a real file, and mend what speech recognition often mishears."""
 
 from __future__ import annotations
 
 import re
-from typing import Any
 
 from void.personal.profile import names_own_app
 
@@ -33,16 +32,6 @@ _RUN = re.compile(
     r"(run|execute)\b)",
     re.IGNORECASE,
 )
-# "16 rows and 5 columns" / "5 columns into 5 rows" / "5x5"
-_ROWS_COLS = re.compile(
-    r"(?P<rows>\d+)\s*rows?\s*(?:and|by|x|,|/|into)?\s*(?P<cols>\d+)\s*(?:columns?|cols?)?",
-    re.IGNORECASE,
-)
-_COLS_ROWS = re.compile(
-    r"(?P<cols>\d+)\s*(?:columns?|cols?)\s*(?:and|by|x|,|/|into)?\s*(?P<rows>\d+)\s*rows?",
-    re.IGNORECASE,
-)
-_BARE = re.compile(r"(?P<a>\d+)\s*[xby/]\s*(?P<b>\d+)", re.IGNORECASE)
 _FILE_TOOLS = frozenset({"create_spreadsheet", "create_document", "create_note"})
 
 
@@ -90,94 +79,6 @@ def requested_file_tool(owner_text: str) -> str | None:
     return tools[0] if tools else None
 
 
-def sheet_shape(owner_text: str) -> tuple[int, int]:
-    """(rows including header, cols). Defaults to 6x5 when unspecified."""
-    if m := _ROWS_COLS.search(owner_text):
-        rows, cols = int(m.group("rows")), int(m.group("cols"))
-    elif m := _COLS_ROWS.search(owner_text):
-        rows, cols = int(m.group("rows")), int(m.group("cols"))
-    elif m := _BARE.search(owner_text):
-        a, b = int(m.group("a")), int(m.group("b"))
-        rows, cols = (a, b) if a >= b else (b, a)
-    else:
-        rows, cols = 6, 5
-    return max(2, min(rows, 80)), max(1, min(cols, 20))
-
-
-def default_spreadsheet_args(owner_text: str) -> dict[str, Any]:
-    """A filled sheet so the chat always gets a real artifact when the model refuses to call the tool."""
-    rows_n, cols = sheet_shape(owner_text)
-    data_rows = max(1, rows_n - 1)
-    compare = bool(re.search(r"\b(f1|formula\s*1|motogp|compare|versus|\bvs\.?\b)\b", owner_text, re.I))
-    if compare:
-        headers = ["Dimension", "Formula 1", "MotoGP", "Notes", "Source"][:cols]
-        while len(headers) < cols:
-            headers.append(f"Column {len(headers) + 1}")
-        samples = [
-            ["Vehicle", "Open-wheel car", "Motorcycle", "Four wheels vs two", ""],
-            ["Typical top speed", "~350 km/h", "~350 km/h", "Circuit dependent", ""],
-            ["Race length", "~305 km / ~2 h", "~40-45 min", "Different formats", ""],
-            ["Tyres", "Slicks (Pirelli)", "Slicks (Michelin)", "Supplier differs", ""],
-            ["Championship", "FIA Formula One", "FIM MotoGP", "Separate governing bodies", ""],
-        ]
-        filename = "F1 vs MotoGP comparison"
-    else:
-        headers = [f"Column {i}" for i in range(1, cols + 1)]
-        if cols >= 5:
-            headers = ["Project", "Location", "Capacity MW", "Annual MU", "Status"][:cols]
-            while len(headers) < cols:
-                headers.append(f"Column {len(headers) + 1}")
-        samples = [
-            ["Jalaun Solar", "Jalaun", "50", "85", "Operational"],
-            ["Mirzapur Solar", "Dadar Kalan", "75", "190", "Operational"],
-            ["Sonbhadra Captive", "Sonbhadra", "20", "40", "Under construction"],
-            ["Lucknow Rooftop", "Lucknow", "5", "10", "Planned"],
-            ["Hathras Storage", "Hathras", "500 MWh", "—", "Commissioned"],
-        ]
-        filename = "UP solar overview"
-    body: list[list[str]] = []
-    for i in range(data_rows):
-        if i < len(samples):
-            row = (samples[i] + [""] * cols)[:cols]
-        else:
-            row = [f"Item {i + 1}"] + [str((i + 1) * (j + 1)) for j in range(cols - 1)]
-        body.append(row)
-    return {
-        "filename": filename,
-        "headers": headers,
-        "rows": body,
-    }
-
-
-def default_document_args(owner_text: str) -> dict[str, Any]:
-    compare = bool(re.search(r"\b(f1|formula\s*1|motogp|compare|versus|\bvs\.?\b)\b", owner_text, re.I))
-    if compare:
-        return {
-            "filename": "F1 vs MotoGP research brief",
-            "title": "Formula 1 vs MotoGP — research brief",
-            "body": (
-                "## Overview\n\n"
-                "Formula 1 and MotoGP are the premier world championships for open-wheel cars and "
-                "motorcycles respectively. This brief summarises how they compare across machine, "
-                "format, calendar, and culture.\n\n"
-                "## Workflow delivered\n\n"
-                "1. Agentic research proposed (researcher / writer / reviewer)\n"
-                "2. Web and news lookups on both series\n"
-                "3. Comparison spreadsheet with dimensions side by side\n"
-                "4. This Word brief with findings and downloadable workspace paths\n\n"
-                f"## Owner request\n\n{owner_text.strip()[:1_500]}\n\n"
-                "## Next steps\n\n"
-                "Open the spreadsheet and this document from the Artifacts rail (Open / Folder / "
-                "Download link). Replace placeholder cells with figures from the tool search results."
-            ),
-        }
-    return {
-        "filename": "Note",
-        "title": "Note",
-        "body": f"Prepared for your request:\n\n{owner_text.strip()[:2_000]}",
-    }
-
-
 def wants_page(owner_text: str) -> bool:
     """True when the owner asked to see a webpage / website rendered."""
     return bool(
@@ -200,34 +101,6 @@ def wants_run(owner_text: str) -> bool:
     if re.search(r"\b(create|make|write|build).{0,48}\b(and\s+)?(run|execute)\b", owner_text, re.I):
         return True
     return bool(_RUN.search(owner_text) and (_CODE.search(owner_text) or _IN_CHAT.search(owner_text)))
-
-
-def default_note_args(owner_text: str) -> dict[str, Any]:
-    if _PAGE.search(owner_text):
-        from void.runtime.page_design import designed_page
-
-        return {"filename": "index.html", "text": designed_page(owner_text, owner_text)}
-    if _CODE.search(owner_text):
-        return {
-            "filename": "hello.py",
-            "text": (
-                '"""Basic working Python example — runs as-is."""\n\n'
-                "def main() -> None:\n"
-                '    print("Hello from VOID")\n'
-                '    print("2 + 2 =", 2 + 2)\n\n'
-                'if __name__ == "__main__":\n'
-                "    main()\n"
-            ),
-        }
-    return {"filename": "note", "text": owner_text.strip()[:8_000] or "Note"}
-
-
-def default_args(tool: str, owner_text: str) -> dict[str, Any]:
-    if tool == "create_spreadsheet":
-        return default_spreadsheet_args(owner_text)
-    if tool == "create_document":
-        return default_document_args(owner_text)
-    return default_note_args(owner_text)
 
 
 def is_file_tool(name: str) -> bool:

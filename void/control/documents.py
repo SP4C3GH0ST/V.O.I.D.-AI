@@ -15,11 +15,10 @@ import time
 from pathlib import Path
 
 from docx import Document
-from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill
-from openpyxl.utils import get_column_letter
+from openpyxl import load_workbook
 
 from void.control.windows import launch_notepad, list_visible_windows
+from void.studio import sheet
 
 if sys.platform == "win32":
     import winreg
@@ -35,7 +34,13 @@ OPENABLE = frozenset(
         ".md",
         ".csv",
         ".json",
+        ".pdf",
         ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".gif",
+        ".svg",
         ".py",
         ".js",
         ".ts",
@@ -68,11 +73,6 @@ PREVIEW_TEXT = frozenset(
     }
 )
 PREVIEW_MAX_CHARS = 120_000
-SAFE_FUNCTIONS = frozenset(
-    {"SUM", "AVERAGE", "MIN", "MAX", "COUNT", "COUNTA", "ROUND", "IF", "SUMIF", "COUNTIF", "ABS", "MEDIAN"}
-)
-_FORMULA_CHARS = re.compile(r"=[A-Za-z0-9_$:,.()+\-*/%<>=& \"]+")
-_NUMBER = re.compile(r"-?(0|[1-9]\d{0,14})(\.\d+)?")
 _RESERVED = re.compile(r"(?i)(con|prn|aux|nul|com\d|lpt\d)")
 
 
@@ -81,7 +81,7 @@ def new_file(workspace: Path, folder: str, name: str, suffix: str) -> Path:
     stem = re.split(r"[\\/]", name)[-1]
     if stem.lower().endswith(suffix):
         stem = stem[: -len(suffix)]
-    stem = re.sub(r"[^\w \-]", "", stem).strip()[:80] or "untitled"
+    stem = re.sub(r"\s+", " ", re.sub(r"[^\w \-]", "", stem)).strip()[:80].strip() or "untitled"
     if _RESERVED.fullmatch(stem):
         stem = f"{stem} file"
     parent = workspace / folder
@@ -94,94 +94,15 @@ def new_file(workspace: Path, folder: str, name: str, suffix: str) -> Path:
     return path
 
 
-def is_safe_formula(value: str) -> bool:
-    if not _FORMULA_CHARS.fullmatch(value):
-        return False
-    return all(f.upper() in SAFE_FUNCTIONS for f in re.findall(r"([A-Za-z_][A-Za-z0-9_.]*)\s*\(", value))
-
-
-_MONEY = re.compile(r"(-?)([$\u20ac\u00a3\u20b9])\s?((?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?)")
-
-
-def _money(value: Cell) -> tuple[float, str] | None:
-    """ "$1,200" as a real number plus its display format. As text, Excel would total it as zero."""
-    if isinstance(value, str) and (m := _MONEY.fullmatch(value.strip())):
-        amount = float(m[3].replace(",", ""))
-        return (-amount if m[1] else amount), f'"{m[2]}"#,##0.00'
-    return None
-
-
-def _typed(value: Cell) -> Cell:
-    """Models often send numbers as text; store them as numbers so sums work. Leading zeros stay text."""
-    if isinstance(value, str) and _NUMBER.fullmatch(value.strip()):
-        number = float(value)
-        return int(number) if number.is_integer() and "." not in value else number
-    return value
-
-
 def write_spreadsheet(path: Path, sheet_name: str, headers: list[str], rows: list[list[Cell]]) -> bool:
-    book = Workbook()
-    sheet = book.active
-    sheet.title = re.sub(r"[\[\]:*?/\\]", "", sheet_name)[:31] or "Sheet1"
-    table: list[list[Cell]] = [list(headers), *rows]
-    formats: dict[int, str] = {}
-    for r, row in enumerate(table, start=1):
-        for c, value in enumerate(row, start=1):
-            cell = sheet.cell(row=r, column=c)
-            money = _money(value) if r > 1 else None
-            if money is not None:
-                cell.value, cell.number_format = money
-                formats[c] = money[1]
-            else:
-                cell.value = _typed(value) if r > 1 else value
-            if isinstance(value, str) and value.startswith("=") and not is_safe_formula(value):
-                cell.data_type = "s"  # keep it visible as text; it never runs
-    for column, number_format in formats.items():
-        for r in range(2, len(table) + 1):
-            if sheet.cell(row=r, column=column).data_type == "f":
-                sheet.cell(row=r, column=column).number_format = number_format
-    for c in range(1, len(headers) + 1):
-        head = sheet.cell(row=1, column=c)
-        head.font = Font(bold=True, color="FFFFFF")
-        head.fill = PatternFill("solid", fgColor="1F4E78")
-        widest = max(len(str(sheet.cell(row=r, column=c).value or "")) for r in range(1, len(rows) + 2))
-        sheet.column_dimensions[get_column_letter(c)].width = min(60, max(10, widest + 3))
-    sheet.freeze_panes = "A2"
-    book.save(path)
+    """One table from A1 on, with a chart beside it when its figures can be compared."""
+    path.write_bytes(sheet.table(sheet_name, list(headers), [list(r) for r in rows]))
     check = load_workbook(path)
     try:
-        ws = check.active
-        return ws.max_row == len(rows) + 1 and [c.value for c in ws[1]][: len(headers)] == list(headers)
+        ws = check.worksheets[0]
+        return ws.max_row >= len(rows) + 1 and [c.value for c in ws[1]][: len(headers)] == list(headers)
     finally:
         check.close()
-
-
-_BOLD = re.compile(r"\*\*(.+?)\*\*")
-
-
-def write_document(path: Path, title: str, body: str) -> bool:
-    """`body` is simple Markdown: headings, bullets, numbered lists, bold and paragraphs."""
-    doc = Document()
-    doc.add_heading(title, level=0)
-    for raw in body.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        if m := re.match(r"(#{1,4})\s+(.*)", line):
-            doc.add_heading(m[2], level=len(m[1]))
-            continue
-        style = None
-        if m := re.match(r"[-*]\s+(.*)", line):
-            style, line = "List Bullet", m[1]
-        elif m := re.match(r"\d+[.)]\s+(.*)", line):
-            style, line = "List Number", m[1]
-        paragraph = doc.add_paragraph(style=style)
-        for i, part in enumerate(_BOLD.split(line)):
-            if part:
-                paragraph.add_run(part).bold = i % 2 == 1
-    doc.save(str(path))
-    reopened = Document(str(path))
-    return bool(reopened.paragraphs) and reopened.paragraphs[0].text == title
 
 
 _APPS = {".xlsx": "excel.exe", ".docx": "winword.exe", ".pptx": "powerpnt.exe"}
@@ -214,7 +135,7 @@ def open_file(workspace: Path, path: Path, timeout_s: float = 20.0) -> bool:
     # Code stays with the OS default association — Notepad only for plain notes.
     if suffix in {".txt", ".md", ".csv", ".json"}:
         launch_notepad(target)
-    elif suffix in {".py", ".js", ".ts", ".html", ".css"}:
+    elif suffix not in _APPS:
         os.startfile(target)  # noqa: S606
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
@@ -378,10 +299,10 @@ def _preview_pptx(path: Path) -> str:
 def _preview_xlsx(path: Path) -> str:
     book = load_workbook(path, data_only=False, read_only=True)
     chunks: list[str] = []
-    for sheet in book.worksheets[:6]:
-        chunks.append(f"## {sheet.title}")
+    for page in book.worksheets[:6]:
+        chunks.append(f"## {page.title}")
         rows: list[str] = []
-        for i, row in enumerate(sheet.iter_rows(values_only=True)):
+        for i, row in enumerate(page.iter_rows(values_only=True)):
             if i >= 80:
                 rows.append("… (more rows)")
                 break

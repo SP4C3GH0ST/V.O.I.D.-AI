@@ -28,10 +28,10 @@ test("owner creates, activates and runs a task from the Tasks screen, and it sto
   await page.getByLabel("Project topic").fill("solar policy");
   await page.getByRole("radio", { name: "Full report" }).click();
   const formats = page.getByRole("group", { name: "Save options" });
-  for (const name of ["Artifact", "Notepad", "Save as DOCX", "Spreadsheet", "PPT"]) {
+  for (const name of ["Artifact", "Word", "PDF", "PowerPoint", "Excel", "Text file"]) {
     await expect(formats.getByRole("button", { name })).toBeVisible();
   }
-  await formats.getByRole("button", { name: "Notepad" }).click();
+  await formats.getByRole("button", { name: "Text file" }).click();
   await shot(page, "new-task-full");
   await page.getByRole("button", { name: "Activate", exact: true }).click();
   await expect(page.getByText("Solar policy task").first()).toBeVisible();
@@ -45,10 +45,12 @@ test("owner creates, activates and runs a task from the Tasks screen, and it sto
   await expect(page.getByRole("region", { name: "Live now" })).toHaveCount(0);
   await expect(task.getByRole("button", { name: "Run Solar policy task" })).toHaveText("Run again");
   await expect(task.getByText("2 files saved and checked")).toBeVisible();
-  await page.locator(".artifact-card", { hasText: /solar-policy-task-\w{8}\.html/ }).getByRole("button", { name: "Expand" }).click();
-  await expect(page.frameLocator(".artifact-modal iframe").getByRole("heading", { level: 1 })).toContainText("report");
+  await task.getByRole("button", { name: /^Show Solar policy report .*\.html$/ }).click();
+  const pane = page.getByRole("complementary", { name: "Artifact" });
+  await expect(page.frameLocator(".artifact-stage iframe").getByRole("heading", { level: 1 })).toContainText(/solar policy/i);
   await shot(page, "report-page");
-  await page.getByRole("button", { name: "Close preview" }).click();
+  await pane.getByRole("button", { name: "Close the artifact" }).click();
+  await expect(pane).toHaveCount(0);
 
   // A weekly schedule shows when it runs next, and can be turned off.
   await page.getByRole("button", { name: "Schedule weekly Solar policy task" }).click();

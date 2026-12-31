@@ -194,20 +194,15 @@ def demo_report_plan(topic: str) -> tuple[str, str, list[ProjectNodeSpec], list[
 
 
 DEPTHS = ("brief", "medium", "deep", "full", "thesis")
-SAVES = ("note", "docx", "sheet", "ppt", "artifact")
-SAVE_FOR_DEPTH: dict[str, tuple[str, ...]] = {
-    "brief": ("note", "docx"),
-    "medium": ("note", "docx", "sheet"),
-    "deep": ("note", "docx", "sheet", "ppt"),
-    "full": ("artifact", "note", "docx", "sheet", "ppt"),
-    "thesis": ("artifact", "note", "docx", "sheet", "ppt"),
-}
+SAVES = ("artifact", "docx", "pdf", "ppt", "sheet", "note")
+"""Every format, at every depth. The first one is what a task saves when nobody chooses."""
 _SAVE_NODE = {
-    "note": ("write_note", "Save a Notepad file", "save_note"),
-    "docx": ("write_docx", "Save a Word document", "save_docx"),
-    "sheet": ("write_sheet", "Save a spreadsheet", "save_sheet"),
-    "ppt": ("write_ppt", "Save a slide deck", "save_ppt"),
-    "artifact": ("write_artifact", "Build the report page", "save_artifact"),
+    "artifact": ("write_artifact", "Make the artifact", "save_artifact"),
+    "docx": ("write_docx", "Make the Word document", "save_docx"),
+    "pdf": ("write_pdf", "Make the PDF", "save_pdf"),
+    "ppt": ("write_ppt", "Make the slides", "save_ppt"),
+    "sheet": ("write_sheet", "Make the workbook", "save_sheet"),
+    "note": ("write_note", "Make the text file", "save_note"),
 }
 _DEPTH_RESEARCH = {
     "brief": "Write a short brief of about 250 words with the main facts.",
@@ -239,12 +234,6 @@ def owner_made(nodes: list[ProjectNodeSpec]) -> bool:
     return any(parse_task_marker(node.prompt)[0] is not None for node in nodes)
 
 
-def default_saves(depth: str) -> list[str]:
-    if depth in {"brief", "medium", "deep"}:
-        return ["note", "docx"]
-    return ["artifact"]
-
-
 def task_plan(
     topic: str,
     *,
@@ -260,18 +249,9 @@ def task_plan(
         raise ProjectPlanError("depth must be brief, medium, deep, full, or thesis")
     if depth == "thesis" and not online:
         raise ProjectPlanError("thesis depth needs online research")
-    chosen = list(saves) if saves else default_saves(depth)
-    allowed = SAVE_FOR_DEPTH[depth]
-    picked: list[str] = []
-    for item in chosen:
-        if item not in SAVES:
-            raise ProjectPlanError(f"unknown save format {item!r}")
-        if item not in allowed:
-            raise ProjectPlanError(f"{item} is not available at {depth} depth")
-        if item not in picked:
-            picked.append(item)
-    if not picked:
-        picked = default_saves(depth)
+    picked = list(dict.fromkeys(saves or SAVES[:1]))
+    if unknown := [item for item in picked if item not in SAVES]:
+        raise ProjectPlanError(f"unknown save format {unknown[0]!r}")
 
     title = f"{clean[0].upper()}{clean[1:]} task"
     mode = "online research" if online else "offline research"
@@ -314,7 +294,7 @@ def task_plan(
                 id=node_id,
                 kind=NodeKind.ARTIFACT,
                 title=node_title,
-                prompt=f"{clean} report",
+                prompt=f"{clean[0].upper()}{clean[1:]} report",
                 max_retries=0,
                 effect_key=effect,
             )

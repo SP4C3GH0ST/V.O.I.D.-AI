@@ -97,16 +97,33 @@ def _schedule(row: ProjectScheduleRow) -> ProjectSchedule:
 
 
 async def _hydrate_run(s: AsyncSession, row: ProjectRunRow) -> ProjectRunRecord:
-    cp_rows = await s.scalars(
-        select(ProjectCheckpointRow)
-        .where(ProjectCheckpointRow.project_run_id == row.id)
-        .order_by(ProjectCheckpointRow.node_id)
-    )
-    eff_rows = await s.scalars(
-        select(EffectLedgerRow)
-        .where(EffectLedgerRow.project_run_id == row.id)
-        .order_by(EffectLedgerRow.created_at)
-    )
+    return (await _hydrate_runs(s, [row]))[0]
+
+
+async def _hydrate_runs(s: AsyncSession, rows: list[ProjectRunRow]) -> list[ProjectRunRecord]:
+    """Steps and effects of all these runs in two queries, however many runs there are."""
+    ids = [r.id for r in rows]
+    steps: dict[UUID, list[ProjectCheckpointRow]] = {i: [] for i in ids}
+    effects: dict[UUID, list[EffectLedgerRow]] = {i: [] for i in ids}
+    if ids:
+        for cp in await s.scalars(
+            select(ProjectCheckpointRow)
+            .where(ProjectCheckpointRow.project_run_id.in_(ids))
+            .order_by(ProjectCheckpointRow.node_id)
+        ):
+            steps[cp.project_run_id].append(cp)
+        for eff in await s.scalars(
+            select(EffectLedgerRow)
+            .where(EffectLedgerRow.project_run_id.in_(ids))
+            .order_by(EffectLedgerRow.created_at)
+        ):
+            effects[eff.project_run_id].append(eff)
+    return [_run(r, steps[r.id], effects[r.id]) for r in rows]
+
+
+def _run(
+    row: ProjectRunRow, cp_rows: list[ProjectCheckpointRow], eff_rows: list[EffectLedgerRow]
+) -> ProjectRunRecord:
     return ProjectRunRecord(
         id=row.id,
         project_id=row.project_id,
@@ -293,8 +310,7 @@ async def list_project_runs(
     )
     if project_id is not None:
         q = q.where(ProjectRunRow.project_id == project_id)
-    rows = list(await s.scalars(q))
-    return [await _hydrate_run(s, r) for r in rows]
+    return await _hydrate_runs(s, list(await s.scalars(q)))
 
 
 async def lock_plan(s: AsyncSession, *, principal_id: str, project_id: UUID) -> ProjectPlan | None:

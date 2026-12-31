@@ -1,52 +1,26 @@
-import { useCallback, useEffect, useState } from "react";
-import type { ProjectPlan, ProjectRunRecord } from "@void/contracts";
+import { useState } from "react";
+import { overview, reloadOverview } from "../overview";
+import { useStore } from "../store";
 
 /** Tasks that wait for a decision. What a task is doing shows in its own chat and on the Tasks page, not here. */
-export function ChatProjectRuns({
-  subscribe,
-}: {
-  subscribe: (fn: (e: { type: string }) => void) => () => void;
-}) {
-  const [runs, setRuns] = useState<ProjectRunRecord[]>([]);
-  const [plans, setPlans] = useState<ProjectPlan[]>([]);
+export function ChatProjectRuns() {
+  const all = useStore(overview);
+  const runs = all.runs.filter((run) => run.status === "waiting_approval");
   const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    const [r, p] = await Promise.all([window.void.listProjectRuns(), window.void.listProjects()]);
-    if (!r.ok) {
-      setError(r.error);
-      return;
-    }
-    setError(null);
-    setRuns(r.value.filter((run) => run.status === "waiting_approval"));
-    if (p.ok) setPlans(p.value);
-  }, []);
-
-  useEffect(() => {
-    void load();
-    const tick = window.setInterval(() => void load(), 15_000);
-    const off = subscribe((e) => {
-      if (e.type.startsWith("project.") && e.type !== "project.step") void load();
-    });
-    return () => {
-      window.clearInterval(tick);
-      off();
-    };
-  }, [load, subscribe]);
 
   const approve = async (runId: string, nodeId: string, ok: boolean) => {
     const r = await window.void.approveProjectNode(runId, nodeId, ok);
     if (!r.ok) setError(r.error);
-    else void load();
+    else void reloadOverview();
   };
 
   const cancel = async (runId: string) => {
     const r = await window.void.cancelProjectRun(runId);
     if (!r.ok) setError(r.error);
-    else void load();
+    else void reloadOverview();
   };
 
-  const byProject = new Map(plans.map((p) => [p.id, p]));
+  const byProject = new Map(all.projects.map((p) => [p.id, p]));
 
   if (runs.length === 0 && !error) return null;
 
