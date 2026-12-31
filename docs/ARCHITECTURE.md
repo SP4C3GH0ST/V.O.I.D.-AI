@@ -1,6 +1,6 @@
 # V.O.I.D. architecture
 
-V.O.I.D. (Virtual Orchestration Intelligence Daemon) is a local-first Windows personal intelligence environment. This page describes the system as built up to Phase 6. [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) is the full plan; [ADR-001](adr/ADR-001-runtime.md) and [ADR-002](adr/ADR-002-own-loop-and-executor.md) record the main decisions.
+V.O.I.D. (Virtual Orchestration Intelligence Daemon) is a local-first Windows personal intelligence environment. This page describes the system as built up to Phase 7 and the updates H1 to H32. [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) is the full plan; [ADR-001](adr/ADR-001-runtime.md) and [ADR-002](adr/ADR-002-own-loop-and-executor.md) record the main decisions.
 
 ## Components
 

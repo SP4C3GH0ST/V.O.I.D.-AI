@@ -1,8 +1,72 @@
-# Security baseline
+# Security
 
-What is enforced on this PC, by phase. Normative rules: [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §8. Phase status and gate results: [`ROADMAP.md`](ROADMAP.md).
+What V.O.I.D. may do on a PC, what holds it back, and what is still a risk. The first part is for whoever uses it. The tables after it list every safeguard by phase, with the test that proves it.
 
-**Current scope:** Phases **1–7** are built and pushed (with the patches below). Phase **8** (phone access) is not started, so nothing here covers remote access.
+- [In short](#in-short)
+- [What you decide](#what-you-decide)
+- [What leaves the PC](#what-leaves-the-pc)
+- [Safeguards by phase](#safeguards-by-phase)
+- [Checks before each push](#checks-before-each-push)
+- [Known risks](#known-risks)
+- [Report a problem](#report-a-problem)
+
+## In short
+
+- **It runs on your PC.** Language models, speech recognition, the voice, pictures and videos all work locally. The program answers on `127.0.0.1` only, so no other device can reach it.
+- **You allow, it acts.** An app is opened only after you granted it. A write action from the tool list waits for your yes and is bound to exactly what you saw.
+- **Private things stay private.** Notifications are read only after a yes, and nothing goes online in a reply that has read one. Passwords and keys are not stored in its memory.
+- **It does not pay, sign in to websites, or act on messages.**
+- **It is not a sandbox for your own chat.** In your chat it can run commands with your Windows rights, because that is what you use it for. A web page or a picture on the screen can try to trick a model. Read [Known risks](#known-risks) before you leave it alone with something important.
+
+## What you decide
+
+### Which apps it may open
+
+Nothing is allowed at first. **Permissions** lists the apps on your PC; *Grant* allows one, and the same button takes it back. The three rules at the top keep V.O.I.D. from opening apps without a grant, from jumping in front of your work, and from disturbing a full-screen game or a presentation.
+
+![The Permissions page: three rules at the top, and a list of apps with a Grant button beside each](images/permissions.png)
+
+### Each write action
+
+**Approvals** shows what V.O.I.D. wants to do, word for word. An approval is valid for five minutes and for one use. When anything in the action changes after your yes, the yes is void.
+
+![The Approvals page with two waiting actions, each with its text, risk, expiry time, and buttons to approve or deny](images/approvals.png)
+
+### Each download
+
+V.O.I.D. brings no models. Before it fetches one, or the program that paints, it says what it is, how large it is and where it comes from. What arrives is checked before it is used.
+
+![V.O.I.D. asks in the chat: for the first picture it needs a small engine, 24 MB, from GitHub. Two buttons, Yes and No](images/ask-before-download.png)
+
+### What it remembers
+
+**Memory** shows everything it keeps about you: what you asked it to keep and what it learned by itself, which is marked. You can change or forget each entry. *Learn from our conversations* in Settings turns the learning off.
+
+![The Memory page with memories grouped by folder, each with Edit and Forget](images/memory.png)
+
+### Stop
+
+The red **Stop** button, or **Ctrl+Shift+S**, ends every running answer, task and sandboxed tool at once.
+
+## What leaves the PC
+
+| What | When |
+|---|---|
+| A search text | When you ask for something that needs the web, or V.O.I.D. looks up a fact for an answer |
+| The address of a page | When it reads a page for you, or opens one in your browser |
+| A download of a model | Only after you pressed *Get it*, typed its name, or said yes in the chat. Models come from Ollama's library, Hugging Face or GitHub |
+
+What you say, your chats, files, pictures, memories and voice profile are not uploaded. V.O.I.D. sends no usage data, and its requests carry neither your name nor an account.
+
+Everything personal is kept in two places: the folder `%LOCALAPPDATA%\VOID`, and the database in Docker (volume `void_void-pgdata`). Neither is part of this repository, and an install starts empty.
+
+---
+
+## Safeguards by phase
+
+The rules behind them: [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §8. Status and gate results of each phase: [`ROADMAP.md`](ROADMAP.md). H1 to H32 are the updates after Phase 7; [`PROGRESS.md`](PROGRESS.md) describes each.
+
+Phase 8 (phone access) is not started, so nothing here covers access from other devices.
 
 | Phase | Title | On `main` |
 |---|---|---|
@@ -14,7 +78,10 @@ What is enforced on this PC, by phase. Normative rules: [`VOID_BUILD_SPEC.md`](.
 | 6 | Process factory and durable projects | Yes (+ patches) |
 | — | Post–Phase 6 patches (owner voice, low power, notifications, open apps) | Yes |
 | 7 | Tool factory and sandbox | Yes |
-| — | Post–Phase 7 hardening H1–H5 (28 Dec 2026) | Yes |
+| — | Updates H1–H5: PC control and general work (28 Dec 2026) | Yes |
+| — | Updates H6–H13: model loading, public fetch, personal split, projects, code checks (28 and 29 Dec 2026) | Yes |
+| — | Updates H14–H18: conversation, tasks, search in apps, install and privacy (30 Dec 2026) | Yes |
+| — | Updates H19–H32: voices, documents, Code, learning, models, pictures and videos (30 and 31 Dec 2026) | Yes |
 | 8 | Mobile and production hardening | Not started |
 
 ---
@@ -155,9 +222,7 @@ Not a numbered build-spec phase. Security controls added on top of Phases 3 and 
 
 ---
 
-## Post–Phase 7 hardening — PC hands and general work (28 Dec 2026)
-
-Not a numbered build-spec phase. Controls added with the 28 Dec hardening.
+## H1 to H5 — PC control and general work (28 Dec 2026)
 
 | Control | Setting | Verified by |
 |---|---|---|
@@ -172,9 +237,34 @@ Not a numbered build-spec phase. Controls added with the 28 Dec hardening.
 
 ---
 
-## Hardening of 30 December 2026: files, Code, learning, pictures
+## H6 to H13 — Public fetch, personal split, code checks (28 and 29 Dec 2026)
 
-Not a numbered build-spec phase.
+| Control | Update | Setting | Verified by |
+|---|---|---|---|
+| Fetching from the web | H7 | Pages and downloads connect to the address that was checked for that step, so a name that changes its address in between leads nowhere | `test_public_url_guard`, `tests/test_workbench.py` |
+| V.O.I.D. cannot destroy itself | H8 | Commands from the chat that delete or rewrite its database or program files, or read its secrets, are refused | `test_shell_cannot_delete_void_database` |
+| Moving files | H8 | Before it calls a move safe, it looks at the real path: in use, or needed by Windows, an app or V.O.I.D. | `tests/test_move_risk.py` |
+| Nothing personal in the program | H8, H13 | Names, apps, monitors, habits and scripts of an owner live in `%LOCALAPPDATA%\VOID\personal` | `test_seed_writes_only_under_the_personal_folder` |
+| Personal scripts | H8 | Run without access to files, network or system | `test_personal_script_refuses_system_access` |
+| Tests | H12 | Use a folder, workspace and database of their own, never the owner's | `apps/desktop/e2e/harness.ts` |
+
+---
+
+## H14 to H18 — Conversation, tasks, search in apps, install (30 Dec 2026)
+
+| Control | Update | Setting | Verified by |
+|---|---|---|---|
+| Tasks asked for in chat | H15 | The answers become one of the fixed kinds of step; none can hold code. Something that looks like a password or key is not kept | `test_secrets_are_not_kept`, `tests/test_project_dag.py` |
+| Starting a task | H15 | *Activate and run* is the approval for that task. One with a schedule waits for its time, and can be turned off | `test_yes_runs_a_task_that_has_no_schedule_and_only_activates_one_that_has` |
+| Typing into apps | H16 | It checks that the right app is in front before it types, and never takes a password or message field for a search box | `test_the_search_box_is_found_by_what_the_app_says_about_it` |
+| Notes about what worked | H16 | Kept on this PC, without secrets | `test_nothing_secret_is_kept` |
+| Installer | H18 | Shows first what is missing, and asks before each program (from winget, by its exact name) and each model. It changes no Windows setting and keeps the script rules of Windows. `-Check` only looks | `scripts/install.ps1`, code review |
+| Requests to web pages | H18 | No longer carry a link to an account | `void/control/search.py`, `void/control/web.py` |
+| Secrets | H18 | More kinds of keys are recognised, and are neither stored nor shown | `tests/test_memory_and_router.py` |
+
+---
+
+## H19 to H32 — Voices, files, Code, learning, models, pictures (30 and 31 Dec 2026)
 
 | Control | Setting | Verified by |
 |---|---|---|
@@ -189,7 +279,28 @@ Not a numbered build-spec phase.
 | Adding a model by its path | Only the owner, from Settings. Whole paths on the PC's own drives; places in the network are refused before anything is opened, so no sign-in leaves the PC. Lengths in a file are checked before they are believed. Showing a file in Explorer works only for models in the list | `tests/test_model_library.py`, `test_a_model_on_this_pc_is_looked_at_and_added` |
 | Trying models out | Answers are judged by rules, and nothing a model writes is run as a program: a query goes to an empty database in memory that can only read, and a page opens in the hidden, locked browser. Results stay in the owner's personal folder | `test_a_query_of_a_model_can_only_read` |
 | Videos | Same engine, same checks, same rules as pictures. Each file says that AI made it, and with which model. Only V.O.I.D.'s own pictures can be made to move | `tests/test_pictures.py` |
-| What is not painted or filmed | Sexual pictures, minors in any such context, and lifelike pictures of real people. The chat model judges, and a word list counts without it | `test_what_is_not_painted` |
+| What is not painted or filmed | Sexual pictures, minors in any such context, and lifelike pictures of real people. The chat model judges, and a word list counts without it. The Picture and Video buttons go the same way | `test_what_is_not_painted`, `test_what_is_refused_never_reaches_the_engine` |
+| Picture and Video buttons | The window sends a fixed form: kind, model, format, length, quality. Unknown fields, lengths and formats are refused | `test_what_is_set_beside_the_message_box_counts`, `void/pictures/wish.py` |
+| Packages below OpenClaw | Packages with known faults are replaced by fixed versions, and its own copy of npm is left out | `runtime/openclaw/package.json`, `npm audit` |
+
+---
+
+## Checks before each push
+
+| Check | Result on 31 December 2026 |
+|---|---|
+| `npm audit` in the main folder, `runtime/openclaw` and `spikes/openclaw-runtime` | No known faults |
+| `pip-audit` over the locked Python packages | One: Pillow 13.0.0, CVE-2026-137940. No fixed version is released yet; V.O.I.D. does not use the affected part |
+| Search for personal data in everything that is pushed: names, addresses, accounts, device names, folders, keys | Nothing found |
+| Unit, database, interface and window tests | 1,052, 89, 80 and 55 passed |
+| GitHub: Dependabot alerts | On; looked at after each push |
+
+To repeat the first two:
+
+```powershell
+npm audit; npm audit --prefix runtime\openclaw; npm audit --prefix spikes\openclaw-runtime
+uv export --frozen --no-hashes --no-emit-project -o requirements.audit.txt; uvx pip-audit -r requirements.audit.txt; Remove-Item requirements.audit.txt
+```
 
 ---
 
@@ -216,6 +327,8 @@ Not a numbered build-spec phase.
 | Deleting a chat removes VOID DB events, but an OpenClaw session file under `%LOCALAPPDATA%\VOID\openclaw\state` may remain | Medium (privacy, local only) | Documented; remove when session lifecycle is tightened |
 | Spike state (`spikes/.openclaw-state`) contains session transcripts of synthetic prompts | Low | Git-ignored; deletable |
 
-## Reporting
+## Report a problem
 
-Personal project; record findings in [`docs/PROGRESS.md`](PROGRESS.md) and fix before the next gate.
+Open an issue in this repository. Say what you did, what happened and what you expected. When the details should not be seen by everyone, write only that you found something, and wait for a private contact. Leave out personal data; the logs in `%LOCALAPPDATA%\VOID\logs` can contain names of apps and files.
+
+Findings and fixes are recorded in [`PROGRESS.md`](PROGRESS.md).

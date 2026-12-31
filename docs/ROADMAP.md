@@ -17,8 +17,8 @@ Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each ends at a 
 | — | Post-7 hardening (voice, browser URLs, research, icons) | Unit suites + notes | 25 Dec 2026 | **Pushed.** [Notes](acceptance/hardening-2026-12-25.md) |
 | — | Post-7 hardening H1–H5 (voice stop, desktop, PC hands, general work, security) | Unit suites + notes | 28 Dec 2026 | **Pushed.** [Notes](acceptance/hardening-2026-12-28.md) |
 | — | Post-7 hardening H8–H13 (personal split, projects, desktop, code checks) | Unit, database and desktop suites | 29 Dec 2026 | **Pushed.** [Notes](PROGRESS.md) |
-| — | Post-7 hardening H14–H30 (conversation, tasks, PC control, voices, documents, Code, learning, any open model, pictures and videos, one list of models, quick answers first) | Unit, database, desktop and live suites | 30 and 31 Dec 2026 | **Pushed.** [Notes](PROGRESS.md) |
-| 8 | Phone access, installer, hardening | T20, T22–T25 | | **Not started; next** |
+| — | Post-7 hardening H14–H32 (conversation, tasks, PC control, install, voices, documents, Code, learning, any open model, pictures and videos, one list of models, quick answers first, fixed packages below OpenClaw) | Unit, database, desktop and live suites | 30 and 31 Dec 2026 | **Pushed.** [Notes](PROGRESS.md) |
+| 8 | Phone access, installer, hardening | T20, T22–T25 | | **Next.** A first installer came with H18; phone access is not started |
 | 9 | Polished avatar (optional) | | | Not started as a phase; an early talking face came with Phase 3 |
 
 ## Acceptance tests
@@ -49,7 +49,7 @@ Passed: an automated test or recorded check covers the whole requirement. Partia
 | T20 | Phone access | Not started | Phase 8 |
 | T21 | Schedules | Partial | No overlap and correct clock changes. A restart at the moment a run starts is not tested |
 | T22 | Performance | Preliminary | Final measurement in Phase 8 |
-| T23 | Installer | Not started | Phase 8 |
+| T23 | Installer | Partial | `Install VOID.cmd` was tried in a clean copy on a PC with the programs in place. Not tried on a PC without them |
 | T24 | Backup restored elsewhere | Not run | `scripts/backup-db.ps1` makes backups; none has been restored |
 | T25 | A missing service is reported, not hidden | Passed | |
 

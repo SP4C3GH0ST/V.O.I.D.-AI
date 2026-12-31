@@ -220,6 +220,16 @@ the speaker down or using headphones helps.
   that changed, so it had read all of the instructions again every minute. The first word of the usual model now comes
   after 0.4 seconds instead of 1.7 (eight questions, a minute apart).
 
+### Documents (31 Dec 2026)
+
+- The README is a guide now: what V.O.I.D. does, what it needs, installing it, first steps, each part with a picture,
+  models, privacy, updating, removing and what to do when something fails.
+- [`SECURITY.md`](SECURITY.md) begins with what the owner decides and what leaves the PC. The safeguards of H6 to H18
+  and H32 are added, and the checks made before a push.
+- The pictures in `docs/images` were taken with the real models in a test profile, with made-up data.
+- Seen while taking them: a length written as a word ("five slides") is not noticed, and the presentation had 16. A
+  figure ("5 slides") only sets roughly how long it gets. Not fixed yet.
+
 **Added third-party parts:** DTLN-aec echo model (MIT, `void/voice/models/LICENSE.txt`), Monaco editor, xterm.js and
 node-pty (MIT), DOMPurify (MPL-2.0 or Apache-2.0), python-pptx (MIT), pypdfium2 (BSD-3-Clause or Apache-2.0), Pygments
 (BSD-2-Clause). Fetched only on request and not part of the repository: stable-diffusion.cpp (MIT), Z-Image Turbo and
