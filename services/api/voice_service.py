@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import threading
 import time
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future, wait
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -24,7 +26,9 @@ from void.settings import Settings
 from void.voice import (
     MODEL_FILE,
     MOUTH_FPS,
+    Doubt,
     EchoPath,
+    Ordered,
     Recorder,
     Speaker,
     TalkingOver,
@@ -33,23 +37,33 @@ from void.voice import (
     answer_to,
     asr_available,
     device_name,
+    from_order,
+    goes_on,
     interruption,
+    last_voice,
     learn,
+    meant_for_void,
+    order_given,
+    pause_needed,
+    read_words,
     release_gpu,
+    someone_else,
     spare_gpu,
     speech_only,
     speech_spans,
     spotter,
     transcribe_samples,
     transcribe_words,
-    unfinished,
     voice_in,
+    voice_s,
     wait_for_turn,
     warm_up,
     without_echo,
 )
-from void.voice.asr import END_SILENCE_S, NO_SPEECH_S
+from void.voice.asr import NO_SPEECH_S
+from void.voice.echo import to_reference
 from void.voice.own_map import OwnMap
+from void.voice.tts import synthesize
 
 log = logging.getLogger("void.voice")
 
@@ -58,16 +72,30 @@ RATE = 16_000
 # During a reply the microphone stays open and the last moments are checked this often for the owner's voice.
 WATCH_EVERY_S = 0.04
 WATCH_WINDOW_S = 3.5
-# Energy barge-in is disabled while speaking; residual echo was cutting mid-sentence.
-ENERGY_CUT_LOOKS = 40
 # Brief AEC settle only — owner STOP must work near the start of a reply.
 SPEECH_GRACE_S = 0.50
 # If the window that runs a conversation is gone, its microphone does not stay open.
 ABANDONED_S = 10.0
 # A turn that ends this soon after a reply may be the end of that reply, heard late.
 ECHO_TURN_S = 14.0
-# Someone who stopped in the middle of a sentence gets longer to finish it.
-THINKING_S = 4.8
+# After this much quiet the words so far are read, while the pause goes on. What was said decides how long the pause
+# must be before it is answered (barge.pause_needed), so reading it costs no extra time.
+LOOK_SILENCE_S = 0.45
+MOST_LOOKS = 40
+# This much clear speech on clean sound means that someone is talking; this much quiet means that nobody is.
+SPEAKING_S = 0.25
+NOBODY_S = 0.4
+HOLD_MOST_S = 3.0
+_PAIR = ((0.0, 0.15), (0.15, 0.3))
+_FAINT_DB = -58.0
+# V.O.I.D. has said nothing for this long: it is working, and hears the room as it is.
+WORKING_S = 1.2
+# What is said this soon after a turn is the rest of that turn.
+GOES_ON_S = 2.5
+# The end of something said while V.O.I.D. works.
+OVERHEARD_PAUSE_S = 0.6
+# So much like them that it learns how they sound today.
+CERTAIN = 0.6
 # Room / Bluetooth keep sounding after Windows reports silence — must exceed echo path delay.
 TAIL_S = 1.0
 # Extra beat after TAIL before the next listen, so Whisper never eats the last syllable.
@@ -80,12 +108,10 @@ STILL_S = 0.15
 WHO_WINDOW_S = 1.6
 # After a question of V.O.I.D.'s own (e.g. "Shall I read it?"), wait this long for a reply.
 ANSWER_S = 10.0
-# Keep this much of the mic buffer when starting the next turn (instant barge-in).
-KEEP_LISTEN_S = 4.0
-# How often to run Whisper during a reply when looking for a stop-word (seconds).
-ASR_BARGE_S = 0.35
 # Looks for "stop" at most this often, so the GPU stays free enough for the reply being written.
 SPOT_EVERY_S = 0.1
+# How long its own words stay in the room and in what is being read: "steps" said ten seconds ago is no echo of "stop".
+ECHO_S = 1.2
 # How often to fold confirmed TTS echo into the live VOID voice map.
 OWN_MAP_EVERY_S = 0.25
 # Setup: longer read so pitch + volume range is captured. The read ends only once the owner has gone quiet (or
@@ -117,6 +143,33 @@ SAMPLE = (
     "lamp towards the water, and he waited. The wind rose, the bell rang again, and still the boat drifted closer. "
     "That is enough for me to learn my own note. Thank you. Please remain silent a moment longer."
 )
+
+
+def _loudness(sound: np.ndarray) -> float:
+    return (
+        10 * math.log10(float(np.mean(np.square(sound, dtype=np.float64))) + 1e-10) if len(sound) else -100.0
+    )
+
+
+def microphone_advice(raw: np.ndarray) -> tuple[bool, str]:
+    """Whether the microphone hears someone well, and what to change when it does not."""
+    spans = speech_spans(raw)
+    if not spans:
+        return False, "I could not measure your microphone."
+    talking = np.concatenate([raw[a:b] for a, b in spans])
+    edges = [0, *(n for span in spans for n in span), len(raw)]
+    rest = np.concatenate([raw[a:b] for a, b in zip(edges[::2], edges[1::2], strict=True)])
+    level, noise = _loudness(talking), _loudness(rest) if len(rest) > RATE // 2 else -70.0
+    if float(np.mean(np.abs(talking) > 0.98)) > 1e-3:
+        return (
+            False,
+            "Your microphone is turned up so far that it distorts. Lower its level in Windows a little.",
+        )
+    if level < -50:
+        return False, "You are very quiet at the microphone. Sit closer, or raise its level in Windows."
+    if level - noise < 12:
+        return False, "It is noisy around you. It works, and it works better with less noise in the room."
+    return True, f"Your microphone hears you clearly, {level - noise:.0f} dB above the room."
 
 
 class VoiceError(RuntimeError):
@@ -153,9 +206,15 @@ class VoiceService:
         self._profile = VoiceProfile.load(settings.voice_profile_path, self._speaker_model)
         self._own = OwnMap(self._speaker_model)
         if self._profile is not None:
-            self._own.seed(self._profile.own)
+            self._own.seed(self._profile.own_voice)
         self._learned: np.ndarray | None = None
         self._finish = threading.Event()
+        self._learned_orders: np.ndarray | None = None
+        self._trial: asyncio.Event | None = None
+        """Set while talking over it is being tried out: nothing is cancelled then."""
+        self._cut_after = 0.0
+        self.last_speaker: str | None = None
+        """Who said the last turn, when that was certain."""
         self._check: tuple[bool, str] | None = None
         """Whether the last voice-test step went well, and what it found, for the setup screen."""
         self._asr_name = settings.asr_model
@@ -165,6 +224,12 @@ class VoiceService:
         self._watcher: asyncio.Task[None] | None = None
         self._interrupting: asyncio.Task[None] | None = None
         self._carried = self._was_carried = False
+        self._ordered = False
+        """The cut-in was an order, so what is heard before the order is V.O.I.D. itself."""
+        self._doubt = Doubt()
+        self._last_turn = self._goes_on_from = ""
+        self._talk_began: float | None = None
+        self._turn_ended = self._own_at = 0.0
         self._last_user = ""
         self.on_interrupt: Callable[[], Awaitable[None]] | None = None
         # Optional: persist "I said X not Y" into the speech lexicon DB.
@@ -266,6 +331,11 @@ class VoiceService:
             else:
                 await self.stop_speaking()
 
+    @property
+    def guest(self) -> str | None:
+        """Who said the last turn, when it was somebody other than the owner."""
+        return None if self.last_speaker in {None, "owner"} else self.last_speaker
+
     async def speak(self, text: str) -> None:
         if self._muted:
             raise VoiceMuted("voice is muted")
@@ -276,9 +346,13 @@ class VoiceService:
     @property
     def engaged(self) -> bool:
         """The owner is using the voice, or has muted it: not the moment to say something else."""
+        return self._muted or self.in_use
+
+    @property
+    def in_use(self) -> bool:
+        """Somebody is talking, or being listened to, right now."""
         return (
-            self._muted
-            or self._listening
+            self._listening
             or self._replying
             or self._turn is not None
             or self._recorder.recording
@@ -286,39 +360,63 @@ class VoiceService:
         )
 
     async def ask(self, question: str) -> str | None:
-        """Say a question and listen for a short answer. None when there was none, or something else began."""
+        """Say a question and listen for a short answer, also one given before the question is over. None when there
+        was none, or something else began."""
         if self.engaged:
             return None
-        await self.speak(question)
-        speaking = self._speaker.utterance
-        while self._speaker.busy:  # noqa: ASYNC110
-            await asyncio.sleep(0.1)
-        await self._wait_for_silence()
-        # Stopped, or replaced by something the owner started.
-        if self.engaged or self._speaker.utterance != speaking or not self._speaker.finished:
-            return None
         if not self._asr_available:
+            await self.speak(question)
             return None
-        await self.listen_start()
         cancel = self._turn = threading.Event()
-        heard = False
+        self.preload()
         try:
-            heard = await asyncio.to_thread(self._wait_for_answer, cancel)
-        finally:
+            await asyncio.to_thread(self._recorder.start)
+        except Exception:
+            log.info("no microphone for an answer", exc_info=True)
             self._turn = None
-            if cancel.is_set() or not heard:
+            await self.speak(question)
+            return None
+        text = ""
+        try:
+            await asyncio.to_thread(self._speaker.start, question)
+            speaking = self._speaker.utterance
+            self._doubt.new_reply()
+            cut = await self._listen_over_question(cancel)
+            # Stopped, or replaced by something the owner started.
+            if self._turn is not cancel or cancel.is_set() or self._speaker.utterance != speaking:
+                return None
+            if not cut and not self._speaker.finished:
+                return None
+            self._said, self._was_carried, self._ordered, self._asked = question, cut, False, True
+            if not cut:
+                await self._let_the_room_settle()
+            if self._turn is not cancel or cancel.is_set():
+                return None
+            self._listening = True
+            await self._emit("listening")
+            _heard, text = await self._hear(cancel, no_speech_s=ANSWER_S, limit_s=3 * ANSWER_S)
+        finally:
+            self._asked = False
+            if self._turn is cancel:
+                self._turn = None
                 await self._discard_recording()
-        if cancel.is_set() or not heard:
-            return None
-        audio = await asyncio.to_thread(self._recorder.stop)
-        self._listening = False
-        await self._emit(self.state)
-        if not await self._is_owner(audio):
-            return None
-        return without_echo(await self._transcribe(audio), question) or None
+        return None if cancel.is_set() else text or None
 
-    def _wait_for_answer(self, cancel: threading.Event) -> bool:
-        return wait_for_turn(self._recorder.snapshot, cancel, no_speech_s=ANSWER_S)
+    async def _listen_over_question(self, cancel: threading.Event) -> bool:
+        """While the question is spoken. True when someone answered over it, which ends it."""
+        began = time.monotonic()
+        while self._speaker.busy and self._turn is cancel and not cancel.is_set():
+            await asyncio.sleep(WATCH_EVERY_S)
+            now = time.monotonic()
+            if now - began < SPEECH_GRACE_S or not self._doubt.someone(self._echo.suspicion(), now):
+                continue
+            found = await self._hold_and_listen()
+            if found is not None:
+                await asyncio.to_thread(self._speaker.stop)
+                self._recorder.drop_before(max(0, int(found[0] * RATE)))
+                self._keep_soft()
+                return True
+        return False
 
     async def room_for_model(self, large: bool) -> bool:
         """Free the recognizer's VRAM for gpt-oss. Put recognition back on the GPU for the smaller chat model."""
@@ -361,6 +459,7 @@ class VoiceService:
         except Exception as e:
             raise VoiceError(f"microphone could not be opened: {type(e).__name__}") from e
         self._said, self._was_carried = self._speaker.utterance_text() or self._speaker.aloud(30), False
+        self._ordered, self._goes_on_from = False, ""
         self._listening = True
         await self._emit("listening")
 
@@ -386,7 +485,7 @@ class VoiceService:
         if not self._listening:
             return "", "cancelled"  # ended while the room was settling
         cancel = self._turn = threading.Event()
-        text = ""
+        text, self.last_speaker = "", None
         try:
             if conversation:
                 heard, text = await self._hear(cancel)
@@ -406,26 +505,31 @@ class VoiceService:
         self._recorder.drop_before(len(self._recorder.snapshot()))
         self._carried = False
         self._listening = False
+        self._last_turn = text
         self._watcher = asyncio.create_task(self._watch(), name="voice-watch")
         await self._emit(self.state)
         return (text, "speech") if heard else ("", "silence")
 
-    async def _hear(self, cancel: threading.Event) -> tuple[bool, str]:
+    async def _hear(
+        self, cancel: threading.Event, *, no_speech_s: float = NO_SPEECH_S, limit_s: float | None = None
+    ) -> tuple[bool, str]:
         """Wait for something an allowed person said. One voice holds the floor until the sentence ends."""
-        began, said, carried = time.monotonic(), self._said, self._was_carried
+        began, said = time.monotonic(), self._said
+        carried, ordered = self._was_carried, self._ordered
+        before, self._goes_on_from, self._ordered = self._goes_on_from, "", False
         locked: str | None = None
-        while True:
+        while limit_s is None or time.monotonic() - began < limit_s:
             # Barge-in already put speech in the buffer — finish that utterance, do not wait for a new one.
             heard = await asyncio.to_thread(
                 wait_for_turn,
                 self._recorder.snapshot,
                 cancel,
                 seed_heard=carried,
-                no_speech_s=2.5 if carried else NO_SPEECH_S,
-                end_silence_s=max(2.5, END_SILENCE_S * 0.75) if carried else END_SILENCE_S,
+                no_speech_s=2.5 if carried else no_speech_s,
+                end_silence_s=LOOK_SILENCE_S,
             )
             if cancel.is_set() or not heard:
-                return False, ""
+                break
             audio = self._recorder.snapshot()
             who = await self._who_speaking(audio)
             # Cut-in was already accepted as the owner; do not discard it as "self" echo.
@@ -438,49 +542,75 @@ class VoiceService:
                 log.info("holding for %s; ignored %s until the sentence ends", locked, who)
                 self._recorder.drop_before(len(audio))
                 continue
-            text = await self._transcribe(audio)
-            # Keep waiting through mid-sentence pauses and unfinished clauses — do not cut long speech short.
-            waits = 0
-            while unfinished(text) and waits < 6 and not cancel.is_set():
-                waits += 1
-                if not await asyncio.to_thread(self._wait_longer, cancel):
+            text = await self._transcribe(audio, settled=False)
+            # The pause goes on meanwhile. Whoever speaks again before it is long enough was not finished.
+            for _ in range(MOST_LOOKS):
+                if not text or cancel.is_set():
+                    break
+                ended = last_voice(audio, lookback_s=4.0) or len(audio)
+                pause = pause_needed(text, len(audio) / RATE)
+                if not await asyncio.to_thread(goes_on, self._recorder.snapshot, cancel, ended, pause):
                     break  # that was all of it
+                await asyncio.to_thread(
+                    wait_for_turn,
+                    self._recorder.snapshot,
+                    cancel,
+                    end_silence_s=LOOK_SILENCE_S,
+                    seed_heard=True,
+                )
                 audio = self._recorder.snapshot()
                 who = await self._who_speaking(audio)
                 if (who == "" and not carried) or (locked is not None and who and who != locked):
                     if who and locked and who != locked:
                         log.info("holding for %s; ignored %s", locked, who)
                     break
-                text = await self._transcribe(audio)
-            # Barge-in is already non-echo (watcher filtered it). Echo strip only after a clean handoff.
-            if not carried and time.monotonic() - began < ECHO_TURN_S:
+                text = await self._transcribe(audio, settled=False)
+            if cancel.is_set():
+                break
+            text = self._settle(text)
+            if ordered:
+                text = from_order(text)
+            elif not carried and time.monotonic() - began < ECHO_TURN_S:
                 text = answer_to(text, said) if self._asked else without_echo(text, said)
             if text:
-                return True, text
+                self.last_speaker = locked
+                return True, f"{before.rstrip(' .')} {text}" if before else text
             log.info("ignored a sound that was not an allowed person speaking")
             self._recorder.drop_before(len(audio))
-            carried = False
+            carried = ordered = False
+            if before:
+                break
+        # They seemed to go on with what they had said, but there was no more to it: that is still the request.
+        return (True, before) if before and not cancel.is_set() else (False, "")
 
     async def _who_speaking(self, audio: np.ndarray) -> str | None:
-        """Allowed speaker name, None when too short to judge, or "" when not allowed."""
-        self_hit = await asyncio.to_thread(
-            self._own.is_self,
-            audio,
-            owner=None if self._profile is None else self._profile.owner,
-        )
-        if self_hit is True:
-            log.info("ignored VOID's own voice (live signature)")
-            return ""
-        if self._profile is None:
+        """Who is talking, None when that cannot be told, or "" when it is not for V.O.I.D.
+
+        Only what is plainly its own voice or plainly a stranger is left out. A bare "yes" is too short to tell, and
+        a hoarse morning is still the owner: not hearing them is worse than hearing a guest.
+        """
+        # What it said itself is only heard while it talks and just after.
+        own_possible = self._speaker.silent_for < len(audio) / RATE + TAIL_S + ROOM_DECAY_S
+        profile = self._profile
+        if profile is None:
+            if own_possible and await asyncio.to_thread(self._own.is_self, audio, owner=None) is True:
+                log.info("ignored VOID's own voice (live signature)")
+                return ""
             return None
-        margin = await asyncio.to_thread(self._profile.margin, audio)
-        if margin is not None and margin <= 0:
-            log.info("ignored a voice that is not allowed (%.2f)", margin)
-            return ""
-        # A bare "yes" is too short to name. Believed once V.O.I.D. is silent.
-        if margin is None:
+        heard = await asyncio.to_thread(profile.recognise, audio)
+        if heard is None:
             return None
-        return await asyncio.to_thread(self._profile.who, audio) or "owner"
+        if own_possible and profile.is_own(heard):
+            log.info("ignored VOID's own voice (%.2f, %s %.2f)", heard.own, heard.name, heard.like)
+            return ""
+        if heard.someone_else:
+            log.info("ignored a voice it does not know (%.2f)", heard.like)
+            return ""
+        if not heard.sure:
+            return None
+        if heard.like >= CERTAIN and not own_possible and self._profile is profile:
+            self._profile = await asyncio.to_thread(profile.heard_again, heard.name, audio)
+        return heard.name
 
     async def _is_owner(self, audio: np.ndarray) -> bool:
         """Whether a whole turn is an allowed voice. Without a learned voice, whoever talks is taken."""
@@ -513,12 +643,6 @@ class VoiceService:
                 return min(since, since - start + int(0.1 * RATE))
         return 0
 
-    def _wait_longer(self, cancel: threading.Event) -> bool:
-        """Give someone who is thinking time to go on. False when nothing more was said."""
-        before = len(self._recorder.snapshot())
-        wait_for_turn(self._recorder.snapshot, cancel, end_silence_s=THINKING_S, seed_heard=True)
-        return bool(speech_spans(self._recorder.snapshot()[before:]))
-
     async def _continue_listening(self) -> None:
         """The next turn of a conversation, with the microphone already open."""
         await self._end_watch()
@@ -530,15 +654,11 @@ class VoiceService:
         self._listening = True
         await self._emit("listening")
         if not self._carried:
-            # If the owner is already talking, skip the post-reply quiet wait.
-            audio = self._recorder.snapshot()
-            recent = audio[-int(0.35 * RATE) :] if len(audio) else audio
-            talking = bool(len(recent) and voice_in(recent))
-            if not talking:
+            if self._echo.suspicion() >= Doubt.NOTICE:
+                # Someone is already talking, over the last words of the reply.
+                self._keep_from(self._echo.others_since() + 0.2)
+            else:
                 await self._let_the_room_settle()
-                audio = self._recorder.snapshot()
-            keep = int(KEEP_LISTEN_S * RATE)
-            self._recorder.drop_before(max(0, len(audio) - keep))
         self._carried = False
 
     async def _end_watch(self) -> None:
@@ -552,142 +672,319 @@ class VoiceService:
         take = getattr(self._recorder, "soft_snapshot", None)
         return take() if take is not None else self._recorder.snapshot()
 
+    def _keep_soft(self) -> None:
+        """From here on the recording is the ungated sound, so that a cut-in's first words are not lost."""
+        use_soft = getattr(self._recorder, "use_soft", None)
+        if use_soft is not None:
+            use_soft()
+
+    def _keep_from(self, ago_s: float) -> None:
+        """Forget everything heard more than `ago_s` seconds ago."""
+        self._recorder.drop_before(max(0, len(self._recorder.snapshot()) - int(ago_s * RATE)))
+        self._keep_soft()
+
+    async def _hold_and_listen(self, *, order: bool = False) -> tuple[float, bool] | None:
+        """Someone seems to talk over the reply: fall silent and listen without its own voice.
+
+        Continuous speech from anyone it listens to ends the reply, whatever the words are. A knock, a cough, or a
+        voice it does not know lets it go on from the word it stopped at. Returns where they began, in seconds of
+        the recording, and whether it was an order; None when the reply goes on.
+
+        `order`: a quick look heard "stop" or the like, but no second voice was noticed. It may have been imagined.
+        """
+        speaker, echo = self._speaker, self._echo
+        speaker.hold()
+        began, others = time.monotonic(), echo.others_for()
+        ago = max(echo.others_since() + 0.12, spotter.WINDOW_S if order else 0.0)
+        said = speaker.said_since(ago + ECHO_S)
+        onset = max(0, len(self._soft()) - int(ago * RATE))
+        found: tuple[float, bool] | None = None
+        words: asyncio.Task[list[spotter.Look]] | None = None
+        stranger = False
+        lively = 0.0
+        last = began
+        while speaker.held:
+            await asyncio.sleep(0.03)
+            now = time.monotonic()
+            held, step, last = now - began, now - last, now
+            others = max(others, echo.others_for())
+            clear = echo.clear_for()
+            clean = min(held, held - TAIL_S if clear is None else clear)
+            if clean >= 0.15:
+                audio = self._soft()
+                # Its own voice only dies away in the room by now. Someone who talks does not.
+                newest, before = (
+                    _loudness(audio[-int(b * RATE) : len(audio) - int(a * RATE)]) for a, b in _PAIR
+                )
+                talking = echo.suspicion() >= 1.0 and newest > max(before - 8.0, _FAINT_DB)
+                lively += step if talking else 0.0
+                log.debug(
+                    "held %.2f clean %.2f level %.0f before %.0f lively %.2f",
+                    held,
+                    clean,
+                    newest,
+                    before,
+                    lively,
+                )
+                if lively >= SPEAKING_S and talking:
+                    tail = audio[-int(min(clean, 4.0) * RATE) :]
+                    spoken = await asyncio.to_thread(voice_s, tail)
+                    who = await self._who_speaking(tail) if spoken >= 0.6 * SPEAKING_S else None
+                    if who == "":
+                        stranger = True
+                        break
+                    # Enough to know them, or nobody has been taught to it.
+                    if who or (spoken >= 0.6 * SPEAKING_S and (self._profile is None or spoken >= 1.2)):
+                        found = onset / RATE, False
+                        break
+                elif not talking and lively < SPEAKING_S:
+                    # An order, over before its own voice had gone? Other words may be its echo, misread.
+                    if words is None and clean >= 0.3 and (order or others >= 0.12):
+                        words = asyncio.create_task(self._read_twice(audio[onset:]))
+                    if clean >= NOBODY_S:
+                        if words is not None:
+                            (one, sure), (two, sure_2) = await words
+                            if any(
+                                order_given(heard, said, certain=certain, noticed_s=others)
+                                for heard, certain in ((one, sure), (two, sure_2))
+                            ):
+                                found = onset / RATE, True
+                            elif someone_else(one, two, said, certain=min(sure, sure_2), noticed_s=others):
+                                found = onset / RATE, False
+                        break
+            if held > HOLD_MOST_S:
+                break
+        echo.was_someone(found is not None or stranger)
+        if found is None:
+            speaker.go_on()
+            now = time.monotonic()
+            (self._doubt.stranger if stranger else self._doubt.nobody)(now)
+            log.info("held for %.1f s: %s", now - began, "not someone it knows" if stranger else "nobody")
+        return found
+
+    async def _read(self, audio: np.ndarray) -> list[tuple[str, float, float]]:
+        try:
+            return await asyncio.to_thread(
+                transcribe_words, audio, self._settings.asr_root, self._asr_name, profile=None
+            )
+        except Exception:
+            log.exception("could not read a short cut-in")
+            return []
+
+    async def _read_twice(self, audio: np.ndarray) -> list[spotter.Look]:
+        """The words, and how certain the recognizer is of them: told which words are likely, and not told. It finds
+        a very short order more often when it is not."""
+        try:
+            return [
+                await asyncio.to_thread(
+                    read_words, audio, self._settings.asr_root, self._asr_name, profile=None, hints=hints
+                )
+                for hints in (True, False)
+            ]
+        except Exception:
+            log.exception("could not read a short cut-in")
+            return [([], 0.0), ([], 0.0)]
+
+    async def _overheard(self) -> bool:
+        """While V.O.I.D. works without a word: whether someone just finished saying something that is for it.
+
+        Orders and changes of mind reach it at any time. Its work is not thrown away for people who talk to each
+        other, or for the television.
+        """
+        audio = self._soft()
+        ended = await asyncio.to_thread(last_voice, audio)
+        if ended is None:
+            if self._talk_began is None:
+                self._keep_from(1.0)
+                return False
+            ended = 0
+        if self._talk_began is None:
+            self._talk_began = time.monotonic() - 0.2
+        if len(audio) - ended < OVERHEARD_PAUSE_S * RATE and len(audio) < 30 * RATE:
+            return False  # still talking
+        began, self._talk_began = self._talk_began, None
+        who = await self._who_speaking(audio)
+        text = "" if who == "" else await self._transcribe(audio, settled=False)
+        more = began - self._turn_ended < GOES_ON_S and len(text.split()) >= 2 and bool(self._last_turn)
+        if not text or not (more or meant_for_void(text, known=bool(who))):
+            log.info("heard %d words while working, not meant for it", len(text.split()))
+            self._keep_from(0.0)
+            return False
+        # "And for shoes" belongs to what was asked a moment ago. "No, stop" and "actually" replace it.
+        self._goes_on_from = self._last_turn if more and not meant_for_void(text, known=False) else ""
+        return True
+
+    async def _look(
+        self, audio: np.ndarray, *, in_grace: bool, spotted: bool, playing_for: float
+    ) -> tuple[bool, float | None, bool | None, tuple[float, bool] | None]:
+        """Whose voice the last moments sound like: speech at all, how much like someone allowed, whether its own,
+        and an order, when no quicker listener is there to hear it."""
+        recent = audio[-int(WHO_WINDOW_S * RATE) :]
+        owner = None if self._profile is None else self._profile.owner
+        voice = await asyncio.to_thread(voice_in, audio[-RATE // 2 :])
+        self_hit = await asyncio.to_thread(self._own.is_self, recent, owner=owner)
+        margin = await asyncio.to_thread(self._profile.margin, recent) if self._profile and voice else None
+        # Grow VOID's live signature from confirmed echo only — never during grace (owner STOP).
+        if (
+            voice
+            and playing_for - self._own_at >= OWN_MAP_EVERY_S
+            and not in_grace
+            and not self._echo.owner_talking()
+            and ((margin is not None and margin <= TalkingOver.NOT_OWNER) or self_hit is True)
+        ):
+            self._own_at = playing_for
+            await asyncio.to_thread(self._own.note_echo, recent)
+        order = None
+        if not spotted and voice and not in_grace:
+            hit = interruption(await self._read(recent), self._speaker.said_since(WHO_WINDOW_S + ECHO_S))
+            order = hit if hit is not None and hit[1] else None
+        return voice, margin, self_hit, order
+
     async def _watch(self) -> None:
-        """Always listening during a reply. "Stop" (and the like) cuts at once; other talk-over needs the voiceprint.
+        """Always listening during a reply, whether V.O.I.D. is talking or working.
 
-        The reply keeps one volume while this looks. Lowering it on a hunch made the voice go up and down, because
-        an echo or another person in the room looks like the owner for a moment (docs/PROGRESS.md, H14).
-
-        A small recognizer reads the last second and a half of the ungated microphone several times a second on its
-        own thread. Words V.O.I.D. itself is saying are ignored, so its echo can never stop it; an order it is not
-        saying can only have come from the room.
+        Three ways to be heard over its own voice, the quickest first: someone talks, so it holds its breath and
+        makes sure (`_hold_and_listen`); the voice is one it knows; or an order such as "stop" is among the words.
+        The volume never changes: lowering it on a hunch made the voice go up and down (docs/PROGRESS.md, H14).
         """
         settings = self._settings
-        idle, last_own, last_look = 0.0, 0.0, 0.0
+        idle = last_look = last_spot = speak_started = doubtful_until = 0.0
         talking_over = TalkingOver()
-        speak_started = 0.0
         was_playing = False
-        spot: Future[list[tuple[str, float, float]]] | None = None
+        look: asyncio.Task[Any] | None = None
+        spot: Future[spotter.Look] | None = None
+        ordered = Ordered()
         spot_said = ""
+        self._talk_began, self._turn_ended, self._own_at = None, time.monotonic(), 0.0
         use_spotter = spotter.on_gpu() or spotter.available(settings.asr_root)
         if use_spotter and not spotter.on_gpu():
             spotter.warm_up(settings.asr_root)
-        last_spot = 0.0
-        while True:
-            await asyncio.sleep(WATCH_EVERY_S)
-            playing = self._speaker.speaking
-            if playing and not was_playing:
-                speak_started = time.monotonic()
-                talking_over.reset()
-            was_playing = playing
-            idle = 0.0 if (self._replying or playing) else idle + WATCH_EVERY_S
-            if idle > ABANDONED_S:
-                await self.cancel()
-                return
-            self._recorder.drop_before(max(0, len(self._recorder.snapshot()) - int(WATCH_WINDOW_S * RATE)))
-            audio = self._soft()
-            if not playing or len(audio) < RATE // 2:
-                continue
-            age = time.monotonic() - speak_started
-            in_grace = age < SPEECH_GRACE_S
-            margin: float | None = None
-            found: tuple[float, bool] | None = None
-            try:
-                # 1) The stop-word listener: collect its answer, then start the next look straight away.
-                if spot is not None and spot.done():
-                    try:
-                        heard = spot.result()
-                    except Exception:
-                        log.exception("stop-word listener failed")
-                        heard = []
-                    spot = None
-                    hit = interruption(heard, spot_said) if heard else None
-                    if hit is not None and hit[1] is True:
-                        found = (max(0.0, len(audio) / RATE - spotter.WINDOW_S + hit[0]), True)
-                        log.info("heard an order to stop: %s", " ".join(w for w, *_ in heard)[:80])
-                if (
-                    use_spotter
-                    and spot is None
-                    and found is None
-                    and time.monotonic() - last_spot >= SPOT_EVERY_S
-                ):
-                    last_spot = time.monotonic()
-                    spot_said = self._speaker.aloud(12)
-                    spot = spotter.listen(settings.asr_root, audio)
-                recent = audio[-int(WHO_WINDOW_S * RATE) :]
-                voice = await asyncio.to_thread(voice_in, audio[-RATE // 2 :])
+        try:
+            while True:
+                await asyncio.sleep(WATCH_EVERY_S)
                 now = time.monotonic()
-                residual = self._echo.owner_talking()
-                self_hit = await asyncio.to_thread(
-                    self._own.is_self,
-                    recent,
-                    owner=None if self._profile is None else self._profile.owner,
-                )
-                if self._profile is not None and voice:
-                    margin = await asyncio.to_thread(self._profile.margin, recent)
-                # Grow VOID's live signature from confirmed echo only — never during grace (owner STOP).
-                if (
-                    voice
-                    and now - last_own >= OWN_MAP_EVERY_S
-                    and not residual
-                    and not in_grace
-                    and ((margin is not None and margin <= TalkingOver.NOT_OWNER) or self_hit is True)
-                ):
-                    last_own = now
-                    await asyncio.to_thread(self._own.note_echo, recent)
-                if not use_spotter and found is None and voice and not in_grace:
-                    # No small recognizer on disk: the main one, less often.
-                    heard = await asyncio.to_thread(
-                        transcribe_words, recent, settings.asr_root, self._asr_name, profile=None
-                    )
-                    hit = interruption(heard, self._speaker.aloud(12))
-                    if hit is not None and hit[1] is True:
-                        found = hit
-                elapsed, last_look = now - last_look, now
-                if in_grace:
+                playing = self._speaker.speaking
+                if playing and not was_playing:
+                    speak_started, self._own_at = now, 0.0
+                    talking_over.reset()
+                    ordered = Ordered()
+                    self._doubt.new_reply()
+                was_playing = playing
+                idle = 0.0 if (self._replying or playing) else idle + WATCH_EVERY_S
+                if idle > ABANDONED_S:
+                    await self.cancel()
+                    return
+                clear = self._echo.clear_for()
+                silent = self._speaker.silent_for if not playing else 0.0 if clear is None else clear
+                if (self._replying or playing) and silent > WORKING_S:
+                    try:
+                        if await self._overheard():
+                            await self._interrupted(0.0, order=False, why="said while it worked")
+                            return
+                    except Exception:
+                        log.exception("could not listen while working")
+                        self._keep_from(0.0)
+                    continue
+                self._talk_began = None
+                self._keep_last(WATCH_WINDOW_S)
+                audio = self._soft()
+                if not playing or len(audio) < RATE // 2:
+                    continue
+                in_grace = now - speak_started < SPEECH_GRACE_S
+                found: tuple[float, bool] | None = None
+                why = "voiceprint"
+                try:
+                    if not in_grace and self._doubt.someone(self._echo.suspicion(), now):
+                        found = await self._hold_and_listen()
+                        why = "someone talking"
+                        if found is None:
+                            talking_over.reset()
+                            continue
+                    # The stop-word listener: collect its answer, then start the next look straight away.
+                    if spot is not None and spot.done():
+                        heard, certain = spot.result() if spot.exception() is None else ([], 0.0)
+                        spot = None
+                        hit = interruption(heard, spot_said) if heard else None
+                        is_order = hit is not None and hit[1]
+                        given = ordered.look(is_order, certain, self._echo.others_for(), now)
+                        if found is None and hit is not None and given:
+                            # It read what was heard when it was asked, a moment ago.
+                            ago = now - last_spot + spotter.WINDOW_S - hit[0]
+                            found = max(0.0, len(audio) / RATE - ago - 0.1), True
+                            log.info("heard an order to stop: %s", " ".join(w for w, *_ in heard)[:80])
+                    if use_spotter and spot is None and found is None and now - last_spot >= SPOT_EVERY_S:
+                        last_spot = now
+                        spot_said = self._speaker.said_since(spotter.WINDOW_S + ECHO_S)
+                        spot = spotter.listen(settings.asr_root, audio)
+                    # Whose voice it is takes longer to tell, so that runs beside this.
+                    if look is not None and look.done():
+                        voice, margin, self_hit, order = look.result()
+                        look = None
+                        elapsed, last_look = now - last_look, now
+                        if in_grace or self._profile is None:
+                            talking_over.reset()
+                        elif voice and talking_over.look(margin, self_hit, elapsed) and found is None:
+                            # They began to speak before they were first noticed.
+                            ago = max(WHO_WINDOW_S, talking_over.noticed_s + 1.0)
+                            found = max(0.0, len(audio) / RATE - ago), False
+                        found = found or order
+                    if look is None and found is None:
+                        look = asyncio.create_task(
+                            self._look(
+                                audio, in_grace=in_grace, spotted=use_spotter, playing_for=now - speak_started
+                            )
+                        )
+                except Exception:
+                    log.exception("could not listen for an interruption")
+                    look = spot = None
+                    continue
+                if found is None:
+                    continue
+                if why != "someone talking" and self._echo.knows_room() and self._echo.others_for() < 0.3:
+                    # Words and voices can be imagined in what is left of an echo, so make sure first.
+                    if now < doubtful_until:
+                        continue
+                    found = await self._hold_and_listen(order=found[1])
                     talking_over.reset()
                     if found is None:
+                        doubtful_until = now + 4.0
                         continue
-                elif self._profile is None:
-                    talking_over.reset()  # stop-words above still work; no voiceprint cut
-                elif voice and talking_over.look(margin, self_hit, elapsed) and found is None:
-                    # They began to speak before they were first noticed.
-                    ago = max(WHO_WINDOW_S, talking_over.noticed_s + 1.0)
-                    found = (max(0.0, len(audio) / RATE - ago), False)
-            except Exception:
-                log.exception("could not listen for an interruption")
-                continue
-            if found is None:
-                continue
-            start, order = found
-            # Ghost barge while research is still silent (no TTS yet) — keep looking up; do not cancel.
-            if not order and not self._speaker.utterance_text() and not self._speaker.aloud(30):
-                log.info("ignored barge during silent research")
-                talking_over.reset()
-                continue
-            await asyncio.to_thread(self._speaker.stop)
+                start, order_ = found
+                # Ghost barge while research is still silent (no TTS yet) — keep looking up; do not cancel.
+                if not order_ and not self._speaker.utterance_text() and not self._speaker.aloud(30):
+                    log.info("ignored barge during silent research")
+                    talking_over.reset()
+                    continue
+                await self._interrupted(start, order=order_, why="an order" if order_ else why)
+                return
+        finally:
+            if look is not None:
+                look.cancel()
             if spot is not None:
                 spot.cancel()
-            if order:
-                # "Stop" means stop: go quiet and listen afresh — the word itself is not a new request.
-                self._recorder.drop_before(len(self._recorder.snapshot()))
-                self._carried = False
-            else:
-                self._recorder.drop_before(max(0, int((start - 0.35) * RATE)))
-                use_soft = getattr(self._recorder, "use_soft", None)
-                if use_soft is not None:
-                    use_soft()
-                self._carried = True
-            self._interrupting, self._watcher = self._watcher, None
-            self._replying = False
-            why = "stop" if order else "voiceprint"
-            log.info("interrupted via %s%s", why, "" if margin is None else f" ({margin:.2f})")
-            if report := self._echo.report():
-                log.info("%s", report)
-            await self._write(EventType.VOICE_STATE_CHANGED, {"state": "idle", "interrupted": True})
-            if self.on_interrupt is not None:
-                await self.on_interrupt()
+
+    def _keep_last(self, seconds: float) -> None:
+        self._recorder.drop_before(max(0, len(self._recorder.snapshot()) - int(seconds * RATE)))
+
+    async def _interrupted(self, start: float, *, order: bool, why: str) -> None:
+        """End the reply and everything it was doing. What was said, from `start` on, opens the next turn: "stop the
+        recording" is more than a stop."""
+        self._cut_after = self._echo.others_since()
+        await asyncio.to_thread(self._speaker.stop)
+        self._recorder.drop_before(max(0, int(start * RATE)))
+        self._keep_soft()
+        self._carried, self._ordered = True, order
+        self._interrupting, self._watcher = self._watcher, None
+        self._replying = False
+        log.info("interrupted: %s", why)
+        if report := self._echo.report():
+            log.info("%s", report)
+        if self._trial is not None:
+            self._trial.set()
             return
+        await self._write(EventType.VOICE_STATE_CHANGED, {"state": "idle", "interrupted": True})
+        if self.on_interrupt is not None:
+            await self.on_interrupt()
 
     async def cancel(self) -> None:
         """Stop speech, close the microphone and drop any recording, untranscribed."""
@@ -709,8 +1006,9 @@ class VoiceService:
         await self._emit(self.state)
         return await self._transcribe(audio)
 
-    async def _transcribe(self, audio: Any) -> str:
-        """Recognize the owner only: echo-cleaned audio, owner voice filter, then phrase repair."""
+    async def _transcribe(self, audio: Any, *, settled: bool = True) -> str:
+        """Recognize the owner only: echo-cleaned audio, owner voice filter, then phrase repair once it is `settled`
+        that they have finished."""
         settings = self._settings
         text = await asyncio.to_thread(
             transcribe_samples,
@@ -720,6 +1018,10 @@ class VoiceService:
             self._asr_name,
             profile=self._profile,
         )
+        return self._settle(text) if settled else text
+
+    def _settle(self, text: str) -> str:
+        """Repair what was misheard, and learn from "I said X, not Y"."""
         from void.runtime.file_intent import correct_asr
         from void.voice.lexicon import parse_correction
 
@@ -789,11 +1091,10 @@ class VoiceService:
                 raise VoiceError(f"I heard only {spoken:.0f} seconds of your voice. Try again, a bit louder.")
         return audio, spoken
 
-    async def learn_owner(self) -> bool:
-        """Setup, step one: the owner reads the passage. The sound stays in memory until V.O.I.D. has heard itself.
-        False when cancelled."""
+    async def _passage(self) -> tuple[np.ndarray, float] | None:
+        """Someone reads the passage aloud. None when cancelled."""
         self._check = None
-        cancel = await self._open_for_setup()
+        cancel = await self._open_for_setup(keep_raw=True)
         try:
             audio, spoken = await self._read_aloud(
                 cancel,
@@ -802,13 +1103,23 @@ class VoiceService:
                 quiet_s=LEARN_QUIET_S,
                 limit_s=LEARN_LIMIT_S,
             )
+            raw = self._recorder.raw()
         finally:
             self._turn = None
             await self._discard_recording()
         if cancel.is_set():
+            return None
+        fine, advice = await asyncio.to_thread(microphone_advice, raw)
+        self._check = (fine, f"Heard {spoken:.0f} seconds of speech. {advice}")
+        return audio, spoken
+
+    async def learn_owner(self) -> bool:
+        """Setup, step one: the owner reads the passage. The sound stays in memory until V.O.I.D. has heard itself.
+        False when cancelled."""
+        found = await self._passage()
+        if found is None:
             return False
-        self._learned = audio
-        self._check = (True, f"Heard {spoken:.0f} seconds of your voice.")
+        self._learned, self._learned_orders = found[0], None
         return True
 
     async def learn_commands(self) -> bool:
@@ -836,7 +1147,7 @@ class VoiceService:
         said = " ".join("".join(c for c in w.lower() if c.isalpha()) for w in text.split())
         heard = [c for c in COMMANDS if c in said]
         missed = [c for c in COMMANDS if c not in heard]
-        self._learned = np.concatenate([self._learned, audio])
+        self._learned_orders = audio
         self._check = (
             not missed,
             "Understood every order: " + ", ".join(f'"{c}"' for c in heard) + "."
@@ -850,9 +1161,17 @@ class VoiceService:
         log.info("setup: orders understood %d of %d", len(heard), len(COMMANDS))
         return True
 
+    def _voice_as_made(self) -> np.ndarray:
+        """V.O.I.D.'s own voice without a room around it. Known on every PC, however its speaker sounds."""
+        try:
+            samples, rate = synthesize(SAMPLE[:600], self._settings.tts_root, self._settings.tts_voice)
+            return to_reference(samples, rate)
+        except Exception:
+            log.info("setup: no natural voice to compare with", exc_info=True)
+            return np.zeros(0, dtype=np.float32)
+
     async def learn_own(self) -> bool:
-        """Setup, second half: V.O.I.D. talks and hears itself. Then both voices are told apart, or it says why
-        not."""
+        """Setup, step three: V.O.I.D. talks and hears itself, and learns how its voice comes back in this room."""
         if self._learned is None:
             raise VoiceError("read the sentences aloud first")
         cancel = await self._open_for_setup(keep_raw=True)
@@ -861,39 +1180,42 @@ class VoiceService:
             while not cancel.is_set() and self._speaker.busy:  # noqa: ASYNC110
                 await asyncio.sleep(0.1)
             await asyncio.sleep(TAIL_S)
-            clean, raw = self._recorder.snapshot(), self._recorder.raw()
+            clean, raw = self._soft(), self._recorder.raw()
             levels = self._echo.levels() or self._echo.last_levels
         finally:
             self._turn = None
             await self._discard_recording()
         if cancel.is_set():
             return False
-        owner, self._learned = self._learned, None
+        owner, orders = self._learned, self._learned_orders
+        made = await asyncio.to_thread(self._voice_as_made)
         try:
-            profile = await asyncio.to_thread(learn, owner, [raw, clean], self._speaker_model)
+            profile = await asyncio.to_thread(
+                learn, owner, [made, raw, clean], self._speaker_model, orders=orders
+            )
         except VoicesTooAlike as e:
             raise VoiceError(str(e)) from e
+        self._learned = self._learned_orders = None
+        heard = -100.0 if levels is None else levels[0]
         if levels is not None:
-            heard, left = levels
-            log.info("setup: microphone %.0f dB while speaking, %.0f dB after echo removal", heard, left)
-            loud = heard > LOUD_ECHO_DB
-            self._check = (
-                not loud,
-                f"My voice reaches your microphone at {heard:.0f} dB and {left:.0f} dB is left after echo removal. "
-                + (
-                    "That is loud: a normal-voice stop can be lost under it. Turn the speaker down, move it further "
-                    "from the microphone, or use headphones."
-                    if loud
-                    else "That is a good level for hearing you over me."
-                ),
-            )
-        else:
-            self._check = (True, "Learned my own voice in this room.")
-        await asyncio.to_thread(profile.save, self._settings.voice_profile_path)
-        self._profile = profile
-        self._own.seed(profile.own)
+            log.info("setup: microphone %.0f dB while speaking, %.0f dB after echo removal", *levels)
+        self._check = (
+            heard <= LOUD_ECHO_DB,
+            "My voice is loud at your microphone. I still hear you over it, but best with the speaker a little "
+            "quieter or further from the microphone."
+            if heard > LOUD_ECHO_DB
+            else "I know my own voice in this room now, and it is quiet enough to hear you over it.",
+        )
+        # The others it knows stay: only the owner was taught again.
+        if self._profile is not None:
+            others = {n: p for n, p in self._profile.allowed.items() if n != "owner"}
+            lately = {n: p for n, p in self._profile.lately.items() if n != "owner"}
+            profile = replace(profile, allowed={**profile.allowed, **others}, lately=lately)
+        await self._keep_profile(profile)
+        self._own = OwnMap(self._speaker_model)
+        self._own.seed(profile.own_voice)
         log.info(
-            "setup: voices told apart by %.2f; owner note %.0f Hz / %.0f dB; own note %.0f Hz / %.0f dB",
+            "setup: voices apart by %.2f; owner note %.0f Hz / %.0f dB; own note %.0f Hz / %.0f dB",
             profile.gap,
             profile.owner_pitch_hz,
             profile.owner_level_db,
@@ -902,70 +1224,90 @@ class VoiceService:
         )
         return True
 
+    async def _keep_profile(self, profile: VoiceProfile) -> None:
+        await asyncio.to_thread(profile.save, self._settings.voice_profile_path)
+        self._profile = profile
+
     async def stop_test(self) -> bool:
-        """Setup, last step: V.O.I.D. talks and the owner says "stop" over it, in a normal voice. The same listener
-        as in a conversation; the result says whether and how fast it stopped. False when cancelled."""
+        """Setup, last step: V.O.I.D. talks and the owner talks over it, with any words. The same listener as in a
+        conversation; the result says how fast it stopped, what it understood, and whether it knew who it was. False
+        when cancelled."""
         self.preload()
         if self._asr_loader is not None:
             await asyncio.to_thread(wait, [self._asr_loader], 60)
         cancel = await self._open_for_setup()
         self._echo.levels()
-        settings = self._settings
-        stopped_after: float | None = None
-        spot: Future[list[tuple[str, float, float]]] | None = None
-        use_spotter = spotter.on_gpu() or spotter.available(settings.asr_root)
+        trial = self._trial = asyncio.Event()
+        text, who = "", None
         try:
             await asyncio.to_thread(self._speaker.start, STOP_TEST)
-            began = time.monotonic()
-            while not cancel.is_set() and self._speaker.busy and stopped_after is None:
+            self._watcher = asyncio.create_task(self._watch(), name="voice-watch")
+            while not cancel.is_set() and self._speaker.busy and not trial.is_set():  # noqa: ASYNC110
                 await asyncio.sleep(WATCH_EVERY_S)
-                audio = self._soft()
-                if not self._speaker.speaking or len(audio) < RATE // 2:
-                    continue
-                if spot is not None and spot.done():
-                    heard = spot.result() if spot.exception() is None else []
-                    spot = None
-                    hit = interruption(heard, self._speaker.aloud(12)) if heard else None
-                    if hit is not None and hit[1] is True:
-                        stopped_after = time.monotonic() - began
-                        await asyncio.to_thread(self._speaker.stop)
-                        break
-                if spot is None:
-                    spot = (
-                        spotter.listen(settings.asr_root, audio)
-                        if use_spotter
-                        else spotter._worker.submit(
-                            transcribe_words,
-                            audio[-int(WHO_WINDOW_S * RATE) :],
-                            settings.asr_root,
-                            self._asr_name,
-                            profile=None,
-                        )
-                    )
+            if trial.is_set() and not cancel.is_set():
+                self._was_carried, self._carried, self._said = True, False, self._speaker.utterance_text()
+                self.last_speaker = None
+                _heard, text = await self._hear(cancel, no_speech_s=2.0, limit_s=12.0)
+                who = self.last_speaker
         finally:
-            self._turn = None
+            self._trial = self._turn = None
+            await self._end_watch()
             await asyncio.to_thread(self._speaker.stop)
             await self._discard_recording()
         if cancel.is_set():
             return False
         levels = self._echo.levels() or self._echo.last_levels
         loud = levels is not None and levels[0] > LOUD_ECHO_DB
-        if stopped_after is not None:
+        if trial.is_set():
+            knew = " And I knew it was you." if who == "owner" else ""
             self._check = (
                 True,
-                f"Stopped when you said stop ({stopped_after:.1f} seconds in). Interrupting works.",
+                f"I stopped {max(0.2, self._cut_after):.1f} seconds after you began"
+                + (f", and understood: \u201c{text}\u201d." if text else ".")
+                + knew,
             )
         else:
             self._check = (
                 False,
-                "I did not hear you say stop over my voice. "
+                "I did not hear anyone over my own voice. "
                 + (
-                    "My voice is very loud at your microphone; turn the speaker down or use headphones and try again."
+                    "I am very loud at your microphone: turn the speaker down or use headphones, and try again."
                     if loud
                     else "Try once more, a little closer to the microphone."
                 ),
             )
-        log.info("setup: stop test %s", "passed" if stopped_after is not None else "missed")
+        log.info("setup: talking over it %s", "worked" if trial.is_set() else "was not noticed")
+        return True
+
+    async def who_is_it(self) -> bool:
+        """Someone says a sentence, and V.O.I.D. says who it was. False when cancelled."""
+        if self._profile is None:
+            raise VoiceError("teach V.O.I.D. your voice first")
+        self._check = None
+        cancel = await self._open_for_setup()
+        try:
+            audio, _spoken = await self._read_aloud(
+                cancel, enough_s=2.5, least_s=1.0, quiet_s=0.8, limit_s=20.0
+            )
+        finally:
+            self._turn = None
+            await self._discard_recording()
+        if cancel.is_set():
+            return False
+        heard = await asyncio.to_thread(self._profile.recognise, audio)
+        name = "" if heard is None else "you" if heard.name == "owner" else heard.name
+        if heard is None:
+            self._check = (False, "That was too short to tell. Say a whole sentence.")
+        elif heard.sure:
+            self._check = (True, f"That is {name}.")
+        elif heard.someone_else:
+            self._check = (True, "That is nobody I know. I would not listen to this voice.")
+        else:
+            self._check = (
+                False,
+                f"I think that is {name}, but I am not certain. I would listen all the same. Teaching me the voice "
+                "again in this spot makes it surer.",
+            )
         return True
 
     async def forget_owner(self) -> None:
@@ -974,30 +1316,18 @@ class VoiceService:
         await asyncio.to_thread(self._settings.voice_profile_path.unlink, missing_ok=True)
 
     async def learn_person(self, name: str) -> bool:
-        """Add another allowed voice. They read the same sentences the owner did. False when cancelled."""
+        """Add another person it knows. They read the same passage the owner did. False when cancelled."""
         if self._profile is None:
             raise VoiceError("teach V.O.I.D. your voice first")
-        cancel = await self._open_for_setup()
-        try:
-            audio, _spoken = await self._read_aloud(
-                cancel,
-                enough_s=LEARN_SPEECH_S,
-                least_s=LEARN_MIN_S,
-                quiet_s=LEARN_QUIET_S,
-                limit_s=LEARN_LIMIT_S,
-            )
-        finally:
-            self._turn = None
-            await self._discard_recording()
-        if cancel.is_set():
+        found = await self._passage()
+        if found is None:
             return False
         try:
-            profile = await asyncio.to_thread(self._profile.with_person, name, audio)
+            profile = await asyncio.to_thread(self._profile.with_person, name, found[0])
         except VoicesTooAlike as e:
             raise VoiceError(str(e)) from e
-        await asyncio.to_thread(profile.save, self._settings.voice_profile_path)
-        self._profile = profile
-        log.info("added voice %r", name.strip())
+        await self._keep_profile(profile)
+        log.info("added a voice; %d are known", len(profile.allowed))
         return True
 
     async def forget_person(self, name: str) -> None:
@@ -1007,8 +1337,7 @@ class VoiceService:
             profile = self._profile.without_person(name)
         except VoicesTooAlike as e:
             raise VoiceError(str(e)) from e
-        await asyncio.to_thread(profile.save, self._settings.voice_profile_path)
-        self._profile = profile
+        await self._keep_profile(profile)
 
     async def set_muted(self, muted: bool) -> dict[str, Any]:
         if muted:
@@ -1024,6 +1353,7 @@ class VoiceService:
         if self._turn is not None:
             self._turn.set()
         await asyncio.to_thread(self._speaker.stop)
+        await asyncio.to_thread(self._speaker.release)
         await asyncio.to_thread(self._recorder.stop)
         self._listening = False
         if self._asr_loader is not None:

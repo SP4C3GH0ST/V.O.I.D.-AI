@@ -23,7 +23,7 @@ import numpy as np
 
 from void.voice.echo import RATE as ECHO_RATE
 from void.voice.echo import EchoPath, to_reference
-from void.voice.mouth import mouth_track
+from void.voice.mouth import MOUTH_FPS, mouth_track
 
 log = logging.getLogger("void.voice")
 
@@ -85,6 +85,9 @@ def speak_to_wav(text: str, wav_path: Path) -> None:
 _KOKORO_FILES = ("kokoro-v1.0.onnx", "voices-v1.0.bin")
 _kokoro: Any = None
 _kokoro_lock = threading.Lock()
+# One at a time: the pronunciation library mixes up two texts it is given at once. V.O.I.D. then fell back to the
+# Windows voice in the middle of a conversation.
+_speech_lock = threading.Lock()
 
 
 def natural_voice_available(root: Path) -> bool:
@@ -93,14 +96,25 @@ def natural_voice_available(root: Path) -> bool:
     )
 
 
+def _threads() -> int:
+    """Half of the processor, at most eight threads. Measured on 28: eight that sleep between steps need 1.5 s and five
+    cores for a sentence of 6 s; the library's own choice needs 1.8 s and eighteen, which the ear needs meanwhile."""
+    return max(2, min(8, (os.cpu_count() or 4) // 2))
+
+
 def _load_kokoro(root: Path) -> Any:
     global _kokoro
     with _kokoro_lock:
         if _kokoro is None:
+            import onnxruntime
             from kokoro_onnx import Kokoro
 
             model, voices = (str(root / name) for name in _KOKORO_FILES)
-            _kokoro = Kokoro(model, voices)
+            options = onnxruntime.SessionOptions()
+            options.intra_op_num_threads = _threads()
+            options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            session = onnxruntime.InferenceSession(model, options, providers=["CPUExecutionProvider"])
+            _kokoro = Kokoro.from_session(session, voices)
         return _kokoro
 
 
@@ -109,7 +123,8 @@ def synthesize(text: str, root: Path, voice: str) -> tuple[np.ndarray, int]:
     kokoro = _load_kokoro(root)
     style = np.mean([kokoro.get_voice_style(name) for name in voice.split("+")], axis=0)
     # Composed Jarvis pace: slightly unhurried so phrasing and pauses read clearly.
-    samples, rate = kokoro.create(text, voice=style, speed=0.97, lang=lang)
+    with _speech_lock:
+        samples, rate = kokoro.create(text, voice=style, speed=0.97, lang=lang)
     audio = _crisp(np.asarray(samples, dtype=np.float32), int(rate))
     return audio, int(rate)
 
@@ -145,7 +160,10 @@ def _crisp(samples: np.ndarray, rate: int) -> np.ndarray:
 
 def phonemes(text: str, root: Path, voice: str) -> str:
     """The sounds Kokoro makes for `text`, in IPA."""
-    return str(_load_kokoro(root).tokenizer.phonemize(text, "en-gb" if voice.startswith("b") else "en-us"))
+    with _speech_lock:
+        return str(
+            _load_kokoro(root).tokenizer.phonemize(text, "en-gb" if voice.startswith("b") else "en-us")
+        )
 
 
 def spoken_parts(text: str) -> list[str]:
@@ -202,6 +220,31 @@ def level(samples: np.ndarray) -> np.ndarray:
     return np.asarray(samples * gain, dtype=np.float32)
 
 
+# A stream nothing was said on for this long is not used again.
+_STREAM_KEPT_S = 30.0
+# How fast it talks, roughly, pauses included.
+_LETTERS_PER_S = 14.0
+# How far back a sentence is taken up again after it was held, at most.
+_BACK_S = 0.7
+
+
+def word_start(samples: np.ndarray, at: int, rate: int) -> int:
+    """Where to go on after falling silent at `at`: the start of the word that was cut, never the middle of it."""
+    step = max(1, rate // 50)
+    first = max(0, at - int(_BACK_S * rate))
+    loud = [
+        float(np.sqrt(np.mean(np.square(samples[a : a + step], dtype=np.float64))))
+        for a in range(first, at, step)
+    ]
+    if not loud or max(loud) < 0.004:
+        return at  # it was a pause between sentences
+    quiet = 0.12 * max(loud)
+    for i in range(len(loud) - 1, 0, -1):
+        if loud[i] < quiet and loud[i - 1] < quiet:
+            return min(at, first + i * step)
+    return max(first, at - int(0.3 * rate))
+
+
 def split_ready(buffer: str, first: bool) -> tuple[str, str]:
     """Text that can be spoken now, and what must wait for more. Nothing is cut inside a code block or link.
 
@@ -246,6 +289,12 @@ class Speaker:
         self._text: queue.Queue[str | None] = queue.Queue()
         self._aloud: list[tuple[str, float]] = []
         self._silent_at = -math.inf
+        self._held = threading.Event()
+        # The sound stream stays open for a while after a reply. Each new one came back from a Bluetooth speaker at
+        # another moment (0.32 to 0.44 s, measured), and the echo canceller had to start over every time.
+        self._stream: Any = None
+        self._stream_rate = 0
+        self._closing: threading.Timer | None = None
         self.utterance = 0
         """Counts up with each one."""
         self.finished = False
@@ -266,6 +315,19 @@ class Speaker:
         return self._audible.is_set() and not self._stop.is_set()
 
     @property
+    def held(self) -> bool:
+        """True while it has fallen silent in the middle of an utterance, to hear whether someone is talking."""
+        return self._held.is_set() and self.speaking
+
+    def hold(self) -> None:
+        """Fall silent, ready to go on. The volume never changes: it speaks as always, or not at all."""
+        self._held.set()
+
+    def go_on(self) -> None:
+        """Nobody was talking: continue from the start of the word that was cut."""
+        self._held.clear()
+
+    @property
     def busy(self) -> bool:
         """True from the start of an utterance to its end, also before the first sound."""
         return self._thread is not None and self._thread.is_alive()
@@ -274,6 +336,23 @@ class Speaker:
         """What is being said, or was until `within_s` seconds ago (for live barge matching)."""
         since = time.monotonic() - within_s
         return " ".join(text for text, until in list(self._aloud) if until > since)
+
+    def said_since(self, ago_s: float) -> str:
+        """The words that came out in the last `ago_s` seconds, give or take half a second. A sentence says nothing
+        about when each word in it is spoken, so that is estimated from their length."""
+        now, before = time.monotonic(), -math.inf
+        said: list[str] = []
+        for text, until in list(self._aloud):
+            took = max(0.3, len(text) / _LETTERS_PER_S)
+            began = max(before, until - took) if until < math.inf else now - took
+            each, at = (min(until, began + took) - began) / max(1, len(text)), began
+            for word in text.split():
+                ends = at + (len(word) + 1) * each
+                if ends > now - ago_s - 0.5 and at < now + 0.5:
+                    said.append(word)
+                at = ends
+            before = until
+        return " ".join(said)
 
     def utterance_text(self) -> str:
         """The whole utterance so far — used to strip post-speech room echo from the next turn."""
@@ -296,6 +375,7 @@ class Speaker:
     def begin(self) -> None:
         self.stop()
         self._stop, self._audible, self._text = threading.Event(), threading.Event(), queue.Queue()
+        self._held.clear()
         self._aloud = []
         self.utterance += 1
         self.finished = False
@@ -311,9 +391,39 @@ class Speaker:
 
     def stop(self) -> None:
         self._stop.set()
+        self._held.clear()
         thread, self._thread = self._thread, None
         if thread is not None:
             thread.join(timeout=3)
+
+    def _open_stream(self, rate: int) -> tuple[Any, bool]:
+        """The output stream, and whether it is a new one."""
+        import sounddevice as sd
+
+        if self._closing is not None:
+            self._closing.cancel()
+        if self._stream is not None and self._stream_rate != rate:
+            self.release()
+        if self._stream is not None:
+            return self._stream, False
+        self._stream = sd.OutputStream(samplerate=rate, channels=1, dtype="float32", latency="low")
+        self._stream_rate = rate
+        self._stream.start()
+        return self._stream, True
+
+    def release(self) -> None:
+        """Let go of the speakers. After a longer silence the owner may have switched to others, which only a new
+        stream follows."""
+        if self._closing is not None:
+            self._closing.cancel()
+        stream, self._stream = self._stream, None
+        if stream is None:
+            return
+        try:
+            stream.abort()
+            stream.close()
+        except Exception:
+            log.info("the sound output did not close cleanly", exc_info=True)
 
     def _run(self, text: queue.Queue[str | None], stop: threading.Event, audible: threading.Event) -> None:
         def started() -> None:
@@ -354,38 +464,65 @@ class Speaker:
         stop: threading.Event,
         *,
         due: list[float],
+        track: list[list[int]] | None = None,
     ) -> None:
-        """Play samples and keep the echo canceller locked to what the room hears."""
+        """Play samples and keep the echo canceller locked to what the room hears.
+
+        `track` is the mouth for these samples, needed again when the sentence is held and goes on.
+        """
         step = rate // 20
         reference = to_reference(samples, rate) if self._echo is not None else None
-        for at in range(0, len(samples), step):
-            if stop.is_set():
-                break
-            piece = samples[at : at + step]
-            if self._echo is not None and reference is not None:
+
+        def put(piece: np.ndarray, heard: np.ndarray | None) -> None:
+            if self._echo is not None:
                 now = self._echo.clock()
                 due[0] = due[0] if due[0] > now else now + float(stream.latency)
-                first, last = (n * ECHO_RATE // rate for n in (at, at + len(piece)))
-                self._echo.played(reference[first:last], ECHO_RATE, due[0])
-                due[0] += len(piece) / rate
-            elif self._echo is not None:
-                now = self._echo.clock()
-                due[0] = due[0] if due[0] > now else now + float(stream.latency)
-                self._echo.played(np.zeros(len(piece), dtype=np.float32), rate, due[0])
+                silent = np.zeros(len(piece) * ECHO_RATE // rate, dtype=np.float32)
+                self._echo.played(silent if heard is None else heard, ECHO_RATE, due[0])
                 due[0] += len(piece) / rate
             stream.write(piece.reshape(-1, 1))
 
-    def _play(self, parts: Iterator[str], stop: threading.Event, started: Callable[[], None]) -> None:
-        import sounddevice as sd
+        def part(at: int, fade: tuple[float, float] | None) -> tuple[np.ndarray, np.ndarray | None]:
+            piece = samples[at : at + step]
+            first, last = (n * ECHO_RATE // rate for n in (at, at + len(piece)))
+            heard = None if reference is None else reference[first:last]
+            if fade is not None:  # a twentieth of a second, so that nothing clicks
+                piece = np.asarray(piece * np.linspace(*fade, len(piece)), dtype=np.float32)
+                heard = None if heard is None else heard * np.linspace(*fade, len(heard), dtype=np.float32)
+            return piece, heard
 
+        at, back = 0, False
+        while at < len(samples) and not stop.is_set():
+            if not self._held.is_set():
+                put(*part(at, (0.0, 1.0) if back else None))
+                at, back = at + step, False
+                continue
+            began = time.monotonic()
+            put(*part(at, (1.0, 0.0)))
+            at = min(len(samples), at + step)
+            if track is not None and self._on_mouth is not None:
+                self._on_mouth([[0, 50, 0, 0]], time.time() + float(stream.latency))
+            while self._held.is_set() and not stop.is_set():
+                put(np.zeros(step, dtype=np.float32), None)
+            if stop.is_set():
+                break
+            again, back = word_start(samples, at, rate), True
+            late = time.monotonic() - began + (at - again) / rate
+            self._aloud = [(text, until + late if until > began else until) for text, until in self._aloud]
+            at = again
+            if track is not None and self._on_mouth is not None:
+                self._on_mouth(track[at * MOUTH_FPS // rate :], time.time() + float(stream.latency))
+
+    def _play(self, parts: Iterator[str], stop: threading.Event, started: Callable[[], None]) -> None:
         # Next sentence synthesizes while the current one plays; natural pauses sit between pieces.
-        ready: queue.Queue[tuple[np.ndarray, int, str] | Exception | None] = queue.Queue()
+        ready: queue.Queue[tuple[np.ndarray, int, str, str] | Exception | None] = queue.Queue()
 
         def produce() -> None:
             try:
                 for part in parts:
                     samples, rate = synthesize(part, self._root, self._voice)
-                    ready.put((level(samples), rate, part))
+                    sounds = "" if self._on_mouth is None else phonemes(part, self._root, self._voice)
+                    ready.put((level(samples), rate, part, sounds))
                 ready.put(None)
             except Exception as e:
                 ready.put(e)
@@ -403,35 +540,38 @@ class Speaker:
                     break
                 if isinstance(item, Exception):
                     raise item
-                samples, rate, part = item
+                samples, rate, part, sounds = item
                 if stream is None:
-                    stream = sd.OutputStream(samplerate=rate, channels=1, dtype="float32", latency="low")
-                    stream.start()
+                    stream, new = self._open_stream(rate)
                     # Quiet lead-in so Bluetooth / device buffers do not eat the first word (~250 ms).
-                    pad = np.zeros(max(1, rate // 4), dtype=np.float32)
+                    pad = np.zeros(max(1, rate // (4 if new else 25)), dtype=np.float32)
                     self._write_audio(stream, pad, rate, stop, due=due)
                     started()
                 hold = pause_after(part)
                 self._aloud.append(
                     (part, time.monotonic() + len(samples) / rate + hold + float(stream.latency))
                 )
+                track: list[list[int]] | None = None
                 if self._on_mouth is not None:
                     at_time = time.time() + float(stream.latency)
-                    sounds = phonemes(part, self._root, self._voice)
-                    self._on_mouth(mouth_track(samples, rate, sounds), at_time)
-                self._write_audio(stream, samples, rate, stop, due=due)
+                    track = mouth_track(samples, rate, sounds)
+                    self._on_mouth(track, at_time)
+                self._write_audio(stream, samples, rate, stop, due=due, track=track)
                 if hold > 0 and not stop.is_set():
                     silence = np.zeros(max(1, int(rate * hold)), dtype=np.float32)
                     self._write_audio(stream, silence, rate, stop, due=due)
+        except Exception:
+            self.release()
+            raise
         finally:
             if stream is not None:
-                if stop.is_set():
-                    stream.abort()
-                    if self._echo is not None:
-                        self._echo.cut(self._echo.clock())
-                else:
-                    stream.stop()
-                stream.close()
+                if stop.is_set() and self._echo is not None:
+                    # What was handed over already is still heard: about a tenth of a second.
+                    self._echo.cut(self._echo.clock() + float(stream.latency))
+                if self._stream is stream:
+                    self._closing = threading.Timer(_STREAM_KEPT_S, self.release)
+                    self._closing.daemon = True
+                    self._closing.start()
             self._silent_at = time.monotonic()
 
     def _sapi(self, text: str, stop: threading.Event) -> None:

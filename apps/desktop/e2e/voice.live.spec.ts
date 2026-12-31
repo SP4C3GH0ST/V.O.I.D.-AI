@@ -15,6 +15,7 @@ test("the owner talks over a reply, which stops, and the conversation goes on in
     },
   });
   await api.start();
+  await api.warmed();
   const { app, page } = await launchDesktop(api);
   try {
     await page.getByRole("button", { name: "Start voice conversation" }).click();
@@ -45,6 +46,7 @@ test("a spoken request is heard, done, verified and answered aloud, then V.O.I.D
     env: { VOID_TEST_SPEECH: "Create a text note with a shopping list: milk, eggs and bread.|Goodbye." },
   });
   await api.start();
+  await api.warmed();
   const { app, page } = await launchDesktop(api);
   try {
     await page.getByRole("button", { name: "Start voice conversation" }).click();
@@ -78,6 +80,7 @@ test("a story asked for aloud is told as a story, from looked-up facts, and V.O.
     env: { VOID_TEST_SPEECH: "Tell me the story of Avengers Infinity War and Endgame, not a list of films.|Thank you.|Goodbye." },
   });
   await api.start();
+  await api.warmed();
   const { app, page } = await launchDesktop(api);
   try {
     await page.getByRole("button", { name: "Start voice conversation" }).click();
@@ -93,6 +96,8 @@ test("a story asked for aloud is told as a story, from looked-up facts, and V.O.
     // A plain "Thank you." needs no answer: V.O.I.D. stays quiet and listens on, until "Goodbye."
     await expect(page.locator(".message.user")).toHaveCount(1);
     expect((await story.innerText()).split(/\s+/).length).toBeGreaterThan(300);
+    // Nobody talked during the story, so it was told to its end.
+    expect(api.log()).not.toContain("interrupted:");
   } finally {
     await app.close();
     await api.stop();

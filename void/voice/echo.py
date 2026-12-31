@@ -14,6 +14,9 @@ from collections import deque
 import numpy as np
 from pywebrtc_audio import AudioProcessor
 
+from void.voice.clearer import LATE, Clearer
+from void.voice.nearby import AHEAD, NearTalk, Played
+
 RATE = 16_000
 BLOCK = 320
 """Microphone sound arrives in blocks of 20 ms: the canceller works in steps of 10 ms."""
@@ -26,6 +29,8 @@ _RESYNC_S = 0.06
 _LOOK_S = 3
 _MAX_LATE_S = 1.2
 _SURE = 9.0
+# A room rings on after the last sound.
+_RINGS_S = 1.0
 # What is left of an echo is much quieter than what came in. The owner's voice is not.
 # Leftover below this fraction of input while TTS is playing is treated as echo and zeroed.
 _LEFTOVER = 0.08
@@ -76,6 +81,12 @@ class EchoPath:
         self._loud_in = self._loud_out = 0.0
         self._before = self._after = 0.0
         self._counted = 0
+        self._clearer = Clearer()
+        self._delayed = np.zeros(LATE, dtype=np.float32)
+        # One listens to the microphone as it is, one after the echo was removed. Which of them hears more depends
+        # on how well this speaker's echo can be removed.
+        self._others = (NearTalk(), NearTalk())
+        self._sounded = Played()
         self.last_levels: tuple[float, float] | None = None
         """The levels last measured, also when the log took them first."""
 
@@ -101,7 +112,12 @@ class EchoPath:
             self._next = None
             self._recent.clear()
             self._loud_in = self._loud_out = 0.0
+            self._sounded.reset()
+            for other in self._others:
+                other.reset()
             self._cleaner.reset()
+            self._clearer.reset()
+            self._delayed = np.zeros(LATE, dtype=np.float32)
 
     def clean(self, block: np.ndarray, now: float) -> np.ndarray:
         """One block that ended at `now`, without the echo."""
@@ -110,8 +126,8 @@ class EchoPath:
     def clean_both(self, block: np.ndarray, now: float) -> tuple[np.ndarray, np.ndarray]:
         """The block without the echo: gated (quiet leftovers zeroed while V.O.I.D. talks) and soft (not gated).
 
-        The gate also silences an owner who talks more quietly than the speaker, so listening for "stop" during a
-        reply uses the soft stream and tells the voices apart by voiceprint and words instead.
+        The gate also silences an owner who talks more quietly than the speaker, so listening during a reply uses
+        the soft stream, in which another voice stays clear (`clearer.py`). It is 28 ms behind.
         """
         with self._lock:
             began = now - len(block) / RATE
@@ -126,7 +142,11 @@ class EchoPath:
             self._measure(near, self._far(first, len(block)))
             far = self._far(first - int(self._late * RATE), len(block))
             result = np.asarray(self._cleaner.process(near, far), dtype=np.float32)
-            soft = result.copy()
+            soft = self._soft(near, far, result, first)
+            if self._late_known and len(block) == BLOCK:
+                self._sounded.look(self._far(first - int(self._late * RATE) - BLOCK, (AHEAD + 2) * BLOCK))
+                for other, sound in zip(self._others, (near, soft), strict=True):
+                    other.look(sound, self._sounded)
             loud_in, loud_out = float(np.dot(near, near)), float(np.dot(result, result))
             # About a tenth of a second of memory: shorter than a word, longer than a gap in one.
             self._loud_in = 0.8 * self._loud_in + loud_in
@@ -139,6 +159,17 @@ class EchoPath:
                 self._after += loud_out
                 self._counted += len(block)
             return result, soft
+
+    def _soft(self, near: np.ndarray, far: np.ndarray, cancelled: np.ndarray, first: int) -> np.ndarray:
+        """This block with V.O.I.D.'s voice taken out and every other voice left in."""
+        if not self._clearer.works or len(near) != BLOCK:
+            return cancelled.copy()
+        heard_until = self._last_sound + int((self._late + _RINGS_S) * RATE)
+        awake = self._late_known and bool(self._played) and first < heard_until
+        clear = self._clearer.look(near, far, awake)[1]
+        waiting = np.concatenate([self._delayed, cancelled])
+        self._delayed = waiting[len(near) :]
+        return waiting[: len(near)] if clear is None or not awake else clear
 
     def _far(self, first: int, count: int) -> np.ndarray:
         far = np.zeros(count, dtype=np.float32)
@@ -162,6 +193,7 @@ class EchoPath:
         # The canceller follows small changes itself, and moving the reference makes it start over.
         if found is not None and abs(max(0.0, found - LEAD_S) - self._late) > 0.05:
             self._late = max(0.0, found - LEAD_S)
+            self._clearer.room.forget()
 
     def clear_for(self) -> float | None:
         """Seconds of the newest microphone sound that V.O.I.D.'s own voice can no longer be in.
@@ -185,6 +217,31 @@ class EchoPath:
             if not self._played:
                 return True
             return self._loud_out >= _OWNER_RESIDUAL * self._loud_in
+
+    def suspicion(self) -> float:
+        """How much of the last moments cannot be V.O.I.D.'s own voice: 1 is the most it ever causes by itself."""
+        with self._lock:
+            return max(other.suspicion for other in self._others)
+
+    def others_for(self) -> float:
+        """Seconds of the last 1.5 in which something was heard that V.O.I.D. did not play."""
+        with self._lock:
+            return max(other.heard_s for other in self._others)
+
+    def others_since(self) -> float:
+        """How many seconds ago that began."""
+        with self._lock:
+            return max(other.began_s for other in self._others)
+
+    def knows_room(self) -> bool:
+        with self._lock:
+            return any(other.knows_room for other in self._others)
+
+    def was_someone(self, talking: bool) -> None:
+        """Whether there really was someone, so that it learns from its own voice only."""
+        with self._lock:
+            for other in self._others:
+                other.someone() if talking else other.nobody()
 
     def levels(self) -> tuple[float, float] | None:
         """Microphone level while V.O.I.D. spoke, and what was left after echo removal, in dB. Resets the count."""

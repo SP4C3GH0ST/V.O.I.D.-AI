@@ -9,7 +9,9 @@ from __future__ import annotations
 import importlib.util
 import logging
 import os
+import queue
 import threading
+import time
 import wave
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -28,14 +30,17 @@ if TYPE_CHECKING:
 TARGET_RATE = 16_000
 # Long requests (research, dictation) need more than a minute; 60s was cutting people off.
 MAX_RECORD_S = 300
-# Natural mid-sentence pauses in long paragraphs need a real gap.
-# Long enough that a mid-sentence breath does not end the turn.
-END_SILENCE_S = 3.8
+# Quiet after the last word before a turn counts as over. A breath in the middle of a sentence is shorter, and a
+# sentence that sounds unfinished is given longer (barge.pause_needed). It used to be 3.8 s, on top of a window of
+# 1.2 s that also had to be quiet: five seconds before every answer.
+END_SILENCE_S = 1.0
 NO_SPEECH_S = 30.0
 _POLL_S = 0.04
-# If sound is still in the last this many seconds, the turn is not over.
-_STILL_TALKING_S = 0.95
 _STILL_RMS = 0.0025
+# Below this peak there is nothing in the sound but the microphone itself.
+_NOTHING_PEAK = 0.002
+_MOST_GAIN = 25.0
+_STALLED_S = 5.0
 # Given noise, Whisper writes a stock phrase such as "Thank you." It hardly believes the first word itself (3%,
 # against 85% for a real one, measured 2026-12-24), so a short text with such a word was never said.
 _SHORT_WORDS = 4
@@ -154,7 +159,9 @@ def resample_to_16k(samples: np.ndarray, sample_rate: int) -> np.ndarray:
     return np.asarray(np.interp(positions, np.arange(len(samples)), samples), dtype=np.float32)
 
 
-def _transcribe(root: Path, name: str, audio: np.ndarray, beam_size: int) -> tuple[list[Heard], str]:
+def _transcribe(
+    root: Path, name: str, audio: np.ndarray, beam_size: int, *, hints: bool = True
+) -> tuple[list[Heard], str]:
     # Long dictation keeps sentence context; short clips stay independent so echo does not poison them.
     long = len(audio) >= 10 * TARGET_RATE
     segments, _info = _load_model(root, name).transcribe(
@@ -171,7 +178,7 @@ def _transcribe(root: Path, name: str, audio: np.ndarray, beam_size: int) -> tup
         },
         word_timestamps=True,
         language="en",
-        initial_prompt=_prompt(),
+        initial_prompt=_prompt() if hints else None,
         condition_on_previous_text=long,
         # Quiet / low / high pitch was dropped as "no speech" at higher thresholds.
         no_speech_threshold=0.12,
@@ -215,18 +222,30 @@ def transcribe_samples(
 
 
 def transcribe_words(
-    audio: np.ndarray, root: Path, name: str, *, profile: Any = None
+    audio: np.ndarray, root: Path, name: str, *, profile: Any = None, hints: bool = True
 ) -> list[tuple[str, float, float]]:
     """English words with their start and end in seconds, from 16 kHz audio."""
+    return read_words(audio, root, name, profile=profile, hints=hints)[0]
+
+
+def read_words(
+    audio: np.ndarray, root: Path, name: str, *, profile: Any = None, hints: bool = True
+) -> tuple[list[tuple[str, float, float]], float]:
+    """The words, and how certain the recognizer is of them, from 0 to 1.
+
+    Without `hints` it is not told which words are likely, so it does not find them in noise either.
+    """
     from void.voice.clean import prepare
 
     cleaned = prepare(audio, profile)
     if len(cleaned) < TARGET_RATE // 5:
-        return []
+        return [], 0.0
 
-    def run() -> list[tuple[str, float, float]]:
-        words, _text = _transcribe(root, name, cleaned, beam_size=8)
-        return [(w, start, end) for w, start, end, _p in words] if believable(words) else []
+    def run() -> tuple[list[tuple[str, float, float]], float]:
+        words, _text = _transcribe(root, name, cleaned, beam_size=8, hints=hints)
+        if not words or not believable(words):
+            return [], 0.0
+        return [(w, start, end) for w, start, end, _p in words], sum(p for *_, p in words) / len(words)
 
     return _worker.submit(run).result()
 
@@ -253,35 +272,41 @@ def needed_silence_s(audio_len: int, base: float = END_SILENCE_S) -> float:
     """Longer utterances get a longer pause before the turn ends, so thinking time is not cut short."""
     secs = audio_len / TARGET_RATE
     if secs >= 90:
-        return max(base, 4.6)
+        return base + 1.4
     if secs >= 45:
-        return max(base, 4.2)
+        return base + 1.0
     if secs >= 20:
-        return max(base, 4.0)
+        return base + 0.6
     if secs >= 8:
-        return max(base, 3.8)
+        return base + 0.2
     return base
 
 
-def _buffer_has_speech(audio: np.ndarray, *, lookback_s: float = 4.0) -> bool:
-    """Whether the mic buffer already holds speech (e.g. a barge-in before listen resumed)."""
-    if len(audio) < TARGET_RATE // 4:
-        return False
+def _voices(window: np.ndarray) -> list[tuple[int, int]]:
+    """Where someone speaks, near or far away: start and end samples."""
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
-    window = audio[-int(lookback_s * TARGET_RATE) :]
-    if (
-        voice_in(window[-int(_STILL_TALKING_S * TARGET_RATE) :])
-        if len(window) >= TARGET_RATE // 10
-        else False
-    ):
-        return True
-    if len(window) < TARGET_RATE // 2:
-        return False
+    peak = float(np.max(np.abs(window))) if len(window) >= TARGET_RATE // 10 else 0.0
+    if peak < _NOTHING_PEAK:
+        return []
+    # Someone across the room is as much a voice as someone at the microphone.
+    window = np.asarray(window * min(_MOST_GAIN, 0.5 / peak), dtype=np.float32)
     options = VadOptions(
-        min_speech_duration_ms=40, min_silence_duration_ms=160, speech_pad_ms=200, threshold=0.2
+        min_speech_duration_ms=60, min_silence_duration_ms=100, speech_pad_ms=0, threshold=0.3
     )
-    return bool(get_speech_timestamps(window, options))
+    return [(int(s["start"]), int(s["end"])) for s in get_speech_timestamps(window, options)]
+
+
+def last_voice(audio: np.ndarray, *, lookback_s: float = 2.0) -> int | None:
+    """The sample where the newest speech in the last `lookback_s` seconds ends. None when there is none."""
+    window = np.asarray(audio[-int(lookback_s * TARGET_RATE) :], dtype=np.float32)
+    spans = _voices(window)
+    return len(audio) - len(window) + spans[-1][1] if spans else None
+
+
+def voice_s(audio: np.ndarray) -> float:
+    """Seconds of speech in `audio`."""
+    return sum(end - start for start, end in _voices(np.asarray(audio, dtype=np.float32))) / TARGET_RATE
 
 
 def wait_for_turn(
@@ -293,49 +318,46 @@ def wait_for_turn(
     poll_s: float = _POLL_S,
     seed_heard: bool = False,
 ) -> bool:
-    """Wait until the owner has spoken and then paused. False when cancelled or nothing was said.
+    """Wait until someone has spoken and then paused. False when cancelled or nothing was said.
 
-    Silence is counted in wall-clock (or audio growth when poll_s is 0 in tests). Relying only on VAD
-    end-timestamps ended long turns early whenever Whisper's VAD briefly missed quiet speech.
-
-    `seed_heard` is for barge-in: speech is already in the buffer, so do not wait for a fresh utterance —
-    only for the owner to finish and pause.
+    The pause is counted from the end of the last word, in recorded sound, so it does not matter how often this
+    looks. `seed_heard` is for a cut-in: speech is already in the buffer, so only its end is waited for.
     """
-    from faster_whisper.vad import VadOptions, get_speech_timestamps
-
-    options = VadOptions(
-        min_speech_duration_ms=40, min_silence_duration_ms=160, speech_pad_ms=200, threshold=0.2
-    )
-    # Seed from the existing buffer so a cut-in that already ended is not treated as "nothing said".
     opening = snapshot()
-    heard = seed_heard or _buffer_has_speech(opening)
-    silence_s = 0.0
-    prev_len = len(opening)
-    # Only the recent second decides "still talking". A long window would keep old speech
-    # visible to VAD and never start the end-of-turn silence clock.
-    recent_s = 1.2
+    began = last_voice(opening, lookback_s=4.0)
+    heard = seed_heard or began is not None
+    ended = began if began is not None else len(opening)
+    size, stalled = len(opening), 0.0
     while not cancel.wait(poll_s):
         audio = snapshot()
-        grew = max(0, len(audio) - prev_len) / TARGET_RATE
-        prev_len = len(audio)
-        step = poll_s if poll_s > 0 else max(grew, 0.04)
-        recent = audio[-int(recent_s * TARGET_RATE) :]
-        speech = get_speech_timestamps(recent, options) if len(recent) >= TARGET_RATE // 2 else []
-        energy = float(np.sqrt(np.mean(recent.astype(np.float32) ** 2))) if len(recent) else 0.0
-        tail = audio[-int(_STILL_TALKING_S * TARGET_RATE) :]
-        still = voice_in(tail) if len(tail) >= TARGET_RATE // 10 else False
-        active = bool(speech) or still or energy >= _STILL_RMS
-        if active:
-            heard = True
-            silence_s = 0.0
-        elif heard:
-            silence_s += step
-        need = needed_silence_s(len(audio), end_silence_s)
-        if heard and silence_s >= need:
+        # A microphone that delivers nothing any more must not keep the turn open for ever.
+        stalled = stalled + poll_s if len(audio) <= size else 0.0
+        size = len(audio)
+        voice = last_voice(audio)
+        if voice is not None:
+            heard, ended = True, voice
+        silence = (len(audio) - ended) / TARGET_RATE + stalled
+        if heard and silence >= needed_silence_s(len(audio), end_silence_s):
             return True
         if len(audio) >= (MAX_RECORD_S if heard else no_speech_s) * TARGET_RATE:
             return heard
+        if stalled > _STALLED_S:
+            return heard
     return False
+
+
+def goes_on(snapshot: Callable[[], np.ndarray], cancel: threading.Event, since: int, pause_s: float) -> bool:
+    """Whether they speak again within `pause_s` seconds after sample `since`, where the last word ended."""
+    stalled, size = 0.0, 0
+    while True:
+        audio = snapshot()
+        voice = last_voice(audio)
+        if voice is not None and voice > since + int(0.12 * TARGET_RATE):
+            return True
+        stalled = stalled + _POLL_S if len(audio) <= size else 0.0
+        size = len(audio)
+        if (len(audio) - since) / TARGET_RATE + stalled >= pause_s or cancel.wait(_POLL_S):
+            return False
 
 
 def transcribe_wav(path: Path, root: Path, name: str) -> str:
@@ -376,6 +398,8 @@ class Recorder:
         self._soft: list[np.ndarray] = []
         self._raw: list[np.ndarray] | None = None
         self._stream: Any = None
+        self._cleaning: threading.Thread | None = None
+        self._arrived: queue.Queue[tuple[np.ndarray, float] | None] = queue.Queue()
         self._lock = threading.Lock()
 
     @property
@@ -395,22 +419,35 @@ class Recorder:
         if self._echo is not None:
             self._echo.start()
 
+        arrived: queue.Queue[tuple[np.ndarray, float] | None] = queue.Queue()
+
+        # Only takes the sound over. The work on it takes longer on some moments than the sound card waits.
         def callback(indata: np.ndarray, _frames: int, _time: Any, _status: Any) -> None:
-            block = np.array(indata[:, 0], dtype=np.float32)
-            if self._raw is not None:
-                self._raw.append(block)
-            soft = block
-            if self._echo is not None:
-                block, soft = self._echo.clean_both(block, self._echo.clock())
-            with self._lock:
-                self._frames.append(block)
-                self._soft.append(soft)
+            arrived.put((np.array(indata[:, 0], dtype=np.float32), time.perf_counter()))
 
         stream = sd.InputStream(
             samplerate=TARGET_RATE, channels=1, dtype="float32", blocksize=BLOCK, callback=callback
         )
+        self._arrived = arrived
+        self._cleaning = threading.Thread(target=self._clean, args=(arrived,), daemon=True, name="void-ear")
+        self._cleaning.start()
         stream.start()
         self._stream = stream
+
+    def _clean(self, arrived: queue.Queue[tuple[np.ndarray, float] | None]) -> None:
+        while (one := arrived.get()) is not None:
+            block, at = one
+            if self._raw is not None:
+                self._raw.append(block)
+            soft = block
+            if self._echo is not None:
+                try:
+                    block, soft = self._echo.clean_both(block, at)
+                except Exception:
+                    log.exception("could not remove the echo from a moment of sound")
+            with self._lock:
+                self._frames.append(block)
+                self._soft.append(soft)
 
     def snapshot(self) -> np.ndarray:
         """What has been captured so far, without stopping."""
@@ -446,6 +483,9 @@ class Recorder:
         if stream is not None:
             stream.stop()
             stream.close()
+            self._arrived.put(None)
+            if self._cleaning is not None:
+                self._cleaning.join(timeout=2)
         with self._lock:
             frames = self._frames
             self._frames = []

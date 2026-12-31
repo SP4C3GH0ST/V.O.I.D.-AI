@@ -70,7 +70,7 @@ class RecordedSpeech:
         self._since = 0.0
         self._answered = self._cut_in = False
 
-    def start(self) -> None:
+    def start(self, **_kw: Any) -> None:
         self._audio = self._soft = self._clip = np.zeros(0, dtype=np.float32)
         self._state = ""
         if self._echo is not None:
@@ -168,8 +168,8 @@ if __name__ == "__main__":
             if os.environ.get("VOID_TEST_KNOWS_OWNER"):
                 _set_up_voices(self)
 
-        async def _transcribe(self, audio: Any) -> str:
-            text = await super()._transcribe(audio)
+        async def _transcribe(self, audio: Any, **kw: Any) -> str:
+            text = await super()._transcribe(audio, **kw)
             print(f"heard {len(audio) / TARGET_RATE:.1f} s: {text!r}", flush=True)
             return text
 

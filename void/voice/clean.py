@@ -64,7 +64,7 @@ def level(audio: np.ndarray) -> np.ndarray:
 
 
 def keep_owner(audio: np.ndarray, profile: Any) -> np.ndarray:
-    """Keep only spans that sound like an allowed person. VOID's own TTS must never reach Whisper."""
+    """Drop what is plainly V.O.I.D. itself or a stranger. Its own words must never reach Whisper."""
     from void.voice.voiceprint import speech_spans
 
     if profile is None or len(audio) == 0:
@@ -75,16 +75,8 @@ def keep_owner(audio: np.ndarray, profile: Any) -> np.ndarray:
     kept: list[np.ndarray] = []
     for start, end in spans:
         chunk = audio[start:end]
-        try:
-            margin = profile.margin(chunk)
-        except Exception:
-            # Too short to score (e.g. "Stop") — keep; whole-turn ID still applies.
-            kept.append(chunk)
-            continue
-        # Positive margin only: soft-negative was VOID echo leaking through as "yeah" / "sorry".
-        if margin is None:
-            kept.append(chunk)
-        elif margin > 0.0:
+        # In doubt, or too short to tell ("Stop"), it stays: the turn as a whole was accepted already.
+        if profile.belongs(chunk):
             kept.append(chunk)
     if not kept:
         return np.zeros(0, dtype=np.float32)

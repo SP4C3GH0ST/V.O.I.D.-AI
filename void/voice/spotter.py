@@ -10,6 +10,7 @@ No hotwords: telling Whisper to expect "stop" made it hear "stop" in V.O.I.D.'s 
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -25,6 +26,8 @@ RATE = 16_000
 MODEL = "tiny.en"
 # Long enough for "hold on" / "VOID stop"; short enough to stay fast.
 WINDOW_S = 1.6
+Look = tuple[list[tuple[str, float, float]], float]
+"""The words, and how certain it is of them, from 0 to 1."""
 _lock = threading.Lock()
 _model: Any = None
 _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="void-spot")
@@ -61,7 +64,7 @@ def _level(audio: np.ndarray) -> np.ndarray:
     return x if peak < 1e-4 else np.asarray(x * (0.9 / peak), dtype=np.float32)
 
 
-def _read(model: Any, audio: np.ndarray) -> list[tuple[str, float, float]]:
+def _read(model: Any, audio: np.ndarray) -> Look:
     """Words heard, all timed at 0: an order drops the whole buffer, so where it began does not matter."""
     segments, _info = model.transcribe(
         _level(audio),
@@ -73,14 +76,16 @@ def _read(model: Any, audio: np.ndarray) -> list[tuple[str, float, float]]:
         temperature=0.0,
     )
     out: list[tuple[str, float, float]] = []
+    certain = []
     for segment in segments:
         if segment.no_speech_prob > 0.8:
             continue
         out.extend((word, 0.0, 0.0) for word in segment.text.split())
-    return out
+        certain.append(math.exp(segment.avg_logprob))
+    return out, sum(certain) / max(1, len(certain))
 
 
-def _words(root: Path, audio: np.ndarray) -> list[tuple[str, float, float]]:
+def _words(root: Path, audio: np.ndarray) -> Look:
     return _read(_load(root), audio)
 
 
@@ -92,7 +97,7 @@ def _main_on_gpu() -> Any:
     return model if getattr(model.model, "device", "cpu") == "cuda" else None
 
 
-def _main_words(audio: np.ndarray) -> list[tuple[str, float, float]] | None:
+def _main_words(audio: np.ndarray) -> Look | None:
     model = _main_on_gpu()
     return None if model is None else _read(model, audio)
 
@@ -101,13 +106,13 @@ def on_gpu() -> bool:
     return _main_on_gpu() is not None
 
 
-def listen(root: Path, audio: np.ndarray) -> Future[list[tuple[str, float, float]]]:
+def listen(root: Path, audio: np.ndarray) -> Future[Look]:
     """Words in the last WINDOW_S of `audio`."""
     clip = np.asarray(audio[-int(WINDOW_S * RATE) :], dtype=np.float32)
     if on_gpu():
         # The main recognizer's own thread: a GPU model used from another thread crashes at exit.
-        main: Future[list[tuple[str, float, float]] | None] = asr._worker.submit(_main_words, clip)
-        out: Future[list[tuple[str, float, float]]] = Future()
+        main: Future[Look | None] = asr._worker.submit(_main_words, clip)
+        out: Future[Look] = Future()
 
         def answer(f: Future[Any]) -> None:
             if not out.set_running_or_notify_cancel():
@@ -118,7 +123,7 @@ def listen(root: Path, audio: np.ndarray) -> Future[list[tuple[str, float, float
             else:
                 out.set_result(f.result())
 
-        def done(f: Future[list[tuple[str, float, float]] | None]) -> None:
+        def done(f: Future[Look | None]) -> None:
             if f.exception() is None and f.result() is None:  # the GPU was handed over meanwhile
                 _worker.submit(_words, root, clip).add_done_callback(answer)
             else:

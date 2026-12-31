@@ -5,14 +5,18 @@ distorted, so the words no longer match. The voice still does. Allowed voices an
 the owner's microphone in the owner's room. A sound is accepted only when it is closer to an allowed voice than to
 V.O.I.D.'s.
 
-Only voiceprints and a threshold are stored on this PC. Recordings are never written to disk.
+A voice is never one point: it is taught as read aloud, as short orders, and as it sounded lately, and the nearest of
+these counts. Whoever is clearly someone else is ignored. In doubt people are listened to, because not hearing the
+owner is worse than hearing a guest.
+
+Only voiceprints and a few numbers are stored on this PC. Recordings are never written to disk.
 """
 
 from __future__ import annotations
 
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -25,8 +29,20 @@ MIN_VOICE_S = 0.8
 _PIECE_S = 1.5
 _STEP_S = 0.5
 _LONGEST_S = 4.0
-# How far apart the two voices must be in the setup itself before talking over a reply is allowed.
-MIN_GAP = 0.14
+# How alike a voice is to itself, and to others, in a normal room. Measured on 2026-12-30 with 26 real people
+# (docs/PROGRESS.md, H19): 1.5 s of someone are at least 0.41 like them in 19 of 20 cases and nearly never below 0.34,
+# while strangers stay below 0.42 in 99 of 100. Longer speech says more.
+SAME = 0.42
+_STRANGE = ((3.0, 0.3), (1.5, 0.22), (0.0, 0.12))
+# Nobody's voice is this much like V.O.I.D.'s, or like someone else's: it is the same one.
+_IDENTICAL = 0.72
+# What was taught may be off by a little; these keep one bad moment from making it deaf.
+_LEAST_LEAN, _MOST_LEAN = -0.08, 0.3
+# How much one certain moment changes the voice as it sounded lately.
+_FRESH = 0.08
+_LATELY = "lately"
+# How far below its place in the middle a sound must be to be V.O.I.D.'s own voice for certain.
+_PLAINLY = -0.06
 # Minimum overlapping pieces of the owner read before a profile is accepted.
 MIN_OWNER_PIECES = 14
 OWNER = "owner"
@@ -152,10 +168,41 @@ def _average(prints: list[np.ndarray]) -> np.ndarray:
     return np.asarray(mean / (np.linalg.norm(mean) + 1e-9), dtype=np.float32)
 
 
+def _rows(prints: np.ndarray) -> np.ndarray:
+    found = np.asarray(prints, dtype=np.float32)
+    return found[None] if found.ndim == 1 else found
+
+
+def likeness(found: np.ndarray, prints: np.ndarray) -> float:
+    """How alike a sound and a taught voice are, from -1 to 1: the nearest of its sides counts."""
+    return float((_rows(prints) @ found).max())
+
+
+@dataclass(frozen=True)
+class Heard:
+    """Who a sound was, as far as that can be told."""
+
+    name: str
+    like: float
+    """How much like them."""
+    own: float
+    """How much like V.O.I.D."""
+    seconds: float
+
+    @property
+    def sure(self) -> bool:
+        return self.like >= SAME
+
+    @property
+    def someone_else(self) -> bool:
+        """Clearly none of the people it knows. A short sound says too little for that."""
+        return self.like < next(limit for least, limit in _STRANGE if self.seconds >= least)
+
+
 @dataclass(frozen=True)
 class VoiceProfile:
     allowed: dict[str, np.ndarray]
-    """Named people who may talk to V.O.I.D. Always includes `owner`."""
+    """Named people who may talk to V.O.I.D., each as one or more voiceprints. Always includes `owner`."""
     own: np.ndarray
     threshold: float
     gap: float
@@ -169,13 +216,62 @@ class VoiceProfile:
     """Mean RMS level of the owner read."""
     own_level_db: float = -120.0
     """Mean RMS level of VOID's room echo during setup."""
+    lately: dict[str, np.ndarray] = field(default_factory=dict)
+    """How each of them sounded in the last conversations: another microphone, a cold, a tired evening."""
 
     @property
     def owner(self) -> np.ndarray:
-        return self.allowed[OWNER]
+        return _average(list(_rows(self.allowed[OWNER])))
+
+    @property
+    def own_voice(self) -> np.ndarray:
+        return _average(list(_rows(self.own)))
 
     def names(self) -> list[str]:
         return [OWNER, *[n for n in sorted(self.allowed) if n != OWNER]]
+
+    def _likeness(self, name: str, found: np.ndarray) -> float:
+        like = likeness(found, self.allowed[name])
+        return max(like, likeness(found, self.lately[name])) if name in self.lately else like
+
+    def _nearest(self, found: np.ndarray) -> tuple[str, float]:
+        return max(((n, self._likeness(n, found)) for n in self.allowed), key=lambda pair: pair[1])
+
+    def recognise(self, audio: np.ndarray) -> Heard | None:
+        """Who of the people it knows this sounds most like. None when it is too short to tell."""
+        speech = speech_only(audio)
+        if len(speech) < MIN_VOICE_S * RATE:
+            return None
+        clip = speech[-int(_LONGEST_S * RATE) :]
+        found = voiceprint(clip, self.model)
+        name, like = self._nearest(found)
+        return Heard(name, like, likeness(found, self.own), len(clip) / RATE)
+
+    def belongs(self, audio: np.ndarray, *, own_possible: bool = True) -> bool:
+        """Whether to listen to this. Only what is plainly V.O.I.D. itself, or plainly a stranger, is left out."""
+        heard = self.recognise(audio)
+        if heard is None:
+            return True
+        return not (own_possible and self.is_own(heard)) and not heard.someone_else
+
+    def is_own(self, heard: Heard) -> bool:
+        """V.O.I.D. itself, not somebody who sounds a little like it."""
+        return heard.like - heard.own - self.threshold < _PLAINLY and heard.own > heard.like
+
+    def heard_again(self, name: str, audio: np.ndarray) -> VoiceProfile:
+        """They were recognised for certain: remember how they sound today."""
+        speech = speech_only(audio)
+        if name not in self.allowed or len(speech) < _PIECE_S * RATE:
+            return self
+        found = voiceprint(speech[-int(_LONGEST_S * RATE) :], self.model)
+        if likeness(found, self.allowed[name]) < SAME:
+            return self
+        before = self.lately.get(name)
+        mixed = found if before is None else (1 - _FRESH) * before + _FRESH * found
+        # Never drifts away from what was taught, nor towards anyone else.
+        if likeness(_average([mixed]), self.allowed[name]) < SAME or self._nearest(found)[0] != name:
+            return self
+        return replace(self, lately={**self.lately, name: _average([mixed])})
 
     def _pitch_bias(self, speech: np.ndarray) -> float:
         """Nudge margin using pitch notes: VOID-like pitch pulls down, owner-like pulls up."""
@@ -200,21 +296,12 @@ class VoiceProfile:
             return None
         clip = speech[-int(_LONGEST_S * RATE) :]
         found = voiceprint(clip, self.model)
-        best = max(float(found @ print_) for print_ in self.allowed.values())
-        return best - float(found @ self.own) - self.threshold + self._pitch_bias(clip)
+        return self._nearest(found)[1] - likeness(found, self.own) - self.threshold + self._pitch_bias(clip)
 
     def who(self, audio: np.ndarray) -> str | None:
-        """The allowed name this sounds most like, or None."""
-        speech = speech_only(audio)
-        if len(speech) < MIN_VOICE_S * RATE:
-            return None
-        found = voiceprint(speech[-int(_LONGEST_S * RATE) :], self.model)
-        name, score = max(
-            ((n, float(found @ print_)) for n, print_ in self.allowed.items()), key=lambda pair: pair[1]
-        )
-        if score - float(found @ self.own) - self.threshold + self._pitch_bias(speech) <= 0:
-            return None
-        return name
+        """The name of the person this certainly is, or None."""
+        heard = self.recognise(audio)
+        return heard.name if heard is not None and heard.sure and heard.like > heard.own else None
 
     def allowed_speech(self, audio: np.ndarray) -> np.ndarray:
         """Keep only the stretches that sound like an allowed person. Drops TV, other people, and leftover echo."""
@@ -228,30 +315,24 @@ class VoiceProfile:
         return np.concatenate(kept) if kept else np.zeros(0, dtype=np.float32)
 
     def with_person(self, name: str, audio: np.ndarray) -> VoiceProfile:
-        """Add or replace one allowed voice. Raises VoicesTooAlike when it cannot be told from V.O.I.D."""
+        """Add or replace one allowed voice. Raises VoicesTooAlike when it is not a voice of its own."""
         label = check_name(name) if name != OWNER else OWNER
         mine = _pieces(speech_only(audio))
         if len(mine) < MIN_OWNER_PIECES:
             raise VoicesTooAlike(
                 f"I did not hear enough of {label}'s voice. Have them read the whole passage aloud and try again."
             )
-        print_ = _average([voiceprint(p, self.model) for p in mine])
-        gap = float(print_ @ print_ - print_ @ self.own)
-        if gap < MIN_GAP + self.threshold:
+        found = _average([voiceprint(p, self.model) for p in mine])
+        if likeness(found, self.own) >= _IDENTICAL:
             raise VoicesTooAlike(
-                f"I could not tell {label}'s voice from mine reliably here. Try again further from the speaker."
+                "That was my own voice from the speaker. Have them read the passage themselves."
             )
-        return VoiceProfile(
-            {**self.allowed, label: print_},
-            self.own,
-            self.threshold,
-            self.gap,
-            self.model,
-            self.owner_pitch_hz,
-            self.own_pitch_hz,
-            self.owner_level_db,
-            self.own_level_db,
-        )
+        for other in self.allowed:
+            if other != label and self._likeness(other, found) >= _IDENTICAL:
+                whose = "yours" if other == OWNER else f"{other}'s"
+                raise VoicesTooAlike(f"That sounds exactly like {whose}, which I know already.")
+        lately = {n: p for n, p in self.lately.items() if n != label}
+        return replace(self, allowed={**self.allowed, label: found}, lately=lately)
 
     def without_person(self, name: str) -> VoiceProfile:
         label = name.strip()
@@ -259,17 +340,10 @@ class VoiceProfile:
             raise VoicesTooAlike("The owner's voice cannot be removed on its own. Use Forget my voice.")
         if label not in self.allowed:
             raise VoicesTooAlike(f"{label} is not a known voice.")
-        left = {n: p for n, p in self.allowed.items() if n != label}
-        return VoiceProfile(
-            left,
-            self.own,
-            self.threshold,
-            self.gap,
-            self.model,
-            self.owner_pitch_hz,
-            self.own_pitch_hz,
-            self.owner_level_db,
-            self.own_level_db,
+        return replace(
+            self,
+            allowed={n: p for n, p in self.allowed.items() if n != label},
+            lately={n: p for n, p in self.lately.items() if n != label},
         )
 
     def save(self, path: Path) -> None:
@@ -285,6 +359,8 @@ class VoiceProfile:
         }
         for name, print_ in self.allowed.items():
             payload[f"voice_{name}"] = print_
+        for name, print_ in self.lately.items():
+            payload[f"{_LATELY}_{name}"] = print_
         # Keep the old keys so a previous build can still open a fresh profile as the owner alone.
         payload["owner"] = self.owner
         with path.open("wb") as f:
@@ -317,59 +393,63 @@ class VoiceProfile:
                     notes[1],
                     notes[2],
                     notes[3],
+                    {
+                        n: np.asarray(f[f"{_LATELY}_{n}"], dtype=np.float32)
+                        for n in allowed
+                        if f"{_LATELY}_{n}" in f.files
+                    },
                 )
         except (OSError, ValueError, KeyError):
             return None
 
 
-def learn(owner: np.ndarray, own: list[np.ndarray], model: Path) -> VoiceProfile:
-    """Learn the owner's voice and V.O.I.D.'s, and check on parts kept aside that they really can be told apart.
+def learn(
+    owner: np.ndarray, own: list[np.ndarray], model: Path, *, orders: np.ndarray | None = None
+) -> VoiceProfile:
+    """Learn the owner's voice and V.O.I.D.'s.
 
-    `own` is V.O.I.D.'s voice as the microphone heard it, before and after echo removal.
-    Pitch and level notes are stored too so live listening can reject VOID's own note.
+    `own` is V.O.I.D.'s voice: as it is made, and as the microphone heard it before and after echo removal, as far as
+    it reached the microphone at all. `orders` are short words in the owner's voice, which sound different from
+    sentences. Pitch and level notes are stored too so live listening can reject VOID's own note.
     """
     owner_speech = speech_only(owner)
     mine = _pieces(owner_speech)
-    heard = [_pieces(speech_only(audio)) for audio in own]
     if len(mine) < MIN_OWNER_PIECES:
         raise VoicesTooAlike(
             "I did not hear enough of your voice. Read the whole passage in your normal voice — vary a little "
             "louder and softer — and try again."
         )
-    if len(heard[0]) < 9:
-        raise VoicesTooAlike(
-            "The microphone barely hears my voice from the speaker, so there is nothing to tell apart. "
-            "Turn the speaker up to its normal volume and try again."
-        )
-    kept = len(mine) * 2 // 3
     owner_prints = [voiceprint(p, model) for p in mine]
-    own_prints = [voiceprint(p, model) for p in heard[0]]
-    split = len(own_prints) * 2 // 3
-    # Pieces overlap, so the ones next to the cut are left out of the check.
-    owner_print, own_print = _average(owner_prints[:kept]), _average(own_prints[:split])
-    checks = own_prints[split + 2 :] + [voiceprint(p, model) for rest in heard[1:] for p in rest]
-
-    def score(found: np.ndarray) -> float:
-        return float(found @ owner_print - found @ own_print)
-
-    lowest = min(score(p) for p in owner_prints[kept + 2 :] or owner_prints[-1:])
-    highest = max(score(p) for p in checks or own_prints[-1:])
-    gap = lowest - highest
-    if gap < MIN_GAP:
+    sides = [_average(owner_prints)]
+    if orders is not None and len(short := speech_only(orders)) >= _PIECE_S * RATE:
+        said = _average([voiceprint(p, model) for p in _pieces(short)])
+        # Only when it is plainly the same person, and not the room or V.O.I.D.
+        if float(said @ sides[0]) >= SAME:
+            sides.append(said)
+    heard = [spoken for audio in own if len(spoken := speech_only(audio)) >= 3 * _PIECE_S * RATE]
+    if not heard:
+        raise VoicesTooAlike("I could not hear my own voice, so I cannot tell it from yours. Try again.")
+    own_prints = [[voiceprint(p, model) for p in _pieces(spoken)] for spoken in heard]
+    own_sides = np.stack([_average(prints) for prints in own_prints])
+    if likeness(sides[0], own_sides) >= _IDENTICAL:
         raise VoicesTooAlike(
-            "I could not tell our voices apart reliably here. Try again with the speaker further from the "
-            "microphone or quieter, and stay silent while I talk."
+            "That was my own voice from the speaker, not yours, so I cannot tell us apart. Read the passage yourself."
         )
+    owner_sides = np.stack(sides)
+
+    def lean(found: np.ndarray) -> float:
+        return likeness(found, owner_sides) - likeness(found, own_sides)
+
+    # Halfway between what nearly every piece of the two reaches. One odd moment must not decide it.
+    low = float(np.quantile([lean(p) for p in owner_prints], 0.1))
+    high = float(np.quantile([lean(p) for prints in own_prints for p in prints], 0.9))
     owner_pitch, owner_level = _voice_notes(owner_speech)
-    own_bits = [speech_only(a) for a in own]
-    own_bits = [b for b in own_bits if len(b)]
-    own_joined = np.concatenate(own_bits) if own_bits else owner_speech
-    own_pitch, own_level = _voice_notes(own_joined)
+    own_pitch, own_level = _voice_notes(np.concatenate(heard))
     return VoiceProfile(
-        {OWNER: owner_print},
-        own_print,
-        (lowest + highest) / 2,
-        gap,
+        {OWNER: owner_sides},
+        own_sides,
+        min(_MOST_LEAN, max(_LEAST_LEAN, (low + high) / 2)),
+        low - high,
         model,
         owner_pitch,
         own_pitch,

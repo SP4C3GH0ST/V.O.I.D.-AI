@@ -61,11 +61,11 @@ def test_the_owner_is_known_from_its_own_voice_on_new_sentences(
 
 def test_setup_fails_openly_when_the_voices_cannot_be_told_apart() -> None:
     own = say(TALK, _settings.tts_voice)
-    with pytest.raises(VoicesTooAlike, match="apart"):
+    with pytest.raises(VoicesTooAlike, match="tell us apart"):
         learn(say(READ, _settings.tts_voice), [own], MODEL)
     with pytest.raises(VoicesTooAlike, match="enough of your voice"):
         learn(np.zeros(TARGET_RATE, dtype=np.float32), [own], MODEL)
-    with pytest.raises(VoicesTooAlike, match="barely hears"):
+    with pytest.raises(VoicesTooAlike, match="could not hear my own voice"):
         learn(say(READ, "am_michael"), [np.zeros(5 * TARGET_RATE, dtype=np.float32)], MODEL)
 
 
@@ -91,3 +91,65 @@ def test_another_person_can_be_added_and_forgotten(profile: VoiceProfile, tmp_pa
     assert loaded.without_person("Alex").names() == ["owner"]
     with pytest.raises(VoicesTooAlike, match="owner"):
         loaded.without_person("owner")
+
+
+def test_a_loud_speaker_beside_the_microphone_does_not_make_the_setup_fail() -> None:
+    """The owner's room on 2026-12-30: the reading had V.O.I.D.'s voice in it, and the setup gave up."""
+    own = say(TALK, _settings.tts_voice)
+    read = say(READ, "am_michael").copy()
+    # Its own voice comes in over the last seconds of the reading.
+    late = 0.5 * speaker(own)[: 4 * TARGET_RATE]
+    read[-len(late) :] += late
+    known = learn(read, [own, speaker(own)], MODEL)
+    said = known.recognise(say("Tell me about the last film instead.", "am_michael"))
+    echo = known.recognise(speaker(say("One evening a small boat came out of the fog.", _settings.tts_voice)))
+    assert said is not None and said.sure and not known.is_own(said)
+    assert echo is not None and known.is_own(echo)
+
+
+def test_three_voices_are_told_apart_and_a_stranger_is_none_of_them(
+    profile: VoiceProfile, tmp_path: Path
+) -> None:
+    known = profile.with_person("Alex", say(READ, "bf_emma")).with_person("Sam", say(READ, "am_adam"))
+    path = tmp_path / "profile.npz"
+    known.save(path)
+    loaded = VoiceProfile.load(path, MODEL)
+    assert loaded is not None and loaded.names() == ["owner", "Alex", "Sam"]
+    asked = "What did we decide about the garden yesterday, and what is left to do?"
+    for name, voice in (("owner", "am_michael"), ("Alex", "bf_emma"), ("Sam", "am_adam")):
+        assert loaded.who(say(asked, voice)) == name
+        assert loaded.belongs(say(asked, voice))
+    assert loaded.who(say(asked, "af_nicole")) is None
+    # The same person cannot be saved twice, and V.O.I.D. cannot be saved as a person.
+    with pytest.raises(VoicesTooAlike, match="know already"):
+        loaded.with_person("Kim", say(READ, "bf_emma"))
+    with pytest.raises(VoicesTooAlike, match="my own voice"):
+        loaded.with_person("Kim", say(READ, _settings.tts_voice))
+    # Teaching a voice again replaces it.
+    assert loaded.with_person("Alex", say(READ, "bf_emma")).names() == ["owner", "Alex", "Sam"]
+
+
+def test_how_someone_sounds_today_is_remembered_but_never_drifts_to_another(
+    profile: VoiceProfile, tmp_path: Path
+) -> None:
+    today = say("Good morning. Show me the news and then open my notes from last week.", "am_michael")
+    muffled = np.convolve(today, np.hanning(9) / np.hanning(9).sum(), mode="same").astype(np.float32)
+    later = profile
+    for _ in range(20):
+        later = later.heard_again("owner", muffled)
+    before, after = profile.recognise(muffled), later.recognise(muffled)
+    assert before is not None and after is not None and after.like >= before.like
+    later.save(tmp_path / "p.npz")
+    loaded = VoiceProfile.load(tmp_path / "p.npz", MODEL)
+    assert loaded is not None and "owner" in loaded.lately
+    # Somebody else's speech changes nothing.
+    assert later.heard_again("owner", say(READ, "bf_emma")) is later
+
+
+def test_a_voice_taught_with_an_earlier_version_still_works(profile: VoiceProfile, tmp_path: Path) -> None:
+    owner = profile.owner
+    with (tmp_path / "old.npz").open("wb") as f:
+        np.savez(f, owner=owner, own=profile.own_voice, numbers=np.array([0.1, 0.3]))
+    old = VoiceProfile.load(tmp_path / "old.npz", MODEL)
+    assert old is not None and old.names() == ["owner"]
+    assert old.who(say("Tell me the time and open the last file, please.", "am_michael")) == "owner"

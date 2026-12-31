@@ -16,6 +16,18 @@ describe("mouth track", () => {
     expect(m.shapeAt(2000)).toEqual({ open: 0.8, wide: 0, closed: 1, teeth: 0.5 });
   });
 
+  it("rests while a sentence is held, and goes on with it afterwards", () => {
+    const m = new MouthTrack();
+    m.accept(event("voice.mouth", { fps: 10, at_ms: 1000, track: Array.from({ length: 30 }, () => [100, 50, 0, 0]) }));
+    m.accept(event("voice.mouth", { fps: 10, at_ms: 2000, track: [[0, 50, 0, 0]] }));
+    expect(m.shapeAt(1500).open).toBe(1);
+    expect(m.shapeAt(2050)).toEqual(REST);
+    expect(m.shapeAt(2500)).toEqual(REST);
+    m.accept(event("voice.mouth", { fps: 10, at_ms: 2800, track: [[70, 50, 0, 0], [70, 50, 0, 0]] }));
+    expect(m.shapeAt(2600)).toEqual(REST);
+    expect(m.shapeAt(2850).open).toBeCloseTo(0.7);
+  });
+
   it("stops at once when speech is interrupted", () => {
     const m = new MouthTrack();
     m.accept(event("voice.mouth", { fps: 10, at_ms: 1000, track: [[100, 50], [100, 50]] }));

@@ -1,7 +1,6 @@
 """Hands-free listening and what gets read aloud."""
 
 import threading
-import time
 import wave
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +9,8 @@ import numpy as np
 import pytest
 
 import services.api.voice_service as voice_service
-from void.voice.asr import TARGET_RATE, asr_available, believable, resample_to_16k, wait_for_turn
+from void.voice import asr
+from void.voice.asr import TARGET_RATE, asr_available, believable, goes_on, resample_to_16k, wait_for_turn
 from void.voice.barge import interruption, unfinished, without_echo
 from void.voice.echo import BLOCK, RATE, EchoPath
 from void.voice.mouth import MOUTH_FPS, mouth_track
@@ -138,13 +138,29 @@ def test_a_whole_sentence_is_answered_at_once(whole: str) -> None:
     assert unfinished(whole.replace(".", "...")) and unfinished(whole.replace(".", ","))
 
 
-def test_thinking_time_ends_when_nothing_more_is_said(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(voice_service, "THINKING_S", 0.3)
-    monkeypatch.setattr(voice_service, "speech_spans", lambda _audio: [])
-    quiet = SimpleNamespace(_recorder=SimpleNamespace(snapshot=lambda: np.zeros(2 * RATE, dtype=np.float32)))
-    began = time.monotonic()
-    assert not voice_service.VoiceService._wait_longer(quiet, threading.Event())  # type: ignore[arg-type]
-    assert time.monotonic() - began < 25  # loading the speech detector takes a while on a busy PC
+class Clip:
+    """Plays `audio` to the listener half a second per look."""
+
+    def __init__(self, audio: np.ndarray) -> None:
+        self.audio, self.at = audio, 0
+
+    def __call__(self) -> np.ndarray:
+        self.at += TARGET_RATE // 2
+        return self.audio[: self.at]
+
+
+def test_a_pause_ends_the_turn_unless_they_go_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    def loud(window: np.ndarray) -> list[tuple[int, int]]:
+        at = np.flatnonzero(np.abs(window) > 0.01)
+        return [(int(at[0]), int(at[-1]) + 1)] if len(at) else []
+
+    monkeypatch.setattr(asr, "_voices", loud)
+    said = np.full(TARGET_RATE, 0.1, dtype=np.float32)
+    quiet = np.zeros(3 * TARGET_RATE, dtype=np.float32)
+    ended = Clip(np.concatenate([said, quiet]))
+    assert not goes_on(ended, threading.Event(), TARGET_RATE, 1.0)
+    more = Clip(np.concatenate([said, quiet[: TARGET_RATE // 2], said, quiet]))
+    assert goes_on(more, threading.Event(), TARGET_RATE, 1.0)
 
 
 def _speechlike(seconds: float, seed: int) -> np.ndarray:
@@ -218,17 +234,6 @@ def test_a_quick_answer_is_kept_and_its_own_echo_is_not(
 
 
 needs_asr = pytest.mark.skipif(not asr_available(), reason="faster-whisper/sounddevice not installed")
-
-
-class Clip:
-    """Plays `audio` to the listener half a second per look."""
-
-    def __init__(self, audio: np.ndarray) -> None:
-        self.audio, self.at = audio, 0
-
-    def __call__(self) -> np.ndarray:
-        self.at += TARGET_RATE // 2
-        return self.audio[: self.at]
 
 
 @needs_asr
