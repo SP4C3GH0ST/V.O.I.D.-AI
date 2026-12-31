@@ -45,7 +45,7 @@ FOLDERS: dict[Kind, str] = {"picture": "image", "video": "video"}
 
 
 def own_folder(kind: Kind = "picture") -> Path | None:
-    """The folder chosen for these models under Settings, Model folders."""
+    """The folder chosen for these models under Settings, Models."""
     chosen = models.load_models().get(FOLDERS[kind]) or ""
     return Path(chosen) if chosen else None
 
@@ -70,6 +70,7 @@ def places() -> list[Path]:
     for name in FOLDERS.values():
         listed += [root / name for root in models.candidates()]
         listed.append(models._data_dir() / "models" / name)
+    listed += models.more_places()
     listed += _from_comfy()
     seen: list[Path] = []
     for place in listed:
@@ -136,9 +137,13 @@ def targets(found: Found | None, model: PictureModel) -> list[Path]:
     covered = {_volume(option) for option in options}
     options += [d / "VOID models" / name for d in fixed_drives() if _volume(d) not in covered]
     fitting: list[Path] = []
+    room = model.size + SPARE
+    if found is not None and not found.complete:
+        # Only the rest is fetched. What is here stays where it lies.
+        room -= sum(p.size for p in model.parts if p.role in found.parts)
     for option in options:
         here = found is not None and _volume(option) == _volume(found.folder)
-        needs = 0 if here and found is not None and found.complete else model.size + SPARE
+        needs = 0 if here and found is not None and found.complete else room
         if option not in fitting and free(option) >= needs:
             fitting.append(option)
     return sorted(fitting, key=slow)

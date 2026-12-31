@@ -115,7 +115,7 @@ foreach ($m in (Get-ModelAdvice | Where-Object { -not $_.installed })) {
     ollama pull $m.name
     if ($LASTEXITCODE -ne 0) { throw "$($m.name) could not be downloaded. Start this again to go on." }
 }
-Write-Host '  more of them, and models for pictures and videos, are in V.O.I.D. under Settings, AI models'
+Write-Host '  more of them, and models for pictures and videos, are in V.O.I.D. under Settings, Models'
 
 Write-Step 'Speech and voice (about 2.5 GB the first time)'
 & $script:Python "$PSScriptRoot\setup_voice.py"

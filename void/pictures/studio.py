@@ -10,14 +10,18 @@ import random
 import re
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
+from datetime import date
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from void.awake import awake_for
 from void.control import documents
 from void.models import pc
 from void.models.choice import load_choices
+from void.models.facts import Facts
+from void.models.learned import Measured, all_measured, counts, signature
 from void.personal import models
 from void.pictures import library, reel
 from void.pictures.catalog import MODELS, OFFERED, Kind, Part, PictureModel
@@ -180,6 +184,7 @@ class Studio:
             "fits": pc.this_pc().card_gb >= model.card_gb,
             "card_gb": model.card_gb,
             "folder": str(found.folder) if found is not None and found.complete else "",
+            "edits": model.edits,
             "own": found is not None and found.complete and found.folder in own,
             "slow": lies_slow,
             "targets": [
@@ -211,6 +216,7 @@ class Studio:
                 work.finished = True
 
         self._task = asyncio.create_task(run(), name="pictures")
+        awake_for(self._task, "getting a picture model ready")
         return work
 
     def set_up(self, model: PictureModel, to: Path | None = None) -> Work:
@@ -282,6 +288,10 @@ class Studio:
 
     # One picture or video
 
+    @property
+    def painting(self) -> bool:
+        return self._one.locked()
+
     async def paint(self, job: Job) -> AsyncGenerator[Step | Painted]:
         async with self._one:
             found = await asyncio.to_thread(library.find, job.model)
@@ -291,9 +301,54 @@ class Studio:
                 async for step in steps:
                     yield step
 
+    async def measure(self, model: PictureModel, say: Callable[[str], None]) -> Measured:
+        """Make one of usual size, and smaller ones when the graphics card cannot hold that. Nothing is kept."""
+        room = await asyncio.to_thread(pc.graphics_memory_gb) or 8.0
+        video = model.kind == "video"
+        why = ""
+        for share in (1.0, 0.7, 0.45):
+            if video:
+                frames = film_frames(2.5, model.fps, room)
+                width, height = film_size("wide", room, frames=frames)
+            else:
+                frames, (width, height) = 0, size_for("photo", None, room)
+            job = Job(model, _TRIAL, *_smaller(width, height, share, 32 if video else 16), 7, frames=frames)
+            say(f"Making a {model.kind} of {job.width} by {job.height}")
+            began = time.monotonic()
+            try:
+                async for step in self.paint(job):
+                    if isinstance(step, Painted):
+                        took = time.monotonic() - began
+                        return Measured(
+                            model=model.id,
+                            at=date.today().isoformat(),
+                            for_pc=signature(Facts(model.id, model.size), pc.this_pc()),
+                            load_s=round(took, 1),
+                            options={"share": share} if share < 1 else {},
+                        )
+            except EngineError as e:
+                why = str(e)
+        raise EngineError(why or "it made nothing")
+
+    def learned(self, model: PictureModel) -> Measured | None:
+        """What was found out about it on this PC."""
+        return counts(all_measured().get(model.id), model.size, pc.this_pc())
+
     def on_slow_drive(self, model: PictureModel) -> bool:
         found = library.find(model)
         return found is not None and any(pc.slow(path) for path in found.parts.values())
+
+
+_TRIAL = (
+    "A red wooden rowing boat at a small jetty on a mountain lake at dawn, pine trees on the shore, thin mist over "
+    "the water, soft warm light, photograph"
+)
+
+
+def _smaller(width: int, height: int, share: float, step: int) -> tuple[int, int]:
+    """The same shape with `share` of the pixels."""
+    side = share**0.5
+    return max(256, round(width * side / step) * step), max(256, round(height * side / step) * step)
 
 
 def _note(workspace: Path, key: str) -> Path:
@@ -382,7 +437,11 @@ async def make(
         yield Delta(said := words.format(sir=sir, thing=kind, things=f"{kind}s"))
         yield Completed(said)
         return
-    job = order.job
+    job, known = order.job, await asyncio.to_thread(studio.learned, order.job.model)
+    if known is not None and (share := known.options.get("share")) and not job.source:
+        # "Optimise" found that this card holds only smaller ones.
+        size = _smaller(job.width, job.height, float(share), 32 if kind == "video" else 16)
+        job = replace(job, width=size[0], height=size[1])
     verb = "filming" if kind == "video" else "painting"
     takes = "a few minutes" if kind == "video" else "a moment"
     opening = f"I am {verb} it now. That takes {takes}. " if spoken else ""
@@ -404,10 +463,13 @@ async def make(
                 if isinstance(step, Painted):
                     made_of = step.data
                     continue
-                begun = begun or bool(step.done)
+                begun = begun or (step.stage != "reading" and bool(step.done))
                 if step.stage == "loading" and begun:
                     continue  # a model that is larger than the card is handed over in parts, at every step
-                label = _label(step, verb.capitalize(), loading, kind)
+                if step.stage == "reading":
+                    label = f"Reading {job.model.name} from the drive, {step.done} percent"
+                else:
+                    label = _label(step, verb.capitalize(), loading, kind)
                 if label != shown:
                     yield Stage(shown := label)
         if kind == "video":

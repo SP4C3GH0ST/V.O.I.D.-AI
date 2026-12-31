@@ -13,6 +13,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -41,6 +42,8 @@ ASK_EVERY_S = 0.4
 SPARE_GB = 0.75
 """Left free on the graphics card."""
 LEAST_GB = 2.0
+IDLE_GB = 3.0
+"""What Windows and open windows hold. With more than that in use, a model may still be leaving the card."""
 _FLAGS: dict[Role, str] = {
     "diffusion_model": "--diffusion-model",
     "llm": "--llm",
@@ -48,6 +51,15 @@ _FLAGS: dict[Role, str] = {
     "audio_vae": "--audio-vae",
     "connector": "--embeddings-connectors",
 }
+
+
+_IN_BITS: tuple[Role, ...] = ("llm", "connector")
+"""The files that the engine reads in many small pieces. It reads the painting itself in one go, at full speed."""
+MEMORY_LEFT = 3 * pc.GB
+"""What the other programs of this PC keep while a model is read ahead."""
+_PIECE = 8 * 1024 * 1024
+
+_COUNTED = re.compile(r"\|\s*(\d+)/(\d+) - +[\d.]+(?:s/it|it/s)")
 
 
 class EngineError(Exception):
@@ -80,6 +92,31 @@ class Step:
 class Painted:
     data: bytes
     """A PNG picture, or a WebM video."""
+
+
+async def read_ahead(parts: Mapping[Role, Path]) -> AsyncGenerator[Step]:
+    """Bring what reads the words from a slow drive into memory that nobody needs, where the engine finds it.
+
+    The engine picks its pieces one by one, and a turning disc then gives less than half of its speed. Not more than
+    that: whatever comes later would push it out again.
+    """
+
+    def far() -> tuple[list[tuple[Path, int]], int]:
+        files = [p for role in _IN_BITS if (p := parts.get(role)) is not None and p.is_file() and pc.slow(p)]
+        return [(p, p.stat().st_size) for p in files], pc.free_memory() - MEMORY_LEFT
+
+    files, room = await asyncio.to_thread(far)
+    total, done = min(sum(size for _, size in files), room), 0
+    for path, _ in files:
+        if done >= total:
+            return
+        file = await asyncio.to_thread(path.open, "rb", 0)
+        try:
+            while done < total and (got := len(await asyncio.to_thread(file.read, _PIECE))):
+                done += got
+                yield Step("reading", min(99, done * 100 // total), 100)
+        finally:
+            file.close()
 
 
 async def fetch(
@@ -185,7 +222,14 @@ class Engine:
 
     # Running
 
-    def _command(self, program: Path, parts: Mapping[Role, Path], port: int, key_file: Path) -> list[str]:
+    def _command(
+        self,
+        program: Path,
+        parts: Mapping[Role, Path],
+        port: int,
+        key_file: Path,
+        flags: tuple[str, ...] = (),
+    ) -> list[str]:
         files = [word for role, flag in _FLAGS.items() if role in parts for word in (flag, str(parts[role]))]
         if (adapter := parts.get("adapter")) is not None:
             files += ["--lora-model-dir", str(adapter.parent)]
@@ -196,6 +240,7 @@ class Engine:
             *("--listen-ip", "127.0.0.1", "--listen-port", str(port), "--api-key-file", str(key_file)),
             *files,
             *self._limit(),
+            *flags,
             *readers,
             "--no-media-view",
         ]
@@ -211,10 +256,22 @@ class Engine:
             return []
         return ["--max-vram", f"{max(LEAST_GB, whole - pc.card_in_use_gb() - SPARE_GB):.1f}"]
 
-    async def _start(self, parts: Mapping[Role, Path]) -> httpx.AsyncClient:
+    async def _until_it_is_free(self) -> None:
+        """A model that was told to go takes a moment to leave the card, and the engine is given only what is free."""
+        least, calm = await asyncio.to_thread(pc.card_in_use_gb), 0
+        for _ in range(20):
+            if least < IDLE_GB or calm >= 4:
+                return
+            await asyncio.sleep(ASK_EVERY_S)
+            now = await asyncio.to_thread(pc.card_in_use_gb)
+            calm = 0 if now < least - 0.1 else calm + 1
+            least = min(least, now)
+
+    async def _start(self, parts: Mapping[Role, Path], more: tuple[str, ...] = ()) -> httpx.AsyncClient:
         program = await asyncio.to_thread(self.program)
         if program is None:
             raise EngineError("The picture engine is not set up yet.")
+        await self._until_it_is_free()
         port, key = _port(), secrets.token_urlsafe(32)
         key_file = self._root / f"key-{port}"
         flags = CREATE_SUSPENDED | 0x08000000 if sys.platform == "win32" else 0
@@ -225,7 +282,7 @@ class Engine:
             self._log = self._log_path.open("wb")
             self._job = KillOnCloseJob()
             self._proc = subprocess.Popen(  # noqa: S603 - the pinned program, checked by its SHA-256
-                self._command(program, parts, port, key_file),
+                self._command(program, parts, port, key_file, more),
                 cwd=program.parent,
                 stdin=subprocess.DEVNULL,
                 stdout=self._log,
@@ -255,6 +312,20 @@ class Engine:
         finally:
             await asyncio.to_thread(key_file.unlink, missing_ok=True)
 
+    def _painted_steps(self, total: int) -> int:
+        """How many steps its log counts.
+
+        A model that is larger than the card is handed over in parts at every step, and the engine then tells
+        only of that.
+        """
+        try:
+            with self._log_path.open("rb") as log_file:
+                log_file.seek(max(0, self._log_path.stat().st_size - 8_192))
+                said = log_file.read().decode("utf-8", "replace")
+        except OSError:
+            return 0
+        return max((int(done) for done, of in _COUNTED.findall(said) if int(of) == total), default=0)
+
     def _last_words(self) -> str:
         """Why it ended, from its own log."""
         try:
@@ -267,8 +338,11 @@ class Engine:
     async def paint(self, job: Job, parts: Mapping[Role, Path]) -> AsyncGenerator[Step | Painted]:
         """One picture or video. The engine is gone again afterwards, whatever happened."""
         try:
+            async with contextlib.aclosing(read_ahead(parts)) as reading:
+                async for step in reading:
+                    yield step
             yield Step("starting")
-            client = await self._start(parts)
+            client = await self._start(parts, job.model.flags)
             films = job.model.kind == "video"
             order = _order(job, parts.get("adapter"))
             asked = await client.post(f"/sdcpp/v1/{'vid' if films else 'img'}_gen", json=order)
@@ -287,6 +361,10 @@ class Engine:
                     why = str((state.get("error") or {}).get("message") or "no reason given")[:200]
                     raise EngineError(f"The picture engine gave up: {why}.")
                 now = _step(state.get("progress") or {})
+                if now.stage == "loading" and (
+                    done := await asyncio.to_thread(self._painted_steps, job.model.steps)
+                ):
+                    now = Step("sampling", done, job.model.steps)
                 if now != last:
                     last, changed = now, time.monotonic()
                     yield now

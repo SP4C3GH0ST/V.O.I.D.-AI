@@ -5,14 +5,19 @@ from __future__ import annotations
 import ctypes
 import os
 import shutil
+import struct
 import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+import psutil
+
 GB = 1024**3
 DESKTOP_GB = 1.5
 """What Windows and the programs on the screen keep of the graphics card."""
+MODEL_CARD_GB = 4.0
+"""Less than that is the graphics part of a processor, or too small to help."""
 
 
 @dataclass(frozen=True)
@@ -22,12 +27,18 @@ class Pc:
     card_gb: float
     memory_gb: float
     processors: int
+    cards: int = 1
+    """How many graphics cards are large enough for a model."""
+    fast: int = 0
+    """The full cores of a processor that has slower ones too. 0 when all are alike."""
 
 
 @lru_cache(maxsize=1)
 def this_pc() -> Pc:
-    card, size = graphics_card()
-    return Pc(card, round(size, 1), round(memory_gb(), 1), os.cpu_count() or 1)
+    cards = graphics_cards()
+    card, size = max(cards, key=lambda c: c[1], default=("", 0.0))
+    many = sum(1 for _, gb in cards if gb >= MODEL_CARD_GB)
+    return Pc(card, round(size, 1), round(memory_gb(), 1), os.cpu_count() or 1, max(1, many), fast_cores())
 
 
 def country() -> str:
@@ -69,14 +80,86 @@ def free_memory() -> int:
     return _memory()[1]
 
 
-def graphics_card() -> tuple[str, float]:
-    """The largest graphics card and its memory in GB. ("", 0) when none can be read."""
+def memory_to_give() -> int:
+    """What Windows can still promise to programs, in bytes, with the page file. A model on the graphics card counts
+    too. 0 when it is not known.
+    """
+    now = _Memory(length=ctypes.sizeof(_Memory))
+    if sys.platform != "win32" or not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(now)):
+        return 0
+    return int(now.page_free)
+
+
+def too_little_memory(needs_gb: float) -> str:
+    """Why a model did not load, for the owner, when it was the memory. Empty when there was enough."""
+    left = memory_to_give() / GB
+    if not left or left > needs_gb + 1:
+        return ""
+    return (
+        f"Windows has {left:.0f} GB left to give to programs, and it needs about {needs_gb:.0f}. "
+        "Close programs that you do not need, then try again."
+    )
+
+
+def fast_cores() -> int:
+    """How many full cores the processor has. Newer ones have small cores too, and work that is split evenly among all
+    of them is only as fast as the slowest. 0 when all cores are alike, or when Windows does not say.
+    """
     if sys.platform != "win32":
-        return "", 0.0
+        return 0
+    ask, size = ctypes.WinDLL("kernel32").GetLogicalProcessorInformationEx, ctypes.c_ulong(0)
+    ask(0, None, ctypes.byref(size))
+    held = ctypes.create_string_buffer(max(size.value, 1))
+    if not ask(0, held, ctypes.byref(size)):
+        return 0
+    return _fastest(held.raw[: size.value])
+
+
+def _fastest(told: bytes) -> int:
+    """From Windows' list of cores: what it is, how long the entry is, some flags, and how fast the core is."""
+    speeds: list[int] = []
+    at = 0
+    while at + 10 <= len(told):
+        entry, length = struct.unpack_from("<II", told, at)
+        if length < 10:
+            return 0
+        if entry == 0:
+            speeds.append(told[at + 9])
+        at += length
+    return speeds.count(max(speeds)) if len(set(speeds)) > 1 else 0
+
+
+_ENGINES = frozenset({"llama-server.exe", "ollama_llama_server.exe"})
+
+
+def give_memory_back() -> None:
+    """Let go of the parts of a model file that only passed through the memory on their way to the graphics card.
+
+    Windows goes on counting them as in use by the engine, many GB, and other programs would run short. Nothing is
+    lost: what the engine still needs is there again at once.
+    """
+    if sys.platform != "win32":
+        return
+    kernel, ps = ctypes.WinDLL("kernel32"), ctypes.WinDLL("psapi")
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    for process in psutil.process_iter(["name"]):
+        if process.info["name"] not in _ENGINES:
+            continue
+        # The right to ask about it and to change how much memory it holds, no more.
+        handle = kernel.OpenProcess(0x0400 | 0x0100, False, process.pid)
+        if handle:
+            ps.EmptyWorkingSet(ctypes.c_void_p(handle))
+            kernel.CloseHandle(ctypes.c_void_p(handle))
+
+
+def graphics_cards() -> list[tuple[str, float]]:
+    """The graphics cards and their memory in GB. Empty when none can be read."""
+    if sys.platform != "win32":
+        return []
     import winreg
 
     cards = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
-    name, best = "", 0
+    found: list[tuple[str, float]] = []
     for number in range(16):
         try:
             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, rf"{cards}\{number:04d}") as card:
@@ -84,13 +167,13 @@ def graphics_card() -> tuple[str, float]:
                 called, _ = winreg.QueryValueEx(card, "DriverDesc")
         except OSError:
             continue
-        if isinstance(size, int) and size > best:
-            name, best = str(called), size
-    return name, best / GB
+        if isinstance(size, int) and size > 0:
+            found.append((str(called), size / GB))
+    return found
 
 
 def graphics_memory_gb() -> float:
-    return graphics_card()[1]
+    return max((gb for _, gb in graphics_cards()), default=0.0)
 
 
 class _Number(ctypes.Structure):

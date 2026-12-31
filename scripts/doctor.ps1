@@ -34,7 +34,7 @@ Check 'postgres bound to loopback only' {
 } 'compose must publish it on 127.0.0.1 only'
 Check 'postgres reachable' { $p = Get-DatabasePort; if ($p) { "127.0.0.1:$p" } } 'close V.O.I.D. and start it again; it picks a free port'
 Check 'ollama reachable' { (Invoke-RestMethod http://127.0.0.1:11434/api/version -TimeoutSec 3).version } 'start the Ollama app'
-Check 'a language model' { (Invoke-RestMethod http://127.0.0.1:11434/api/tags -TimeoutSec 3).models.Count } 'get one in V.O.I.D. under Settings, AI models'
+Check 'a language model' { (Invoke-RestMethod http://127.0.0.1:11434/api/tags -TimeoutSec 3).models.Count } 'get one in V.O.I.D. under Settings, Models'
 foreach ($m in Get-ModelAdvice) {
     Check "$($m.name) (suits this PC for: $($m.why))" { if ($m.installed) { 'here' } } "ollama pull $($m.name)" -Optional
 }

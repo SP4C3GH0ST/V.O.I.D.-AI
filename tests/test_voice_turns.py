@@ -4,13 +4,22 @@ import threading
 import wave
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
 
 import services.api.voice_service as voice_service
-from void.voice import asr
-from void.voice.asr import TARGET_RATE, asr_available, believable, goes_on, resample_to_16k, wait_for_turn
+from void.voice import asr, spotter
+from void.voice.asr import (
+    TARGET_RATE,
+    asr_available,
+    believable,
+    goes_on,
+    resample_to_16k,
+    sayable,
+    wait_for_turn,
+)
 from void.voice.barge import interruption, unfinished, without_echo
 from void.voice.echo import BLOCK, RATE, EchoPath
 from void.voice.mouth import MOUTH_FPS, mouth_track
@@ -121,6 +130,27 @@ def test_a_phrase_made_up_from_noise_is_dropped_but_a_real_one_is_kept() -> None
     assert not believable([("Thank", 0, 0.1, 0.03), ("you.", 0.1, 0.2, 1.0)])
     assert believable([("Thank", 0, 0.3, 0.85), ("you.", 0.3, 0.5, 0.91)])
     assert believable([("Okay,", 0, 0.3, 0.19), ("bye.", 0.3, 0.5, 0.86)])
+
+
+def test_more_words_than_anybody_can_say_were_never_said(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ "Wait." 111 times out of 1.6 seconds of echo once ended a story."""
+
+    class Stuck:
+        said = 111
+
+        def transcribe(self, _audio: Any, **_: Any) -> tuple[list[Any], None]:
+            words = [SimpleNamespace(word=" Wait.", start=0.0, end=1.5, probability=0.9)] * self.said
+            text = " Wait." * self.said
+            return [SimpleNamespace(words=words, text=text, avg_logprob=-0.1, no_speech_prob=0.0)], None
+
+    stuck, sound = Stuck(), np.zeros(int(1.6 * TARGET_RATE), np.float32)
+    monkeypatch.setattr(asr, "_load_model", lambda *_: stuck)
+    assert asr._transcribe(Path(), "", sound, beam_size=1) == ([], "")
+    assert spotter._read(stuck, sound) == ([], 0.0)
+    # Said by someone in a hurry it still counts.
+    stuck.said = 6
+    assert len(asr._transcribe(Path(), "", sound, beam_size=1)[0]) == 6 == len(spotter._read(stuck, sound)[0])
+    assert sayable(40, 6.5) and not sayable(80, 6.5)
 
 
 def test_someone_thinking_in_the_middle_of_a_sentence_is_waited_for() -> None:

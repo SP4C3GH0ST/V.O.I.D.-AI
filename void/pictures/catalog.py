@@ -50,6 +50,8 @@ class PictureModel:
     """The smallest graphics card on which it is worth the wait."""
     fps: int = 0
     """Pictures a second, for a video model."""
+    flags: tuple[str, ...] = ()
+    """What the engine is told for this model alone."""
 
     @property
     def size(self) -> int:
@@ -76,7 +78,7 @@ KREA_2 = PictureModel(
     id="krea2-turbo",
     name="Krea 2 Turbo",
     maker="Krea",
-    about="Photos, art and lettering at up to 2048 pixels",
+    about="The most natural photos, art and lettering",
     licence="Krea 2 Community License",
     licence_url="https://huggingface.co/krea/Krea-2-Turbo/blob/main/LICENSE.pdf",
     parts=(
@@ -116,10 +118,10 @@ _Z_IMAGE = "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/6fc90a3b1b653
 _QWEN_4B = Part(
     "llm",
     "text_encoders",
-    "qwen_3_4b_fp8_mixed.safetensors",
-    5_631_994_051,
-    "72450b19758172c5a7273cf7de729d1c17e7f434a104a00167624cba94f68f15",
-    f"{_Z_IMAGE}/text_encoders/qwen_3_4b_fp8_mixed.safetensors",
+    "Qwen3-4B-Q8_0.gguf",
+    4_280_404_704,
+    "8c2f07f26af9747e41988551106f149b03eb9b5cb6df636027b6bf6278473300",
+    "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q8_0.gguf",
 )
 Z_IMAGE = PictureModel(
     id="z-image-turbo",
@@ -252,6 +254,8 @@ MINIMAX_H3 = PictureModel(
     barred=frozenset({*_EUROPEAN_UNION.split(), "GB", "KR", "US"}),
     card_gb=12.0,
     fps=24,
+    # Smaller pieces of work at a time: a long video otherwise overfills a 16 GB card and takes twice as long.
+    flags=("--model-args", "minimax_h3_attn_chunk_budget=0.5"),
 )
 
 MODELS: tuple[PictureModel, ...] = (KREA_2, Z_IMAGE, FLUX_2_KLEIN, MINIMAX_H3)

@@ -45,6 +45,9 @@ _STALLED_S = 5.0
 # against 85% for a real one, measured 2026-12-24), so a short text with such a word was never said.
 _SHORT_WORDS = 4
 _UNBELIEVED = 0.1
+# Given a little echo, it can also get stuck: "Wait." 111 times for 1.6 seconds of sound (measured 2026-12-31). The
+# fastest speakers say five to six words a second, and short pieces of sound often begin inside a word.
+_MOST_WORDS_A_SECOND, _MOST_WORDS_AT_ONCE = 9.0, 12
 _BASE_PROMPT = (
     "Hey VOID. Clear conversational English for a desktop assistant named VOID. "
     "Hi. How are you? I like you. Thank you. Stop. Wait. Enough. Cancel. Hold on. "
@@ -189,7 +192,14 @@ def _transcribe(
     words = [
         (w.word, float(w.start), float(w.end), float(w.probability)) for s in kept for w in s.words or []
     ]
+    if not sayable(len(words), len(audio) / TARGET_RATE):
+        return [], ""
     return words, "".join(s.text for s in kept).strip()
+
+
+def sayable(words: int, seconds: float) -> bool:
+    """Whether anybody can say that many words in that time."""
+    return words <= max(_MOST_WORDS_AT_ONCE, _MOST_WORDS_A_SECOND * seconds)
 
 
 def believable(words: list[Heard]) -> bool:

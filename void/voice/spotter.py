@@ -82,6 +82,8 @@ def _read(model: Any, audio: np.ndarray) -> Look:
             continue
         out.extend((word, 0.0, 0.0) for word in segment.text.split())
         certain.append(math.exp(segment.avg_logprob))
+    if not asr.sayable(len(out), len(audio) / asr.TARGET_RATE):
+        return [], 0.0
     return out, sum(certain) / max(1, len(certain))
 
 

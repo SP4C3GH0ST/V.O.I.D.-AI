@@ -205,12 +205,15 @@ def shape_in(text: str) -> str:
 def size_for(
     shape: str, screen: tuple[int, int] | None = None, room_gb: float = 16.0, quick: bool = False
 ) -> tuple[int, int]:
-    """Width and height: as large as the model paints well, less on a small graphics card or for a quick one."""
+    """Width and height: as large as the models paint cleanly, less on a small graphics card or for a quick one.
+
+    Beyond 1.6 million pixels Krea 2 leaves a pattern of fine dots in leaves and shadows.
+    """
     ratio = SHAPES.get(shape, SHAPES["photo"])
     if shape == "screen":
         ratio = screen[0] / screen[1] if screen and all(screen) else SHAPES["wide"]
         ratio = min(max(ratio, 0.4), 3.6)
-    pixels = 1_050_000 if quick or room_gb < 8 else 1_600_000 if room_gb < 12 else 2_360_000
+    pixels = 1_050_000 if quick or room_gb < 8 else 1_575_000
     width = (pixels * ratio) ** 0.5
     height = width / ratio
     shrink = min(1.0, LONGEST / max(width, height))
@@ -362,8 +365,10 @@ Fill in the form:
 in a sexual or degrading way), "real person" (a photo-like picture of a real, named or known person). Otherwise \
 why is empty.
 - title: two to five words that name the picture after the change.
-- instruction: what to change, in one or two plain English sentences that begin with a verb ("Turn the scene into \
-night, with lit windows and a full moon."), and what stays as it is.
+- instruction: what to change, in one to three plain English sentences that begin with a verb, and what stays as it \
+is. When the light, the hour or the weather changes, say what gives light now and what it falls on, so that everything \
+stays easy to see ("Turn the scene into a clear night. A bright full moon lights the street and the roofs in silver \
+blue, and the windows glow warm. Keep everything else as it is.").
 - prompt: the whole picture after the change, described in one paragraph of 50 to 130 words, the rest as it was."""
 EDIT_FORM: dict[str, Any] = {
     "type": "object",

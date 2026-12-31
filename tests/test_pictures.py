@@ -21,7 +21,7 @@ from void.models import pc
 from void.personal import models
 from void.pictures import catalog, library, reel, studio, wish
 from void.pictures.catalog import MODELS, Build, Part, PictureModel, Role
-from void.pictures.engine import Engine, EngineError, Job, Painted, Step, fetch
+from void.pictures.engine import MEMORY_LEFT, Engine, EngineError, Job, Painted, Step, fetch, read_ahead
 from void.pictures.library import LibraryError
 from void.pictures.studio import Studio, make
 from void.pictures.wish import Made, Plan
@@ -109,7 +109,7 @@ def test_sizes_fit_the_model(shape: str, room: float) -> None:
     width, height = wish.size_for(shape, (5120, 1440), room)
     assert width % 16 == 0 and height % 16 == 0
     assert 256 <= min(width, height) and max(width, height) <= wish.LONGEST
-    assert width * height <= 2_500_000
+    assert width * height <= 1_650_000  # above that Krea 2 leaves a pattern of dots
 
 
 def test_a_wallpaper_has_the_shape_of_the_screen() -> None:
@@ -212,12 +212,17 @@ def test_a_file_of_the_wrong_size_does_not_count(shelf: Path) -> None:
 def test_every_drive_with_room_is_offered_once_and_the_fast_one_first(
     shelf: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(library, "_volume", lambda path: path.parts[len(shelf.parts)])
+    monkeypatch.setattr(library, "_volume", lambda path: path.parts[len(shelf.parts) :][:1])
     monkeypatch.setattr(library, "fixed_drives", lambda: [shelf / "ollama", shelf / "fast", shelf / "full"])
     monkeypatch.setattr(library, "free", lambda folder: 0 if "full" in folder.parts else 10**9)
     monkeypatch.setattr(library, "slow", lambda folder: "fast" not in folder.parts)
     offered = [p.relative_to(shelf).as_posix() for p in library.targets(None, SMALL)]
     assert offered == ["fast/VOID models/image", "ollama/image", "data/models/image"]
+    # With all but one small file here, a drive only needs room for that file.
+    _fill(shelf / "comfy", "diffusion_model", "llm")
+    rest = next(p.size for p in SMALL.parts if p.role == "vae")
+    monkeypatch.setattr(library, "free", lambda _folder: library.SPARE + rest)
+    assert library.targets(library.find(SMALL), SMALL) and not library.targets(None, SMALL)
 
 
 @pytest.mark.parametrize("same_drive", [True, False])
@@ -337,8 +342,10 @@ async def test_a_strange_archive_is_refused(tmp_path: Path, entries: dict[str, b
 
 
 class _StandIn(Engine):
-    def _command(self, program: Path, parts: Any, port: int, key_file: Path) -> list[str]:
-        return [sys.executable, *super()._command(program, parts, port, key_file)[:-1]]
+    def _command(
+        self, program: Path, parts: Any, port: int, key_file: Path, flags: tuple[str, ...] = ()
+    ) -> list[str]:
+        return [sys.executable, *super()._command(program, parts, port, key_file, flags)[:-1]]
 
 
 @pytest.fixture
@@ -362,6 +369,36 @@ async def test_a_picture_from_start_to_end(painter: _StandIn) -> None:
     assert steps and steps[-1] == Step("sampling", 8, 8)
     assert isinstance(seen[-1], Painted) and Image.open(io.BytesIO(seen[-1].data)).size == (64, 48)
     assert painter._proc is None and not list(painter._root.glob("key-*"))
+
+
+async def test_from_a_slow_drive_what_reads_the_words_is_read_in_one_go_first(
+    painter: _StandIn, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parts: dict[Role, Path] = {}
+    for role, size in (("diffusion_model", 60_000_000), ("llm", 90_000_000), ("vae", 10_000_000)):
+        parts[role] = tmp_path / role  # type: ignore[index]
+        parts[role].write_bytes(bytes(size))  # type: ignore[index]
+    drive = [True]
+    monkeypatch.setattr(pc, "slow", lambda _: drive[0])
+    monkeypatch.setattr(pc, "free_memory", lambda: 16 * pc.GB)
+
+    async def read() -> list[int]:
+        return [s.done async for s in read_ahead(parts) if s.stage == "reading"]
+
+    told = await read()
+    assert told == sorted(told) and told[-1] == 99 and 5 < told[0] < 12 and len(told) == 11
+    # Only as far as the memory goes, and not at all from a fast drive.
+    monkeypatch.setattr(pc, "free_memory", lambda: MEMORY_LEFT + 20_000_000)
+    assert len(await read()) == 3
+    monkeypatch.setattr(pc, "free_memory", lambda: MEMORY_LEFT - 1)
+    assert await read() == []
+    drive[0] = False
+    monkeypatch.setattr(pc, "free_memory", lambda: 16 * pc.GB)
+    assert await read() == []
+    drive[0] = True
+    seen = [s async for s in painter.paint(Job(SMALL, "a fox", 64, 48, 7), parts)]
+    stages = [s.stage for s in seen if isinstance(s, Step)]
+    assert stages.index("starting") == stages.count("reading") > 0 and isinstance(seen[-1], Painted)
 
 
 async def test_the_engine_ends_when_nobody_waits_any_more(painter: _StandIn) -> None:
@@ -895,3 +932,29 @@ def test_the_engine_takes_only_what_is_free_on_the_card(
     monkeypatch.setattr(pc, "graphics_memory_gb", lambda: card)
     monkeypatch.setattr(pc, "card_in_use_gb", lambda: in_use)
     assert Engine(tmp_path, _build(b""))._limit() == limit
+
+
+def test_steps_are_counted_while_the_engine_hands_over_parts(tmp_path: Path) -> None:
+    engine = Engine(tmp_path, _build(b""))
+    assert engine._painted_steps(4) == 0
+    engine._log_path.parent.mkdir(parents=True)
+    engine._log_path.write_text(
+        "  |####| 965/965 - 308.78MB/s\x1b[K\n  |==>   | 1/4 -  70.27s/it - ETA 03:30\x1b[K\r"
+        "  |====> | 2/4 -  47.60s/it - ETA 01:57\x1b[K\r  |=>| 11/18 -  10.87it/s\x1b[K",
+        encoding="utf-8",
+    )
+    assert engine._painted_steps(4) == 2
+
+
+async def test_the_engine_waits_until_the_chat_model_has_left_the_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    in_use = iter([10.0, 10.0, 6.0, 2.2])
+    monkeypatch.setattr("void.pictures.engine.ASK_EVERY_S", 0.0)
+    monkeypatch.setattr("void.pictures.engine.pc.card_in_use_gb", lambda: next(in_use))
+    await Engine(tmp_path, _build(b""))._until_it_is_free()
+    assert not list(in_use)
+    held = iter([9.0] * 6)  # a game keeps it: no point in waiting long
+    monkeypatch.setattr("void.pictures.engine.pc.card_in_use_gb", lambda: next(held))
+    await Engine(tmp_path, _build(b""))._until_it_is_free()
+    assert len(list(held)) == 1

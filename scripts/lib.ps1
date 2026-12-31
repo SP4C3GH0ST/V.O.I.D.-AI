@@ -176,6 +176,13 @@ function Get-VoidDesktopExe {
 function Start-ModelWarmup([string]$Model = '') {
     if (-not (Test-Ollama)) { return }
     $order = if ($Model) { $null } else { Get-WarmOrder }
+    if ($order.then) {
+        # The large model can still be on the graphics card from before. Then nothing has to be loaded.
+        try {
+            $now = Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/ps' -TimeoutSec 3
+            if (@($now.models.name) -contains $order.then) { Write-Ok "$($order.then) is loaded"; return }
+        } catch { Write-Verbose "Ollama did not say what is loaded: $_" }
+    }
     if (-not $Model) { $Model = if ($order) { $order.model } else { Get-PreferredModel } }
     New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null
     # Same ctx as void.runtime.assistant.CONTEXT_TOKENS (12k) — mismatched ctx forces a full reload.
