@@ -38,7 +38,8 @@ class Settings(BaseSettings):
     workspace_root: Path | None = None
 
     db_host: str = "127.0.0.1"
-    db_port: int = 55432
+    # The start script passes another one when this is taken. Not a high port: Windows reserves blocks of those.
+    db_port: int = 25432
     db_name: str = "void"
     db_user: str = "void"
 

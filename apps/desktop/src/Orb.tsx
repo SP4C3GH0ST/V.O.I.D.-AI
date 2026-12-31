@@ -60,7 +60,7 @@ export function Orb() {
         if (typeof delta === "string" && delta) setReply((t) => t + delta);
       }
     });
-  }, [talk.phase, state]);
+  }, [talk.phase, state.subscribe]);
 
   const talkBlocked = !state.voice?.asr_available
     ? "Speech recognition is not available."

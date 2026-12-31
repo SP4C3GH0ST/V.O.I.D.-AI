@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -112,6 +113,11 @@ async def list_conversations(
     return [_conversation(r) for r in rows]
 
 
+async def count_conversations(s: AsyncSession, principal_id: str) -> int:
+    q = select(func.count()).select_from(ConversationRow).where(ConversationRow.principal_id == principal_id)
+    return int(await s.scalar(q) or 0)
+
+
 async def update_conversation(
     s: AsyncSession, conversation_id: UUID, *, title: str | None = None, pinned: bool | None = None
 ) -> Conversation | None:
@@ -157,6 +163,43 @@ async def user_messages(s: AsyncSession, conversation_id: UUID, limit: int = 200
         .limit(limit)
     )
     return [r or "" for r in rows]
+
+
+@dataclass(frozen=True)
+class Line:
+    seq: int
+    at: datetime
+    text: str
+    mine: bool
+    """Said by V.O.I.D."""
+    guest: bool
+    """Said by somebody other than the owner."""
+
+
+async def said_since(s: AsyncSession, seq: int, limit: int) -> list[Line]:
+    """What was said in any conversation after this event, oldest first."""
+    rows = await s.execute(
+        select(EventRow.seq, EventRow.timestamp, EventRow.type, EventRow.payload)
+        .where(
+            EventRow.seq > seq,
+            EventRow.conversation_id.is_not(None),
+            EventRow.type.in_(
+                [EventType.CONVERSATION_USER_SUBMITTED.value, EventType.MODEL_STREAM_COMPLETED.value]
+            ),
+        )
+        .order_by(EventRow.seq)
+        .limit(limit)
+    )
+    return [
+        Line(
+            seq=r.seq,
+            at=r.timestamp,
+            text=str(r.payload.get("text") or ""),
+            mine=r.type == EventType.MODEL_STREAM_COMPLETED.value,
+            guest=bool(r.payload.get("guest")),
+        )
+        for r in rows
+    ]
 
 
 async def chat_turns(s: AsyncSession, session_ref: str, limit: int = 60) -> list[dict[str, str]]:

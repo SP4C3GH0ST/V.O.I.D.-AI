@@ -18,10 +18,14 @@ import { Memory } from "./screens/Memory";
 import { Permissions } from "./screens/Permissions";
 import { Settings } from "./screens/Settings";
 import { MemoryTags } from "./MemoryTags";
+import { chatPane, openIn, taskPane } from "./artifacts";
 import { Inbox } from "./Inbox";
+import { emitMenu } from "./menuBus";
+import { followOverview } from "./overview";
 import { NoticeBell, Notices } from "./Notices";
 import { LoadingScreen } from "./screens/Loading";
 import { AppMenu } from "./AppMenu";
+import { ContextMenu } from "./menu/ContextMenu";
 import { StatusBar } from "./StatusBar";
 import { useAppearance } from "./settings";
 import { useVoid } from "./useVoid";
@@ -53,6 +57,20 @@ export function App() {
     });
     return window.void.onOrb(setOrbEnabled);
   }, []);
+  const connected = state.connection === "connected";
+  useEffect(() => (connected ? followOverview(state.subscribe) : undefined), [connected, state.subscribe]);
+  const toTasks = useCallback(() => setScreen("projects"), []);
+  /** A file shows beside the tasks when they are open, and beside the chat from everywhere else. */
+  const showFile = useCallback(
+    (path: string) => {
+      if (screen === "projects") return openIn(taskPane, path);
+      emitMenu("view-chat");
+      openIn(chatPane, path);
+    },
+    [screen],
+  );
+  const toChats = useCallback(() => emitMenu("chat-home"), []);
+  const toCode = useCallback((path: string) => emitMenu(`code:${path}`), []);
   useEffect(() => {
     const onMenu = () => setScreen("home");
     window.addEventListener("void-menu", onMenu);
@@ -84,6 +102,7 @@ export function App() {
     const r = await window.void.setOrb(enabled);
     if (r.ok) setOrbEnabled(r.value);
   };
+  const go = useCallback((id: string) => setScreen(SCREENS.find((s) => s.id === id)?.id ?? "home"), []);
 
   const lowPower = state.companion?.low_power ?? false;
   // Redrawing only when something changes leaves the GPU to the game or editor.
@@ -132,7 +151,16 @@ export function App() {
           <img className="brand-icon" src="./icon.png" width={36} height={36} alt="" aria-hidden />
           <span className="name">V.O.I.D.</span>
         </div>
-        <AppMenu />
+        <AppMenu
+          screens={SCREENS}
+          screen={screen}
+          go={go}
+          appearance={appearance}
+          setAppearance={setAppearance}
+          orb={orbEnabled}
+          setOrb={(on) => void setOrb(on)}
+          stopAll={() => void stopAll()}
+        />
         <div className="status">
           <span className={`state-chip ${state.core.status}`} title={state.core.detail}>
             {STATUS_LABEL[state.core.status]}
@@ -145,12 +173,12 @@ export function App() {
           )}
           <div className="pills">
             <StatusPill label="API" state={state.apiError ? "down" : state.health ? "ok" : "pending"} />
-          {state.health?.components.map((c) => (
-            <StatusPill key={c.name} label={c.name} state={c.status} title={c.detail ?? undefined} />
-          ))}
-          <StatusPill label="events" state={state.connection === "connected" ? "ok" : "degraded"} title={state.connection} />
+            {state.health?.components.map((c) => (
+              <StatusPill key={c.name} label={c.name} state={c.status} title={c.detail ?? undefined} />
+            ))}
+            <StatusPill label="events" state={connected ? "ok" : "degraded"} title={state.connection} />
           </div>
-          <Inbox state={state} onOpenTasks={() => setScreen("projects")} />
+          <Inbox onOpenTasks={toTasks} onOpenFile={showFile} />
           <NoticeBell state={state} />
           <button className="stop" onClick={() => void stopAll()} title="Cancel every running task (Ctrl+Shift+S)" data-testid="stop-all">
             <Square size={11} fill="currentColor" aria-hidden />
@@ -211,7 +239,7 @@ export function App() {
             setAppearance={setAppearance}
             visible={screen === "home"}
             request={request}
-            onOpenProjects={() => setScreen("projects")}
+            onOpenProjects={toTasks}
           />
           {screen === "approvals" && <Approvals state={state} />}
           {screen === "permissions" && <Permissions />}
@@ -226,10 +254,11 @@ export function App() {
             />
           )}
           {screen === "memory" && <Memory state={state} />}
-          {screen === "projects" && <Projects state={state} />}
+          {screen === "projects" && <Projects state={state} onOpenCode={toCode} />}
         </main>
       </div>
-      <StatusBar state={state} />
+      <StatusBar state={state} onOpenChats={toChats} />
+      <ContextMenu />
     </div>
   );
 }

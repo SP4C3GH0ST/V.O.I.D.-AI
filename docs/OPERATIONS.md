@@ -79,19 +79,18 @@ Ollama is started if it is not running. `gemma4:12b`, `qwen3:8b` and `qwen3:14b`
 - **Voice:** the voice button starts a conversation: talk, pause, and V.O.I.D. acts and answers aloud, then listens again. Say goodbye, press End, or stay silent for three minutes to finish; Interrupt cuts a reply short and listens at once. The microphone button only dictates into the message box. Mute turns microphone and speech off. Install the natural voice with `scripts\setup_voice.py`. The face button on the brain tile, or Settings → Appearance → Show, switches between the brain and the face.
 - **Settings → Voice:** transcription engine and microphone status, current voice state, and the mute checkbox. The whisper model files live on `<models folder>\whisper` on this PC (`asr_model_root` setting).
 - **Volume while it talks:** one level from the first word to the last. V.O.I.D. no longer gets quieter to listen for you.
-- **If V.O.I.D. answers itself:** it should not be able to, because it does not listen while it speaks. Please keep the log: look in `%LOCALAPPDATA%\VOID\logs` for lines with `after echo removal`. They give the level before and after and the measured delay of the speaker. Less than 15 dB of difference means the echo is not being found.
+- **If V.O.I.D. answers itself:** it should not. Please keep the log: `%LOCALAPPDATA%\VOID\logs`, lines with `after echo removal`. They give the level before and after and the measured delay of the speaker. Less than 15 dB of difference means the echo is not being found.
 - **Test account for broader desktop control:** UFO-style automation stays disabled until it can run in the separate standard account. The owner creates it once, elevated: `powershell -ExecutionPolicy RemoteSigned -File scripts\setup-test-account.ps1` (prompts for a password; the script stores nothing). Remove it later with `Remove-LocalUser -Name voidtest` in an elevated shell.
 
 ## Teaching V.O.I.D. your voice
 
-Settings → Voice → **Start voice setup (1 minute)**. Sit where you usually sit, at your usual volume. Read the text aloud, then stay quiet while V.O.I.D. speaks. Repeat it after moving the microphone or speaker, or after changing either.
+Settings → Voice → **Teach me your voice (about 2 minutes)**. Sit where you usually sit, at your usual volume, and follow the four steps: read a text, say four short words, stay quiet while V.O.I.D. speaks, then talk over it. Do it again after changing the microphone or the speaker. Nothing is recorded to disk, only numbers that describe the voice.
 
-- **Before setup:** V.O.I.D. does not listen while it talks. Press Interrupt to cut in.
-- **After setup:** talk over it and it stops, usually a second or two after you begin, and answers what you said. "Stop" is faster. Its own echo does not count. Someone with a voice very much like yours can stop it too. If the speaker is much louder than you are at the microphone, turn it down or say "stop". Only one allowed person is heard at a time until they finish the sentence.
-- **Other voices:** after your setup, use **Add another voice** under Other voices. That person reads the same line once. **Forget** removes them; **Forget all voices** clears everyone including you.
-- **"The voices cannot be told apart":** move the microphone away from the speaker or lower the volume, then try again. Nothing is saved.
-- **It ignores you / will not interrupt:** run voice setup again in the room you use (required for mid-sentence cut-in), or choose "Forget my voice" and set up again.
-- **Misheard words:** rumble and hiss are filtered; Whisper decode is tuned for quiet speech. Restart V.O.I.D. after updating. If words still slip, re-run voice setup closer to the microphone.
+- **Talking over it:** say anything, in your normal voice. It falls silent, listens, and answers. This also works before your voice is known; then anyone in the room can do it.
+- **Others:** "+ Add a voice" teaches it another person; there are places for at least three voices with yours. "Whose voice is this?" tells you who it hears. Someone with a voice very much like yours can pass for you. This is not a login.
+- **"Try talking over me"** repeats the last step alone, to see whether it hears you in this room.
+- **It does not hear you over itself:** the speaker is much louder than you at the microphone. Turn it down or move it away from the microphone.
+- **Misheard words:** look at the wrong word on the Memory page under Speech and correct it once.
 
 ## Gaming and notifications
 
@@ -99,7 +98,7 @@ Settings → **Gaming and notifications**.
 
 - **Low power, Automatic:** turns on when other programs use more than 35% of the graphics card for 8 seconds, or a full-screen game starts. It turns off after 45 seconds below 15%. The top bar shows "Low power". Measured: graphics memory in use fell from 10.4 GB to 0.9 GB. `qwen3:8b` takes about 6 GB while it answers and for a minute after.
 - **Slow first answers:** the models are on a USB hard drive (`E:`). Launch loads your last mode's model (`preferred-model.txt` — Deep is `qwen3:14b`) while the database comes up; the desktop also warms that model when it connects. The first boot after a reboot can still take one to two minutes from that disk; later answers are seconds. Moving `OLLAMA_MODELS` to the NVMe SSD (C: or D:) makes cold start much faster. Auto low-power waits 90 s after start so a GPU spike from the desktop does not unload the model.
-- **Long voice requests:** listening waits for a real pause (about 4 s, longer while you keep talking) and allows up to three minutes per turn. Say **stop**, **shut up**, **wait**, or **cancel** to cut a long reply — works even before voice setup. Quiet / low-pitch speech is boosted before recognition.
+- **Long voice requests:** listening waits for a real pause (about 0.7 to 1 s after a finished sentence, longer when it sounds unfinished) and allows up to three minutes per turn. Say anything over a long reply to cut it, also before voice setup. Quiet / low-pitch speech is boosted before recognition.
 - **Loading screen:** until the chat model and speech recognition are warm, the desktop shows a loading gate instead of the chat window.
 - **Files:** project artifacts and chat files show the full drive path, Preview, Open, and Folder.
 - **Notifications:** every Windows toast (apps, Phone Link, Bluetooth, system, hardware) is watched. V.O.I.D. says which app it is from and asks before reading the text. If you are in a voice conversation, it waits until that ends, then announces. You can also press Show on the card. Toasts that were already there when V.O.I.D. started are listed but not spoken.
@@ -110,7 +109,26 @@ Settings → **Gaming and notifications**.
 - **Greeting:** a new chat and a new voice conversation open with a short greeting. Teach the name it uses once: "call me Captain".
 - **It keeps talking:** a reply may end with a question. "That will be all", "stop" or a goodbye ends the subject; V.O.I.D. then stays quiet and listens. "Goodbye" and "stop listening" close the voice link.
 - **How a reply was made:** while V.O.I.D. works, the chat shows its reasoning and each step as it happens. Afterwards one line sums it up; click it to read the steps, and a step to read what came back.
-- **Open window or a new one:** a search inside an app or on a website that is already open asks once which to use. After three equal answers, or after "Always use the open one", it no longer asks. The answers are in `%LOCALAPPDATA%\VOID\personal\habits.json`; deleting that file starts over.
+- **Open window or a new one:** the window or tab that is already open is used without asking. Say "open a new one" for this time, or "always use a new window", "always ask me which window to use" and "always use the open one" for good. This is kept in `%LOCALAPPDATA%\VOID\personal\habits.json`; deleting that file starts over.
+- **It learns by itself:** when it is quiet, V.O.I.D. keeps lasting facts and preferences from what you said. They are marked "learned" on the Memory page, where they can be changed or deleted. Settings → Gaming and notifications → "Learn from our conversations" turns it off.
+
+## Documents and artifacts
+
+Ask for a report, a presentation, a Word file, a spreadsheet, a PDF or an artifact, about any subject or about the conversation ("make that a PPT"). It opens beside the chat; on the Tasks tab beside the tasks. The buttons above it copy, reload, show the folder, open the file in its own app, or fill the window. Files are in the workspace; a click on one in the mail box opens it too.
+
+## Pictures
+
+Ask in the chat or by voice: "draw a dragon over a neon city", "a logo for my shop called …", "a wallpaper with rain on glass". Then "another one", "make it wider", "make it darker", "as an oil painting". A wallpaper gets the shape of your screen. Pictures are saved in `images` in the workspace.
+
+- **Before the first one:** V.O.I.D. needs a small engine (24 MB) and the model (18.6 GB). It asks before it fetches them. If the model is already on the PC, for example in ComfyUI's folder, only the engine is fetched. Settings → Pictures shows what is there.
+- **Which drive:** keep the model on a fast drive. From a USB hard drive the first picture after a pause takes minutes to start.
+- **Moving the model:** Settings → Pictures → Move it. From then on V.O.I.D. no longer needs the program it came from, and that program no longer finds the files. On the same drive this takes a second; on another one each copy is checked before the original goes.
+- **While it paints** the chat model leaves the graphics card and comes back afterwards, so the next answer can take a few seconds longer.
+- **It did not work out:** the reply says why. More is in `%LOCALAPPDATA%\VOID\logs\pictures.log`.
+
+## Code
+
+Chat and Code are two tabs at the top of Home. Open a folder, an artifact or start something new; the tree shows only that folder. V.O.I.D. answers about the open file, and "Review" under a block shows its change beside the old text: take it or leave it. **Ctrl+K** changes the selected lines. The terminal below is a real one. Tree, terminal and chat can be hidden with the buttons or under View.
 
 ## Tasks
 
@@ -129,6 +147,8 @@ Say or type "schedule a task" and answer the questions one at a time, or fill in
 | Gateway exits with code 78 | Invalid OpenClaw config | Check `openclaw-gateway.log`; config is regenerated at each start from `void/runtime/openclaw_config.py` |
 | `dev.ps1` says port 8765 or 18789 is in use | Another VOID or OpenClaw instance | Close it; `dev.ps1` only kills processes it recorded |
 | Database unreachable | Docker Desktop not running | Start Docker Desktop, rerun `dev.ps1` |
+| Database port is taken | Another program uses 25432 | The start script takes the next free port by itself. It was 55432 before; Windows can reserve such high ports at a restart |
+| An app records silence | It listens to another device, often a virtual one | V.O.I.D. names the device and offers to switch. By hand in Audacity: Audio Setup → Recording Device |
 | Blank or broken window | Renderer error | Read `%LOCALAPPDATA%\VOID\logs\desktop.log` |
 | Model claims abilities it does not have | Persona files replaced by hand | Restart; VOID rewrites them at every start |
 | Core area is empty, caption shows "3D view unavailable" | WebGL could not start (driver or remote session) | Status still shows as text; turn 3D off in Settings to hide the message; update the GPU driver |
@@ -143,6 +163,7 @@ Say or type "schedule a task" and answer the questions one at a time, or fill in
 | Gateway log | `%LOCALAPPDATA%\VOID\logs\openclaw-gateway.log` | No |
 | Desktop main-process log | `%LOCALAPPDATA%\VOID\logs\desktop.log` | No |
 | OpenClaw config, state, persona workspace | `%LOCALAPPDATA%\VOID\openclaw\` | No |
+| Picture engine and its log | `%LOCALAPPDATA%\VOID\engines\pictures`, `%LOCALAPPDATA%\VOID\logs\pictures.log` | No |
 | Conversations, runs, events, audit | Postgres volume `void-pgdata` | No |
 | Secrets | Windows Credential Manager, service `VOID` | No |
 

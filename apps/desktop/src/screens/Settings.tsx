@@ -5,6 +5,7 @@ import type { ShellInfo } from "../../electron/bridge";
 import { latestFrames, onFrames, type FrameSnapshot } from "../core/frames";
 import { PALETTE_LABELS, PALETTES, usePrefersReducedMotion, type Appearance } from "../settings";
 import type { VoidState } from "../useVoid";
+import { PictureSetup } from "./PictureSetup";
 import { Unavailable } from "./Unavailable";
 import { VoiceSetup } from "./VoiceSetup";
 
@@ -179,6 +180,11 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
         )}
       </section>
 
+      <section className="card" aria-labelledby="pictures-h">
+        <h2 id="pictures-h">Pictures</h2>
+        <PictureSetup />
+      </section>
+
       <section className="card" aria-labelledby="models-h">
         <h2 id="models-h">Models and privacy</h2>
         {caps ? (
@@ -229,6 +235,14 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
                 Listen for my answer
               </label>
               <span className="hint">After asking, the microphone opens for up to 8 seconds. Who it is from is read only if you say yes.</span>
+              <label className="check">
+                <input type="checkbox" checked={companion.preferences.learn} onChange={(e) => prefer({ learn: e.target.checked })} />
+                Learn from our conversations
+              </label>
+              <span className="hint">
+                When it is quiet, V.O.I.D. keeps lasting facts and preferences you mentioned. They stay on this PC, are marked
+                “learned” on the Memory page, and can be changed or deleted there.
+              </span>
             </div>
             {companion.notice_access !== "allowed" && (
               <p className="notice-inline">Windows notification access: {companion.notice_access}.</p>

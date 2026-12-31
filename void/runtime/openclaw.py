@@ -16,6 +16,7 @@ import httpx
 
 from void.domain.models import ComponentHealth
 from void.runtime.base import Chunk, Completed, Delta, ModelNotAllowed, RuntimeError_, RuntimeUnavailable
+from void.runtime.coding import CodeContext
 from void.runtime.openclaw_config import QUICK_PROVIDER
 
 AGENT_TARGET = "openclaw/main"
@@ -79,6 +80,7 @@ class OpenClawRuntime:
         owner_text: str | None = None,
         spoken: bool = False,
         research_model: str | None = None,
+        code: CodeContext | None = None,
     ) -> AsyncIterator[Chunk]:
         if allowed_tools is not None or extra_instruction is not None or max_steps is not None:
             raise RuntimeError_(

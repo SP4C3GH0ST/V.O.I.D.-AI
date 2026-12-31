@@ -110,10 +110,11 @@ test("an approved action can be revoked before it runs", async () => {
 test("Settings offer voice setup, low power and private notifications, and low power really switches", async () => {
   const { page } = main;
   await page.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByTestId("voice-setup")).toContainText("A four-part test");
-  await expect(page.getByRole("button", { name: /Start the voice test/ })).toBeVisible();
-  // Other voices appear only after the owner has been taught.
-  await expect(page.getByTestId("voice-others")).toHaveCount(0);
+  await expect(page.getByTestId("voice-setup")).toContainText("four short steps");
+  await expect(page.getByRole("button", { name: /Teach me your voice/ })).toBeVisible();
+  // There is room for three voices, and the owner's comes first.
+  await expect(page.getByTestId("voice-people").locator("li")).toHaveCount(3);
+  await expect(page.getByRole("button", { name: "+ Add a voice" }).first()).toBeDisabled();
   const chip = page.locator(".topbar, header").getByText("Low power", { exact: true });
   await expect(chip).toHaveCount(0);
   await page.getByLabel("Low power", { exact: true }).selectOption("low");

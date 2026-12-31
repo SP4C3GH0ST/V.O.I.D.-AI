@@ -16,6 +16,12 @@
     "node": ">=24.16.0"
   },
   "allowScripts": {
-    "electron": true
+    "electron": true,
+    "node-pty": false
+  },
+  "overrides": {
+    "monaco-editor": {
+      "dompurify": "3.5.2"
+    }
   }
 }

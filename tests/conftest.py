@@ -77,6 +77,14 @@ def _never_drive_the_owners_browser(monkeypatch: pytest.MonkeyPatch) -> None:
         raise desktop.DesktopError("desktop automation is disabled in tests")
 
     monkeypatch.setattr(desktop, "_uia", refuse_desktop)
+    # Neither the windows that happen to be open here nor the apps that use the microphone are part of a test.
+    from void.control import sound, target
+
+    monkeypatch.setattr(target, "_visible", list)
+    monkeypatch.setattr(target, "just_started", lambda _app: False)
+    monkeypatch.setattr(target, "_PLACE", None)
+    monkeypatch.setattr(sound, "_seen", lambda _flow, _listen_s: [])
+    monkeypatch.setattr(sound, "microphone", lambda: "Desk microphone")
 
 
 @pytest.fixture(scope="session")

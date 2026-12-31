@@ -1,6 +1,7 @@
 """Talking to V.O.I.D. over the real API: a task set up by questions, which window to use, and how it ends."""
 
 import asyncio
+import re
 from typing import Any
 
 import pytest
@@ -72,7 +73,25 @@ async def test_that_will_be_all_ends_it_without_asking_the_model(api: Api) -> No
     assert not ended["text"].startswith(FIXTURE_PREFIX) and len(ended["text"]) < 60
 
 
-async def test_an_open_app_is_offered_before_a_new_window(api: Api) -> None:  # noqa: F811
+async def test_an_open_window_is_used_without_asking(api: Api) -> None:  # noqa: F811
+    talk = api.app.state.void.dialogue
+    talk.open_titles = lambda app: [app]
+    talk.open_tab = lambda site: "lofi - YouTube"
+    conv = await _new_conversation(api)
+    here = await _say(api, conv, "search for adobe in the microsoft store")
+    assert "dialogue" not in here and "in the window that is already open" in here["text"]
+    tab = await _say(api, conv, "search lofi beats on youtube")
+    assert "dialogue" not in tab and "echo: search lofi beats on youtube" in tab["text"]
+    # A general wish counts for every app, until it is taken back.
+    await _say(api, conv, "from now on always open a new window for everything")
+    assert "in a new window" in (await _say(api, conv, "search for adobe in the microsoft store"))["text"]
+    assert "in a new tab" in (await _say(api, conv, "search lofi beats on youtube"))["text"]
+    await _say(api, conv, "use the existing open tabs from now on, never open new windows")
+    assert "already open" in (await _say(api, conv, "search for adobe in the microsoft store"))["text"]
+
+
+async def test_who_wants_to_be_asked_is_offered_the_open_window(api: Api) -> None:  # noqa: F811
+    habits.learn_window("always ask me which window to use")
     talk = api.app.state.void.dialogue
     talk.open_titles = lambda app: [app]
     conv = await _new_conversation(api)
@@ -104,6 +123,7 @@ async def test_the_greeting_uses_the_name_it_was_taught(api: Api) -> None:  # no
 
 
 async def test_a_site_that_is_open_in_chrome_is_asked_about_once(api: Api) -> None:  # noqa: F811
+    habits.learn_window("ask me before opening a new tab from now on")
     looked: list[str] = []
 
     def open_tab(site: str) -> str | None:
@@ -147,4 +167,6 @@ async def test_a_task_says_what_it_does_and_names_its_files_after_itself(api: Ap
         await asyncio.sleep(0.05)
     # Started by the owner, so it goes through to the end by itself.
     assert run["status"] == "succeeded", run
-    assert run["artifacts"] == [f"projects/tide-pools-task-{run['id'][:8]}.txt"]
+    assert [re.sub(r"\d{4}-\d\d-\d\d", "DATE", a) for a in run["artifacts"]] == [
+        "projects/Tide pools task/Tide pools report DATE.txt"
+    ]

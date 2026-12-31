@@ -34,6 +34,7 @@ from void.runtime.base import (
     ToolStarted,
     reading,
 )
+from void.runtime.coding import CodeContext
 from void.runtime.prompting import compose, title_from
 
 log = logging.getLogger("void.runs")
@@ -55,6 +56,12 @@ SPOKEN_NOTE = (
 )
 
 
+_GUEST = (
+    "{0} is talking to you now, not your owner: you know the voice. Speak to {0} by that name, politely, and do not "
+    "save what {0} says as something about your owner, or tell them your owner's private things."
+)
+
+
 class ReplyVoice(Protocol):
     """Says a reply aloud while it is being written."""
 
@@ -65,6 +72,11 @@ class ReplyVoice(Protocol):
     def expect_answer(self) -> None: ...
 
     async def end_reply(self, *, completed: bool) -> None: ...
+
+    @property
+    def guest(self) -> str | None:
+        """Who said the last turn, when it was somebody other than the owner."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -133,6 +145,7 @@ class RunManager:
         spoken: bool = False,
         research_model: str | None = None,
         deep: bool = False,
+        code: CodeContext | None = None,
     ) -> tuple[Run, Conversation]:
         if len(self._tasks) >= self._max:
             raise RunCapacity
@@ -166,6 +179,7 @@ class RunManager:
                     "reasoning": True if is_deep else reasoning,
                     "spoken": spoken,
                     "deep": is_deep,
+                    **({"guest": self._voice.guest} if spoken and self._voice and self._voice.guest else {}),
                 },
             )
             state = await _state_event(s, run, RunStatus.QUEUED)
@@ -181,6 +195,7 @@ class RunManager:
                 spoken,
                 text,
                 research_model=research_model,
+                code=code,
             ),
             name=f"run-{run.id}",
         )
@@ -248,16 +263,19 @@ class RunManager:
         spoken: bool,
         said: str,
         research_model: str | None = None,
+        code: CodeContext | None = None,
     ) -> None:
         voice = self._voice if spoken else None
         if voice is None:
-            await self._generate(run, session_ref, prompt, reasoning, None, said, research_model)
+            await self._generate(run, session_ref, prompt, reasoning, None, said, research_model, code)
             return
         self._spoken_run = run.id
         completed = False
         await voice.begin_reply()
         try:
-            completed = await self._generate(run, session_ref, prompt, reasoning, voice, said, research_model)
+            completed = await self._generate(
+                run, session_ref, prompt, reasoning, voice, said, research_model, code
+            )
         finally:
             if self._spoken_run == run.id:
                 self._spoken_run = None
@@ -272,6 +290,7 @@ class RunManager:
         voice: ReplyVoice | None,
         said: str,
         research_model: str | None = None,
+        code: CodeContext | None = None,
     ) -> bool:
         """Runs the model to the end. True when the reply completed."""
         buffer: list[str] = []
@@ -341,6 +360,10 @@ class RunManager:
                     owner_text=said,
                     spoken=voice is not None,
                     research_model=research_model,
+                    code=code,
+                    extra_instruction=None
+                    if voice is None or voice.guest is None
+                    else _GUEST.format(voice.guest),
                 )
                 async with reading(stream) as chunks:
                     async for chunk in chunks:

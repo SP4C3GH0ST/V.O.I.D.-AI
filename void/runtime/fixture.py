@@ -17,10 +17,12 @@ from void.runtime.base import (
     ToolFinished,
     ToolStarted,
 )
+from void.runtime.coding import CodeContext
 from void.runtime.prompting import STYLE
 
 FIXTURE_PREFIX = "[FIXTURE] "
 SHOW_STEPS = "show the steps"
+SHOW_PICTURE = "show a picture"
 _SOURCES = [
     {"title": f"Made-up source {n}", "url": f"https://{host}.example/page"}
     for n, host in enumerate(("panels", "energy", "grid", "roof", "sun", "battery"), start=1)
@@ -51,6 +53,7 @@ class FixtureRuntime:
         owner_text: str | None = None,
         spoken: bool = False,
         research_model: str | None = None,
+        code: CodeContext | None = None,
     ) -> AsyncIterator[Chunk]:
         if model != "auto" and model not in self._allowed:
             raise ModelNotAllowed(f"model {model!r} is not allowed in local_only mode")
@@ -58,7 +61,13 @@ class FixtureRuntime:
             async for chunk in self._steps():
                 yield chunk
             return
+        if (owner_text or text).lower().startswith(SHOW_PICTURE):
+            async for chunk in self._picture():
+                yield chunk
+            return
         reply = f"{FIXTURE_PREFIX}echo: {text.split(STYLE)[0].rstrip()}"
+        if code and code.path:
+            reply += f"\n\nOpen in the editor: {code.path}"
         parts = reply.split(" ")
         out: list[str] = []
         for i, word in enumerate(parts):
@@ -67,6 +76,23 @@ class FixtureRuntime:
             await asyncio.sleep(self._delay)
             yield Delta(piece)
         yield Completed("".join(out), usage={"fixture": True})
+
+    async def _picture(self) -> AsyncIterator[Chunk]:
+        """A finished picture. The test puts the file itself into the workspace."""
+        yield ToolStarted("p1", "make_picture", "Painting the picture", "Green hill.png")
+        for step in range(1, 5):
+            yield Stage(f"Painting, step {step} of 4")
+            await asyncio.sleep(self._delay * 25)
+        file = {
+            "name": "Green hill.png",
+            "path": "images/Green hill.png",
+            "location": "images/Green hill.png",
+        }
+        detail = {"file": file, "picture": True, "output": "A green hill under a wide sky"}
+        yield ToolFinished("p1", "make_picture", "Green hill.png: 960 by 640 pixels, 2 s", True, detail)
+        reply = f"{FIXTURE_PREFIX}Here is **Green hill**, 960 by 640 pixels."
+        yield Delta(reply)
+        yield Completed(reply, usage={"fixture": True}, extra={"options": ["Another one", "Make it wider"]})
 
     async def _steps(self) -> AsyncIterator[Chunk]:
         """A made-up piece of work with everything a reply can show: stages, reasoning, tools, sources, a question."""

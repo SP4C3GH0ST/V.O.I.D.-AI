@@ -11,6 +11,7 @@ import json
 import logging
 import re
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,11 @@ import httpx
 from void.domain.models import ComponentHealth
 from void.personal import habits
 from void.personal.profile import address, lighting_app, names_own_app, tile_app
-from void.runtime import research
+from void.pictures import studio as paintings
+from void.pictures import wish as wishes
+from void.pictures.library import LibraryError
+from void.pictures.studio import Studio
+from void.runtime import coding, learning, orders, research
 from void.runtime.app_search import AppSearch, on_this_pc, requested_result, shorten
 from void.runtime.base import (
     Chunk,
@@ -36,9 +41,12 @@ from void.runtime.base import (
     ToolStarted,
     reading,
 )
+from void.runtime.coding import CodeContext
+from void.runtime.model_route import is_auto, pick_model, wants_code_model
 from void.runtime.persona import SOUL
 from void.runtime.steps import finished, started, worked
 from void.runtime.toolbox import LABELS, Toolbox, ToolResult
+from void.studio import make
 
 log = logging.getLogger("void.runtime")
 
@@ -83,13 +91,27 @@ SCREEN_SCHEMA = {
     "required": ["done", "wrong"],
 }
 SCREEN_JUDGE = """\
-You look at a screenshot of the owner's PC and decide whether it shows his request finished. Judge only what is
-visible in the picture. If the thing he asked for (for example a tile with a white ChatGPT logo) is not plainly
+You look at a screenshot of the owner's PC and decide whether it shows the request finished. Judge only what is
+visible in the picture and what "Windows reports" says with it, such as that the app is recording: that is measured and
+counts as proof. If the thing they asked for (for example a tile with a white ChatGPT logo) is not plainly
 visible, or the picture shows a different window, done=false and `wrong` says in one sentence what the picture
 shows instead. done=true only when the picture clearly shows it.
 """
 # 12k fits a research briefing + answer on a 16 GB card without the multi-minute 32k USB reload.
 # (32k warm then first message was reallocating KV and looked like "API dead".)
+LOOK_UP = {"news_search", "read_article", "read_page", "web_search"}
+# After one of these a reply may say that a file is there.
+MAKES_FILES = {
+    "create_document",
+    "create_note",
+    "create_spreadsheet",
+    "list_projects",
+    "run_personal_script",
+    "run_project",
+    "run_python",
+    "run_shell",
+    "take_screenshot",
+}
 CONTEXT_TOKENS = 12_288
 HISTORY_CHARS = 8_000
 # While the GPU is needed elsewhere: a small window, and the model leaves soon after answering.
@@ -203,7 +225,8 @@ call the tool — do not explain how they could click a tab, and do not only des
   each app. Look first, change only what they named, then prove it with a screenshot or tool result.
 - Never say something was done unless the last screenshot or command output shows it. If it is not done, say
   plainly what you tried and what is still wrong.
-- Audacity: after it is open, call `audacity_new` for a new session. Do not search the web for how to click New.
+- Recording, playing, pausing or stopping in an app on this PC: `app_control` once. Windows confirms it, so press nothing
+  for it again. An app that is open is never opened a second time.
 - A page already open in Chrome is reused. A new tab only when they ask for a new tab.
 - Lighting: use `set_lighting` and the lighting app named in this PC's preferences. Do not open a video site for lighting.
 - Multi-part asks: finish one job, then the next. Do not drop either half.
@@ -214,9 +237,10 @@ call the tool — do not explain how they could click a tab, and do not only des
 - Before a project runs, tell the owner in plain words what it can access and what it can change. The owner can start, approve, or deny it from this chat.
 - Screen work: call `screen_see`. It returns the picture and a numbered list of the controls that are really there.
   Press one with `screen_click_at` and its `control` number; use x and y only for something without a number.
-  `screen_scroll` shows what is further down. Then `screen_keys` / `screen_press`.
+  `screen_scroll` shows what is further down. Then `screen_keys` / `screen_press`. Each of them shows the window again and
+  says what changed, so look at that before the next step. If nothing changed, do not press the same thing again.
   Do the task on screen. Do not search the web for how to use an app, and do not stop after opening it.
-  After each click, look again. Keep going until the screen shows the request is done.
+  Keep going until the screen shows the request is done, then stop.
 - Other apps: `screen_read`, `screen_click`, `screen_type` read and operate a granted app's window without
   moving the owner's mouse. Do these — do not describe them and stop.
 - You cannot yet send WhatsApp, email, or other messages outside the page they asked you to use. You never press pay / subscribe / delete / sign-out.
@@ -436,6 +460,67 @@ def _missing_site(
     return missing
 
 
+# An instruction that may be about the app V.O.I.D. worked in a moment ago.
+_ABOUT_THE_APP = re.compile(
+    r"^\W*(?:(?:ok(?:ay)?|now|then|and|please|void|sir|yes|no|can\s+you|could\s+you|i\s+want\s+you\s+to|listen)[\s,.]+)*"
+    r"(?:stop|pause|resume|continue|record|play|save|export|import|undo|redo|click|press|select|choose|close|scroll|zoom|"
+    r"type|delete|remove|rename|trim|cut|copy|paste|switch|set|change|turn|move|add|go\s+back|next|again|do\s+(?:it|that))\b",
+    re.IGNORECASE,
+)
+_ORDER_LABEL = {
+    "record": "Starting the recording",
+    "stop": "Stopping it",
+    "pause": "Pausing it",
+    "resume": "Going on with it",
+    "play": "Playing it",
+}
+
+
+def _held_back(result: ToolResult, app: str, asked: str, sir: str) -> tuple[Delta, Completed] | None:
+    """What to say when V.O.I.D. may not work in the app now. None when it may."""
+    detail = result.detail or {}
+    if detail.get("needs_permission"):
+        text = f"I am not allowed to use {app} yet{sir}. Allow it, and I will carry on."
+        return Delta(text), Completed(text, extra={"permission": {"app": app, "again": asked}})
+    if detail.get("deferred"):
+        text = f"Something is running full screen{sir}, so I left {app} alone. Ask me again after it."
+        return Delta(text), Completed(text)
+    return None
+
+
+def _order_done(order: orders.Order, seen: dict[str, Any], sir: str) -> tuple[str, str]:
+    """The answer to a finished order, and what V.O.I.D. offers to do about a problem it noticed."""
+    app = order.app
+    if order.act == orders.RECORD:
+        if not seen.get("silent"):
+            return f"{app} is recording now{sir}.", ""
+        device, usual = str(seen.get("device") or ""), str(seen.get("usual") or "")
+        if seen.get("muted"):
+            return (
+                f"{app} is recording{sir}, but \u201c{device}\u201d is muted in Windows, so it hears nothing. "
+                "Shall I unmute it?",
+                "Unmute the microphone",
+            )
+        text = (
+            f"{app} is recording{sir}, but no sound comes from \u201c{device}\u201d, the microphone it uses."
+        )
+        if usual and usual != device:
+            return (
+                f"{text} Yours is \u201c{usual}\u201d. Shall I switch {app} to it?",
+                f"In {app}, stop, choose \u201c{usual}\u201d as the recording device in its audio settings, and then "
+                "record again",
+            )
+        return text, ""
+    if seen.get("idle"):
+        return f"Nothing is running in {app}{sir}.", ""
+    return {
+        orders.STOP: f"Stopped{sir}. It is in {app}.",
+        orders.PAUSE: f"Paused{sir}.",
+        orders.RESUME: f"It is running again{sir}.",
+        orders.PLAY: f"Playing it in {app}{sir}.",
+    }[order.act], ""
+
+
 def _log_line(name: str, args: dict[str, Any], result: ToolResult) -> str:
     shown = json.dumps(args, ensure_ascii=False)[:200]
     status = "OK" if result.verified else "FAILED"
@@ -481,6 +566,8 @@ class AssistantRuntime:
         self._load_history = load_history
         self._ops = ops
         self._gpu_room: Callable[[bool], Awaitable[bool]] | None = None
+        self._studio: Studio | None = None
+        self._returning: asyncio.Task[None] | None = None
         self._client = httpx.AsyncClient(
             base_url=base_url,
             timeout=httpx.Timeout(connect=5.0, read=run_timeout_s, write=30.0, pool=5.0),
@@ -498,6 +585,10 @@ class AssistantRuntime:
         Returns True when GPU memory was actually released.
         """
         self._gpu_room = hook
+
+    def bind_pictures(self, studio: Studio) -> None:
+        """Attach the picture studio. Without one, a request for a picture takes the usual way."""
+        self._studio = studio
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -681,8 +772,26 @@ class AssistantRuntime:
             raise RuntimeUnavailable(f"{name} did not load")
         return True
 
-    async def stream(
+    async def stream(self, **turn: Any) -> AsyncIterator[Chunk]:
+        """One reply; `_turn` says what it takes. Work on the screen is tidied up also when it is cut short."""
+        from void.control import hands
+
+        boxes: list[Toolbox] = []
+        ended = False
+        try:
+            async with reading(self._turn(boxes, **turn)) as chunks:
+                async for chunk in chunks:
+                    ended = ended or isinstance(chunk, Completed)
+                    yield chunk
+        finally:
+            if boxes and not ended:
+                for box in boxes:
+                    box.stop()
+                hands.end_session()
+
+    async def _turn(
         self,
+        boxes: list[Toolbox],
         *,
         session_ref: str,
         model: str,
@@ -694,18 +803,30 @@ class AssistantRuntime:
         owner_text: str | None = None,
         spoken: bool = False,
         research_model: str | None = None,
+        code: CodeContext | None = None,
     ) -> AsyncIterator[Chunk]:
-        from void.runtime.file_intent import requested_file_tools, wants_page
-        from void.runtime.model_route import is_auto, pick_model, wants_code_model
+        from void.runtime import deliver
+        from void.runtime.file_intent import requested_file_tools
 
         asked_early = text if owner_text is None else owner_text
         app_ask: AppSearch | None = None
         result_ask: tuple[str, str] | None = None
         in_app: list[ToolResult] = []
+        order: orders.Order | None = None
+        pressed: list[ToolResult] = []
         if allowed_tools is None:
             from void.runtime.intent import forbids_opening as keep_shut
 
-            if not keep_shut(asked_early):
+            order = await asyncio.to_thread(orders.on_this_pc, asked_early)
+            if order is not None:
+                # "Stop the recording" cannot wait for a model.
+                settled = False
+                async for event in self._carry_out(asked_early, order, pressed, boxes):
+                    settled = settled or isinstance(event, Completed)
+                    yield event
+                if settled:
+                    return
+            elif not keep_shut(asked_early):
                 result_ask = requested_result(asked_early)
                 app_ask = None if result_ask else await asyncio.to_thread(on_this_pc, asked_early)
         if app_ask is not None or result_ask is not None:
@@ -722,7 +843,9 @@ class AssistantRuntime:
                 asked_early,
                 installed or self._allowed,
                 spoken=spoken,
-                code=wants_code_model(asked_early) and not spoken,
+                code=code is not None
+                or (wants_code_model(asked_early) and not spoken and deliver.order(asked_early) is None),
+                loaded=await self.loaded_on_gpu(),
             )
         if not await self.allows(model):
             raise ModelNotAllowed(f"model {model!r} is not installed locally")
@@ -745,8 +868,10 @@ class AssistantRuntime:
         # `text` can carry VOID's own notes; what a turn may do depends only on the owner's words.
         asked = text if owner_text is None else owner_text
         from void.control import storage as storage_mod
+        from void.control.hands import LISTED
+        from void.control.target import worked_in
         from void.runtime.app_intent import requested_app_name
-        from void.runtime.file_intent import default_args, wants_run
+        from void.runtime.file_intent import wants_run
         from void.runtime.intent import (
             forbids_opening,
             is_local_pc_work,
@@ -759,12 +884,49 @@ class AssistantRuntime:
         from void.runtime.site_intent import requested_site_action
 
         history = await self._load_history(session_ref)
-        page_turn = wants_page(asked) and not spoken and allowed_tools is None
-        if page_turn:
-            allowed_tools = {"create_note"}
-            # Balanced thinking on a page turn produced no visible text and spent the run clock.
-            reasoning = False
-        needed_files = requested_file_tools(asked) if allowed_tools is None or page_turn else []
+        acted = in_app or pressed
+        if code is not None and not acted:
+            # An app, a site or a setting stays an order to the PC, also when it is given beside the editor.
+            elsewhere = requested_app_name(asked) or requested_site_action(asked, history)
+            if not (elsewhere or requested_pc_tools(asked) or is_local_pc_work(asked)):
+                async for event in self._pair(model, text, history, code, reasoning):
+                    yield event
+                return
+        noted = ""
+        ours = allowed_tools is None and extra_instruction is None and not acted
+        if ours and self._ops is not None and learning.is_a_note(asked):
+            # Remembering needs one short form and no tools: seconds instead of a whole round of work.
+            async for note in self._note_down(model, asked, history):
+                if isinstance(note, str):
+                    noted = note
+                    continue
+                yield note
+                if isinstance(note, Completed):
+                    return
+        if ours and self._studio is not None:
+            painted = False
+            # Closed together with this turn: "stop" ends the engine too.
+            async with reading(self._picture(model, asked, history, f"chat-{session_ref}", spoken)) as events:
+                async for event in events:
+                    painted = painted or isinstance(event, Completed)
+                    yield event
+            if painted:
+                return
+        document = ""
+        if allowed_tools is None and not acted:
+            asked = deliver.with_topic(asked, history)
+            key = f"chat-{session_ref}"
+            finished_work = False
+            async for event in self._make(model, asked, history, key, spoken):
+                finished_work = finished_work or isinstance(event, Completed)
+                yield event
+            if finished_work:
+                return
+            made_before = await asyncio.to_thread(deliver.kept, self._workspace, key, history)
+            if made_before is not None and deliver.about_document(asked):
+                text_of_it, _, listed = make.markdown(made_before.story).partition("\n## Sources\n")
+                document = text_of_it[:6_000] + (f"\n\nIts sources:\n{listed[:2_500]}" if listed else "")
+        needed_files = requested_file_tools(asked) if allowed_tools is None else []
         site_action = requested_site_action(asked, history) if allowed_tools is None else None
         needed_app = requested_app_name(asked) if allowed_tools is None else None
         from void.runtime.pc_intent import requested_close, requested_edge_search
@@ -778,8 +940,8 @@ class AssistantRuntime:
             needed_app = None
             needed_edge = None
             site_action = None
-        if in_app:
-            # The app is already up and searched. Opening it again would only take the results away.
+        if acted:
+            # The app is already up. Opening it again would only take away what it shows.
             needed_app = None
             site_action = None
         if (
@@ -840,7 +1002,9 @@ class AssistantRuntime:
             and site_action is None
             and not local_pc
         )
-        need_memory = bool(allowed_tools is None and wants_memory_write(asked) and self._ops is not None)
+        need_memory = bool(
+            allowed_tools is None and not noted and wants_memory_write(asked) and self._ops is not None
+        )
         site_needed = (
             [] if site_action is None else ["browser_search", *(["browser_play"] if site_action.play else [])]
         )
@@ -850,6 +1014,10 @@ class AssistantRuntime:
         from void.control import move_risk as move_risk_mod
 
         need_move_risk = bool(allowed_tools is None and move_risk_mod.owner_wants_move_risk(asked))
+        place = None
+        if allowed_tools is None and _ABOUT_THE_APP.search(asked):
+            # "Now save it" is about the app that was worked in a moment ago.
+            place = await asyncio.to_thread(worked_in)
         toolbox = Toolbox(
             self._workspace,
             asked,
@@ -861,7 +1029,11 @@ class AssistantRuntime:
             force_move_risk=need_move_risk,
             app_ask=app_ask,
             result_ask=result_ask,
+            order=order if pressed else None,
+            forced=needed_pc,
+            place=place,
         )
+        boxes.append(toolbox)
         needed_forced = list(needed_pc)
         if need_notice_text:
             needed_forced.append("check_notifications")
@@ -875,7 +1047,6 @@ class AssistantRuntime:
             or needed_app
             or needed_close
             or needed_edge
-            or need_memory
             or toolbox.browser_asked
             or toolbox._screen_asked
             or toolbox._volume_asked
@@ -897,21 +1068,21 @@ class AssistantRuntime:
             else MAX_STEPS
         )
         step_cap = default_steps if max_steps is None else max(1, min(int(max_steps), HARD_MAX_STEPS))
-        if page_turn:
-            step_cap = max(step_cap, 4)
         system = system_prompt(datetime.now())
         if extra_instruction:
             system += "\n\n# Your role\n" + extra_instruction
         if self._ops is not None and allowed_tools is None:
             recalled = await asyncio.to_thread(self._ops.relevant_memories, asked)
             if recalled:
-                system += "\n\n# Remembered about the owner\n" + "\n".join(recalled)
+                system += "\n\n# Remembered about the owner (newest first)\n" + "\n".join(recalled)
+        if document:
+            system += "\n\n# The document you made in this conversation\n" + document
         user_text = with_time(text, datetime.now())
         if needed_files:
             tools = ", ".join(f"`{t}`" for t in needed_files)
             user_text += (
                 f"\n\n[VOID: Call {tools} in this turn with the FULL finished content (for code: every line "
-                "of a working script in `text`, filename like hello.py; for a webpage: filename index.html). "
+                "of a working script in `text`, filename like hello.py). "
                 "The Artifacts pane renders the file — do not paste the whole source into the reply, "
                 "do not open Notepad, and do not start a local web server. "
                 "Never claim a file exists until the tool succeeds.]"
@@ -920,17 +1091,6 @@ class AssistantRuntime:
             user_text += (
                 "\n\n[VOID: After create_note succeeds, call `run_script` with that file (path=hello.py or omit). "
                 "Quote the script output in your reply. Never open Notepad to run code.]"
-            )
-        if wants_page(asked):
-            user_text += (
-                "\n\n[VOID: This is a webpage. Call `create_note` once with filename index.html and the FULL "
-                "HTML in `text`. One file, embedded CSS, no external images, fonts, or CDNs. Build a real "
-                "first screen (nav + oversized hero), then at least four sections with different layouts: "
-                "a split, a grid, a data/timing strip, and a closing note. Use CSS variables, a display "
-                "font, and inline SVG. Match the subject's own aesthetic. Invent a new composition; "
-                "do not recycle an earlier VOID page. Do not search the web, do not write a Python "
-                "generator, do not run a script, and do not open an app. A short card template will "
-                "be rejected and rewritten.]"
             )
         if no_open:
             user_text += (
@@ -1000,6 +1160,11 @@ class AssistantRuntime:
                 f"\n\n[VOID: Close {needed_close} with `close_app`. Say it closed only if the tool confirms "
                 "the window is gone.]"
             )
+        if noted:
+            user_text += (
+                f"\n\n[VOID: Already saved to memory: {noted} Do not save it again. "
+                "Now do the rest of what they ask.]"
+            )
         if need_memory:
             user_text += (
                 "\n\n[VOID: Call `remember` this turn with the corrected or lasting fact in one clear sentence. "
@@ -1045,11 +1210,29 @@ class AssistantRuntime:
                     "the words, `screen_press` enter, then `screen_see` again. Say it is done only when the results "
                     "are on that screenshot.]"
                 )
+        elif pressed and order is not None:
+            last = pressed[-1]
+            if last.verified:
+                user_text += (
+                    f"\n\n[VOID: Done already: {last.for_model} Now do the rest in {order.app}: {order.then}. "
+                    "Look with `screen_see` first.]"
+                )
+            else:
+                user_text += (
+                    f"\n\n[VOID: The quick way did not work: {last.summary}. {order.app} is open. Do it on screen: "
+                    f"`screen_see` with app={order.app!r}, then press what is needed once with `screen_click_at`. "
+                    "If the app asks something only the owner can decide, stop and ask them that.]"
+                )
         elif allowed_tools is None and (before := await asyncio.to_thread(habits.steps_for, asked)):
             user_text += (
                 "\n\n[VOID: This was done before on this PC. What worked then, in order: "
                 + "; ".join(before)
                 + ". Take the same way, and check the result as always.]"
+            )
+        if place is not None and not acted and not toolbox._screen_asked:
+            user_text += (
+                f"\n\n[VOID: {place} is still open; you worked in it a moment ago. If this is about it, do it there: "
+                "`screen_see`, then the other screen tools. If it is about something else, ignore this note.]"
             )
         if nudge := tool_nudge(asked, has_ops=self._ops is not None):
             user_text += nudge
@@ -1070,15 +1253,16 @@ class AssistantRuntime:
         goal_checks = 0
         screen_proofs = 0
         last_goal_next: str | None = None
+        idle, changes_before = 0, 0
         verified_tools: set[str] = set()
         tool_log: list[str] = [
             _log_line("app_search" if app_ask is not None else "app_open_result", {}, r) for r in in_app
-        ]
+        ] + [_log_line("app_control", {}, r) for r in pressed]
         steps_done: list[str] = []
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
         planner = lookup or model
         plan: research.Plan | None = None
-        if allowed_tools is None and not page_turn:
+        if allowed_tools is None:
             yield Stage("Working out what this needs")
             plan = await self._plan(planner, messages, toolbox, asked, spoken)
         if plan is not None:
@@ -1403,26 +1587,28 @@ class AssistantRuntime:
                     yield Delta(line)
                     break
                 if missing_files:
-                    # Model refused: VOID creates each required file so the owner still gets artifacts.
-                    from void.runtime.tool_args import parse_tool_args
-
+                    # The model only talked. It now has to fill in the tool's own form, or the owner hears the truth.
                     lines = []
                     for needed_file in missing_files:
-                        args = default_args(needed_file, asked)
+                        yield Stage("Writing the file")
+                        args = await self._fill_in(model, needed_file, asked, messages)
+                        used_tools.append(needed_file)
+                        if not args:
+                            lines.append(
+                                "I could not write that file: the model gave no usable content. Please ask again."
+                            )
+                            continue
                         call_id = uuid4().hex
                         yield started(call_id, needed_file, args)
-                        result = await asyncio.to_thread(
-                            toolbox.run, needed_file, parse_tool_args(args) or args
-                        )
+                        result = await asyncio.to_thread(toolbox.run, needed_file, args)
                         yield finished(call_id, needed_file, result)
                         done.append(result.summary)
-                        used_tools.append(needed_file)
                         tool_log.append(_log_line(needed_file, args, result))
                         file = (result.detail or {}).get("file") or {}
-                        name = str(file.get("name") or needed_file)
-                        where = str(file.get("location") or file.get("path") or "")
                         lines.append(
-                            f"{name} is ready in Artifacts" + (f" — download: {where}" if where else "") + "."
+                            f"{file.get('name') or needed_file} is ready."
+                            if result.verified
+                            else f"I could not make the file: {result.summary}."
                         )
                     if need_run and "run_script" not in used_tools:
                         messages.append({"role": "assistant", "content": "", "tool_calls": []})
@@ -1512,7 +1698,7 @@ class AssistantRuntime:
                         yield Delta(line)
                         break
                 if (
-                    action_turn
+                    (action_turn or APP_CHANGING & set(used_tools))
                     and content
                     and goal_checks < GOAL_CHECKS
                     and step < step_cap
@@ -1521,11 +1707,12 @@ class AssistantRuntime:
                     goal_checks += 1
                     yield Stage("Checking that it is really done")
                     reached, next_step = await self._achieved(planner, asked, tool_log, "".join(content))
-                    if reached and toolbox._screen_asked and APP_CHANGING & set(used_tools):
+                    if reached and toolbox._screen_offered and APP_CHANGING & set(used_tools):
                         shot = await asyncio.to_thread(toolbox.run, "screen_see", {})
                         picture = (shot.detail or {}).get("image_b64")
                         if isinstance(picture, str) and picture:
-                            proved, wrong = await self._screen_proves(asked, picture)
+                            facts = shot.for_model.partition(LISTED)[0]
+                            proved, wrong = await self._screen_proves(asked, picture, facts)
                             tool_log.append(
                                 "screen proof → " + ("shows it done" if proved else f"NOT DONE: {wrong}")
                             )
@@ -1560,6 +1747,16 @@ class AssistantRuntime:
                         if step_key and last_goal_next == step_key:
                             log.info("goal check repeating (%s); stopping loop", next_step[:160])
                             said.extend(content)
+                            break
+                        # So does a round in which nothing on the PC changed any more.
+                        idle = 0 if toolbox.changes > changes_before else idle + 1
+                        changes_before = toolbox.changes
+                        if idle >= 2:
+                            log.info("no progress since the last checks (%s); stopping", next_step[:160])
+                            missing = next_step or "a visible result"
+                            honest = f"I could not finish that. What is still missing: {missing}"
+                            said = [honest]
+                            yield Delta(honest)
                             break
                         last_goal_next = step_key or last_goal_next
                         log.info("goal not reached yet (%s); continuing", next_step[:160])
@@ -1637,6 +1834,9 @@ class AssistantRuntime:
                     # The vision model sees the newest picture only; older ones would crowd the context.
                     for m in messages:
                         m.pop("images", None)
+                        if m["role"] == "tool" and m is not messages[-1]:
+                            # Numbers of an old look would press the wrong thing.
+                            m["content"] = str(m["content"]).partition(LISTED)[0]
                     caption = (
                         f"The image from {name}. Judge it and fix it if it is not right."
                         if name == "view_image"
@@ -1679,39 +1879,6 @@ class AssistantRuntime:
                     line = f"Playing {site_action.query} on YouTube Music."
                     said.append(line)
                     yield Delta(line)
-        if page_turn:
-            from void.runtime.page_design import designed_page, page_needs_rewrite
-
-            current = ""
-            if toolbox._last_file is not None and toolbox._last_file.is_file():
-                current = toolbox._last_file.read_text(encoding="utf-8")
-            fallback = designed_page(asked, f"{asked}:{uuid4().hex}")
-            authored = bool(current) and not page_needs_rewrite(current)
-            if not authored:
-                call_id = uuid4().hex
-                yield ToolStarted(call_id, "create_note", "Designing the page", "index.html")
-                from void.runtime.model_route import pick_model
-
-                installed = await self.installed_ids()
-                coder = pick_model(asked, installed or self._allowed, code=True)
-                writer = coder if await self.allows(coder) else model
-                drafted = await self._author_page(writer, asked)
-                if not drafted or page_needs_rewrite(drafted):
-                    drafted = await self._author_page(writer, asked)
-                chosen = (
-                    drafted
-                    if drafted and not page_needs_rewrite(drafted)
-                    else (current if current and not page_needs_rewrite(current) else fallback)
-                )
-                result = await asyncio.to_thread(toolbox.save_page, chosen)
-                yield finished(call_id, "create_note", result)
-                done.append(result.summary)
-                if "create_note" not in used_tools:
-                    used_tools.append("create_note")
-                tool_log.append(_log_line("create_note", {"filename": "index.html"}, result))
-                if not said:
-                    said.append("The page is ready in Artifacts.")
-                    yield Delta(said[-1])
         from void.control import cursor, hands, tidy
 
         hands.end_session()
@@ -1720,9 +1887,15 @@ class AssistantRuntime:
         used_apps = list(getattr(toolbox, "_used_apps", []) or [])
         if needed_app:
             used_apps.append(needed_app)
-        if in_app or (needed_app and site_action is None and not local_pc):
+        if acted or place or (needed_app and site_action is None and not local_pc):
             # The owner asked to have this app open. It stays where they can see it.
-            shown = {needed_app, app_ask.app if app_ask else None, result_ask[0] if result_ask else None}
+            shown = {
+                needed_app,
+                place,
+                app_ask.app if app_ask else None,
+                result_ask[0] if result_ask else None,
+            }
+            shown.add(order.app if order else None)
             used_apps = [a for a in used_apps if a not in shown]
         if (
             local_pc
@@ -1814,6 +1987,17 @@ class AssistantRuntime:
             yield Delta(answer)
         if not answer:
             raise RuntimeError_("the model finished without an answer")
+        if (
+            allowed_tools is None
+            and not MAKES_FILES & verified_tools
+            and deliver.CLAIM.search(answer)
+            and not any(deliver.CLAIM.search(str(m.get("content") or "")) for m in history[-8:])
+        ):
+            honest = (
+                "\n\nTo be exact: I have not made a file yet. Say which kind you want, and I will make it."
+            )
+            answer += honest
+            yield Delta(honest)
         if any(
             t in used_tools
             for t in ("create_project", "run_project", "list_projects", "list_workflows", "activate_project")
@@ -1824,6 +2008,184 @@ class AssistantRuntime:
                 answer = answer.rstrip() + "\n\n" + CITED_REPORT
                 yield Delta("\n\n" + CITED_REPORT)
         yield Completed(answer, usage)
+
+    async def _carry_out(
+        self, asked: str, order: orders.Order, tried: list[ToolResult], boxes: list[Toolbox]
+    ) -> AsyncIterator[Chunk]:
+        """Record, stop, pause or play in an app, at once and without a model.
+
+        Ends without `Completed` when more is needed; `tried` then holds what happened.
+        """
+        name = address()
+        sir = f", {name}" if name else ""
+        app = order.app
+        if not app:
+            yield Delta(text := f"Nothing is recording right now{sir}.")
+            yield Completed(text)
+            return
+        toolbox = Toolbox(self._workspace, asked, None, ops=self._ops, order=order)
+        boxes.append(toolbox)
+        args = {"app": app, "action": order.act} | ({"answer": order.answer} if order.answer else {})
+        call_id = uuid4().hex
+        yield started(call_id, "app_control", {"app": app}, _ORDER_LABEL[order.act])
+        done = await asyncio.to_thread(toolbox.run, "app_control", args)
+        tried.append(done)
+        yield finished(call_id, "app_control", done)
+        if held := _held_back(done, app, asked, sir):
+            for part in held:
+                yield part
+            return
+        seen = done.detail or {}
+        extra: dict[str, Any] = {}
+        if choices := [str(c) for c in seen.get("choices") or []]:
+            text = f"{app} asks something first{sir}: \u201c{seen.get('asks')}\u201d. What shall I press?"
+            state = {"kind": "app_asks", "app": app, "act": order.act, "choices": choices}
+            extra = {"dialogue": state, "options": choices}
+        elif not done.verified or order.then:
+            return
+        else:
+            text, offer = _order_done(order, seen, sir)
+            if offer:
+                extra = {"dialogue": {"kind": "offer", "ask": offer}, "options": ["Yes", "No"]}
+        yield Delta(text)
+        yield Completed(text, extra=extra)
+
+    async def _picture(
+        self, model: str, asked: str, history: list[Message], key: str, spoken: bool
+    ) -> AsyncIterator[Chunk]:
+        """A picture, when that is what they want. Ends without `Completed` when it is not."""
+        studio = self._studio
+        if studio is None or studio.engine.build is None:
+            return
+        name = address()
+        sir = f", {name}" if name else ""
+        rest = wishes.agreed(asked)
+        text = asked if rest is None else rest
+        before = await asyncio.to_thread(paintings.last, self._workspace, key, history)
+        kind = wishes.wish(text, had_picture=before is not None)
+        if kind is None:
+            return
+        missing = await asyncio.to_thread(studio.missing)
+        if missing and rest is None:
+            offer = paintings.offer(missing, studio, text, sir)
+            yield Delta(offer.text)
+            yield offer
+            return
+        if missing:
+            call_id = uuid4().hex
+            try:
+                work = studio.set_up()
+            except LibraryError as e:
+                yield Delta(said := f"{e} I can paint as soon as that is done{sir}.")
+                yield Completed(said)
+                return
+            yield ToolStarted(call_id, "set_up_pictures", "Setting up pictures")
+            shown = -1
+            while not work.finished:
+                percent = int(100 * work.done / work.total) if work.total else 0
+                if percent != shown:
+                    shown = percent
+                    yield Stage(f"Fetching what pictures need, {percent} %")
+                await asyncio.sleep(0.5)
+            ready = not work.error and not await asyncio.to_thread(studio.missing)
+            yield ToolFinished(call_id, "set_up_pictures", work.error or "Pictures are set up", ready, {})
+            if not ready:
+                yield Delta(said := f"I could not set up pictures{sir}. {work.error}".rstrip())
+                yield Completed(said)
+                return
+        freed = False
+
+        async def room() -> None:
+            nonlocal freed
+            freed = True
+            await self._clear_gpu()
+
+        async def ask(prompt: str, form: dict[str, Any]) -> str:
+            return await self.fill(model, prompt, form, 700)
+
+        painting = paintings.make(
+            kind,
+            text,
+            studio=studio,
+            ask=ask,
+            room=room,
+            workspace=self._workspace,
+            key=key,
+            history=history,
+            before=before,
+            address=name,
+            spoken=spoken,
+        )
+        try:
+            async with reading(painting) as events:
+                async for event in events:
+                    yield event
+        finally:
+            if freed:
+                # The chat model comes back while the owner looks at the picture.
+                self._returning = asyncio.create_task(self._back_to_chat(model), name="back-to-chat")
+
+    async def _clear_gpu(self) -> None:
+        """Every model leaves the graphics card: a picture needs all of it."""
+        if self._gpu_room is not None:
+            await self._gpu_room(True)
+        for name in await self.loaded_on_gpu():
+            try:
+                await self._client.post("/api/generate", json={"model": name, "keep_alive": 0}, timeout=30.0)
+            except httpx.HTTPError as e:
+                log.info("model %s not unloaded: %s", name, type(e).__name__)
+            self._loaded_models.discard(name)
+
+    async def _back_to_chat(self, model: str) -> None:
+        if self._low_power:
+            return
+        if self._gpu_room is not None:
+            await self._gpu_room(False)
+        await self.warm_up(model)
+
+    async def fill(self, model: str, prompt: str, form: dict[str, Any], most: int = 400) -> str:
+        """A form filled in by the model, without thinking or tools. Empty when it did not answer."""
+        said: list[str] = []
+        ask: list[Message] = [{"role": "user", "content": prompt}]
+        try:
+            async for part in self._chat(model, ask, [], False, form, {"num_predict": most}):
+                said.append((part.get("message") or {}).get("content") or "")
+        except (RuntimeError_, RuntimeUnavailable) as e:
+            log.info("a form was not filled in: %s", e)
+            return ""
+        return "".join(said)
+
+    async def _note_down(self, model: str, asked: str, history: list[Message]) -> AsyncIterator[Chunk | str]:
+        """ "Remember that …": kept at once and confirmed in one sentence.
+
+        Ends with what was kept, as plain text, when the message also asks for something else. Ends without anything
+        when the form was unusable: then the turn goes on as usual.
+        """
+        before = [str(m.get("content") or "") for m in history[-2:]]
+        call_id = uuid4().hex
+        yield started(call_id, "remember", {"text": asked[:200]})
+        note = learning.read_note(
+            await self.fill(model, learning.note_prompt(asked, before), learning.NOTE_FORM)
+        )
+        if note is None:
+            yield ToolFinished(call_id, "remember", "Not saved yet", False, {})
+            return
+        kind = "preference" if note.kind == "note" else note.kind
+        said = await asyncio.to_thread(self._ops.remember, note.text, kind=kind, folder=note.folder)
+        saved = not said.startswith("FAILED")
+        yield ToolFinished(call_id, "remember", said[:300], saved, {})
+        name = address()
+        sir = f", {name}" if name else ""
+        if not saved:
+            reason = said.removeprefix("FAILED:").strip().rstrip(".")
+            yield Delta(text := f"I did not save that{sir}: {reason}.")
+            yield Completed(text)
+            return
+        if note.more:
+            yield note.text
+            return
+        yield Delta(text := f"Noted{sir}. {note.say or note.text}")
+        yield Completed(text)
 
     async def _in_app(
         self,
@@ -1866,17 +2228,8 @@ class AssistantRuntime:
             ):
                 yield event
         last = tried[-1]
-        if last.detail.get("needs_permission"):
-            for part in answer(
-                f"I am not allowed to use {app} yet{sir}. Allow it, and I will carry on.",
-                permission={"app": app, "again": asked},
-            ):
-                yield part
-            return
-        if last.detail.get("deferred"):
-            for part in answer(
-                f"Something is running full screen{sir}, so I left {app} alone. Ask me again after it."
-            ):
+        if held := _held_back(last, app, asked, sir):
+            for part in held:
                 yield part
             return
         if not last.verified:
@@ -1944,13 +2297,17 @@ class AssistantRuntime:
             return False, str(verdict.get("next") or "")[:300]
         return True, ""
 
-    async def _screen_proves(self, asked: str, image: str) -> tuple[bool, str]:
+    async def _screen_proves(self, asked: str, image: str, facts: str = "") -> tuple[bool, str]:
         """Ask the vision model whether a fresh screenshot shows the owner's request done."""
         if not await self.allows(VISION_MODEL):
             return True, ""
         ask: list[dict[str, Any]] = [
             {"role": "system", "content": SCREEN_JUDGE},
-            {"role": "user", "content": f"Owner asked:\n{asked[:1500]}", "images": [image]},
+            {
+                "role": "user",
+                "content": f"Owner asked:\n{asked[:1500]}\n\n{facts}".strip(),
+                "images": [image],
+            },
         ]
         content: list[str] = []
         try:
@@ -2016,48 +2373,269 @@ class AssistantRuntime:
             found.append({"role": "assistant", "content": "", "tool_calls": [call]})
             found.append({"role": "tool", "tool_name": tool, "content": text[:limit]})
 
-    async def _author_page(self, model: str, asked: str) -> str:
-        """Ask the coding model for one complete HTML document, with no tool-call JSON."""
-        from void.runtime.page_design import extract_html
+    # Finished documents and pages
 
+    async def _pair(
+        self, model: str, text: str, history: list[Message], code: CodeContext, reasoning: bool
+    ) -> AsyncIterator[Chunk]:
+        """An answer beside the editor: about the open code, or a change to it that the owner can take."""
+        usage = {"prompt_tokens": 0, "completion_tokens": 0}
+        said: list[str] = []
+        asked = coding.messages(code, trim_history(history, 6_000), text)
+        # Thinking can use up the whole answer. Then the same question is asked once more without it.
+        for think in dict.fromkeys((reasoning, False)):
+            async with reading(self._chat(model, asked, [], think, None, {"temperature": 0.3})) as parts:
+                async for part in parts:
+                    message = part.get("message") or {}
+                    if thought := message.get("thinking"):
+                        yield Thinking(thought)
+                    if piece := message.get("content"):
+                        said.append(piece)
+                        yield Delta(piece)
+                    if part.get("done"):
+                        usage["prompt_tokens"] += int(part.get("prompt_eval_count") or 0)
+                        usage["completion_tokens"] += int(part.get("eval_count") or 0)
+            if "".join(said).strip():
+                break
+        answer = "".join(said).strip()
+        if not answer:
+            raise RuntimeError_("the model finished without an answer")
+        yield Completed(answer, usage)
+
+    async def edit_code(self, model: str, path: str, text: str, start: int, end: int, ask: str) -> str:
+        """New text for some lines of a file. Nothing is written: the editor shows it for the owner to take."""
+        if is_auto(model):
+            installed = await self.installed_ids()
+            loaded = await self.loaded_on_gpu()
+            model = pick_model(ask, installed or self._allowed, code=True, loaded=loaded)
+        if not await self.allows(model):
+            raise ModelNotAllowed(f"model {model!r} is not installed locally")
+        await self.prepare_model(model)
+        said: list[str] = []
+        asked = coding.edit_messages(path, text, start, end, ask)
+        async with reading(self._chat(model, asked, [], False, None, {"temperature": 0.2})) as parts:
+            async for part in parts:
+                said.append((part.get("message") or {}).get("content") or "")
+        return coding.bare_code("".join(said))
+
+    async def _make(
+        self, model: str, asked: str, history: list[Message], key: str, spoken: bool
+    ) -> AsyncIterator[Chunk]:
+        """A document, a page or a program the owner asked for. Yields nothing when they asked for something else."""
+        from void.runtime import deliver, pages
+        from void.runtime.file_intent import wants_page
+
+        usage = {"prompt_tokens": 0, "completion_tokens": 0}
+
+        def count(part: dict[str, Any]) -> None:
+            if part.get("done"):
+                usage["prompt_tokens"] += int(part.get("prompt_eval_count") or 0)
+                usage["completion_tokens"] += int(part.get("eval_count") or 0)
+
+        async def ask(messages: list[Message], form: dict[str, Any] | None, most: int) -> str:
+            said: list[str] = []
+            options = {"num_predict": most} | ({} if form else {"temperature": 0.4})
+            async with reading(self._chat(model, messages, [], False, form, options)) as parts:
+                async for part in parts:
+                    said.append((part.get("message") or {}).get("content") or "")
+                    count(part)
+            return "".join(said)
+
+        async def speak(messages: list[Message], options: dict[str, Any]) -> AsyncIterator[str]:
+            async with reading(self._chat(model, messages, [], False, None, options)) as parts:
+                async for part in parts:
+                    count(part)
+                    yield (part.get("message") or {}).get("content") or ""
+
+        before = await asyncio.to_thread(deliver.kept, self._workspace, key, history)
+        old = await asyncio.to_thread(pages.kept, self._workspace, key)
+        if old is not None and old[0].stem not in " ".join(str(m.get("content") or "") for m in history[-8:]):
+            old = None
+        wanted = deliver.order(
+            asked,
+            had_document=before is not None,
+            had_answer=old is None and bool(deliver.last_answer(history)),
+        )
+        interactive = deliver.wants_program(asked)
+        program = interactive and not deliver.is_site(asked)
+        new_page = interactive or (wants_page(asked) and wanted is None and not deliver.asks_about(asked))
+        if new_page or (old is not None and wanted is None and pages.wants_change(asked)):
+            async for made in self._make_page(
+                asked, None if new_page else old, program, key, spoken, ask, speak
+            ):
+                yield replace(made, usage=usage) if isinstance(made, Completed) else made
+            return
+        if wanted is None:
+            return
+        run = Toolbox(
+            self._workspace,
+            asked,
+            {"web_search", "news_search", "read_article", "read_page"},
+            history=history,
+        ).run
+        async for event in deliver.deliver(
+            wanted,
+            asked,
+            ask=ask,
+            run=run,
+            workspace=self._workspace,
+            key=key,
+            history=history,
+            before=before,
+            spoken=spoken,
+        ):
+            yield replace(event, usage=usage) if isinstance(event, Completed) else event
+
+    async def compose(
+        self, *, model: str, request: str, size: str, online: bool, key: str, stage: str
+    ) -> AsyncIterator[Chunk]:
+        """One step of a planned task: "research" looks things up, "write" writes the checked report from it.
+
+        What was found and written is kept under `key`, so a task that is cut off goes on from there.
+        """
+        from void.runtime.writer import SIZES, Writer, Written, cited, story_of
+
+        if not await self.allows(model):
+            raise ModelNotAllowed(f"model {model!r} is not installed locally")
+        await self.prepare_model(model)
+
+        async def ask(messages: list[Message], form: dict[str, Any] | None, most: int) -> str:
+            said: list[str] = []
+            options = {"num_predict": most} | ({} if form else {"temperature": 0.4})
+            async with reading(self._chat(model, messages, [], False, form, options)) as parts:
+                async for part in parts:
+                    said.append((part.get("message") or {}).get("content") or "")
+            return "".join(said)
+
+        writer = Writer(ask, Toolbox(self._workspace, request, LOOK_UP).run)
+        much = SIZES[size]
+        if stage == "research":
+            yield Stage("Working out what to look up")
+            plan = await writer.understand(request, much)
+            if online:
+                async for event in writer.gather(much):
+                    yield event
+                if plan.facts and not writer.pages:
+                    raise RuntimeError_(
+                        "none of the searches brought anything back; the internet may be down"
+                    )
+            await asyncio.to_thread(writer.keep, self._workspace, key)
+            listed = "\n".join(f"- [{p.title}]({p.url})" for p in writer.pages)
+            yield Completed(
+                f"Read {len(writer.pages)} sources on {plan.title or request}:\n\n{listed}"
+                if writer.pages
+                else f"Planned {plan.title or request} from the model's own knowledge. No sources were read."
+            )
+            return
+        found = await asyncio.to_thread(writer.take_up, self._workspace, key)
+        if not found:
+            # A task from before this version kept no notes. It is looked up again.
+            await writer.understand(request, much)
+            if online:
+                async for event in writer.gather(much):
+                    yield event
+        doc: Written | None = None
+        async for made in writer.write(request, much, sources=online):
+            if isinstance(made, Written):
+                doc = made
+            else:
+                yield made
+        if doc is None or not doc.parts:
+            raise RuntimeError_("the model wrote nothing usable")
+        story = story_of(doc)
+        await asyncio.to_thread(make.keep, self._workspace, key, story, doc=doc.dump(), kinds=[])
+        yield Completed(f"# {doc.title}\n\n{doc.subtitle}\n\n{cited(doc)[0]}")
+
+    async def _make_page(
+        self,
+        asked: str,
+        old: tuple[Path, bool] | None,
+        program: bool,
+        key: str,
+        spoken: bool,
+        ask: Any,
+        speak: Any,
+    ) -> AsyncIterator[Chunk]:
+        """A page or a program, written, tried in a browser and saved with its own style and script files."""
+        from void.runtime import pages
+        from void.runtime.writer import SIZES, Writer, fitting
+        from void.studio.site import whole
+
+        opening = ""
+        if spoken:
+            opening = "I am building it now. It takes a few minutes. "
+            yield Delta(opening)
+        now, material = "", ""
+        if old is not None:
+            now, program = await asyncio.to_thread(whole, old[0]), old[1]
+        elif not program:
+            yield Stage("Working out what is needed")
+            writer = Writer(ask, Toolbox(self._workspace, asked, LOOK_UP).run)
+            if (await writer.understand(asked, SIZES["brief"])).facts:
+                async for event in writer.gather(SIZES["brief"]):
+                    yield event
+                material = re.sub(r"^\[\d+\] ", "", fitting(writer.pages, asked, 7_000), flags=re.M)
+        window = LOW_POWER_CONTEXT if self._low_power else CONTEXT_TOKENS
+        page: pages.Page | None = None
+        async for made in pages.write(
+            speak, asked, program=program, material=material, now=now, window=window
+        ):
+            if isinstance(made, pages.Page):
+                page = made
+            else:
+                yield made
+        if page is None or pages.wrong_with(page.html, program=program):
+            said = "I could not finish it: the model's page was not complete, so I saved nothing. Please ask me again."
+            yield Delta(said)
+            yield Completed(opening + said)
+            return
+        call_id = uuid4().hex
+        yield ToolStarted(call_id, "create_page", "Saving the page", page.title)
+        path = await asyncio.to_thread(pages.save, self._workspace, page, old[0] if old else None)
+        await asyncio.to_thread(make.forget, self._workspace, key)
+        await asyncio.to_thread(pages.keep, self._workspace, key, path, program=program)
+        relative = path.relative_to(self._workspace).as_posix()
+        file = {"name": path.name, "path": relative, "location": str(path)}
+        yield ToolFinished(
+            call_id, "create_page", f"{path.name}: created", True, {"file": file, "opened": False}
+        )
+        said = f"**{path.stem}** is {'changed' if old else 'ready'}."
+        if page.problems:
+            said += (
+                f" One thing is still not right: {page.problems[0]}. Tell me to fix it and I will try again."
+            )
+        elif old is None:
+            said += " I ran it in a browser and it works. Tell me what you would like different."
+        yield Delta(said)
+        yield Completed(opening + said)
+
+    async def _fill_in(self, model: str, tool: str, asked: str, messages: list[Message]) -> dict[str, Any]:
+        """The arguments of a file tool, filled in by the model as a form. Empty when it gives nothing usable."""
+        from void.runtime.tool_args import parse_tool_args
+        from void.runtime.toolbox import SPECS
+
+        form = SPECS[tool]["function"]["parameters"]
+        found = [m for m in messages if m.get("role") == "tool"][-4:]
+        known = "\n\n".join(str(m.get("content") or "")[:2_500] for m in found)
         ask = [
-            {
-                "role": "system",
-                "content": (
-                    "You are a designer and front-end engineer. Return ONLY one complete HTML document. "
-                    "No markdown, no commentary. Embed all CSS in a <style> block — never ship unstyled HTML. "
-                    "No external images, fonts, or CDNs. Invent a new layout for this request: do not reuse a "
-                    "previous VOID page, the same hero words, or the same section order. Use CSS variables, a "
-                    "display font, a nav and oversized hero, and at least four topic-specific sections with "
-                    "different layouts. Write a long finished page, not a short marketing card: dense copy, "
-                    "timing data, team or subject cards, and inline SVG. Keep facts current and do not invent "
-                    "a champion or a result you are unsure of. The page must look finished: colour, type, "
-                    "spacing, and subject-specific detail."
-                ),
-            },
             {
                 "role": "user",
                 "content": (
-                    f"Build the page for this request:\n{asked.strip()[:1_500]}\n\n"
-                    "Make it look like a finished designer site for that subject only. "
-                    "Use a fresh composition, not a recycled template."
+                    f"{asked[:4_000]}\n\n---\n{SPECS[tool]['function']['description']}\n\n"
+                    + (f"What was looked up:\n{known}\n\n" if known else "")
+                    + "Fill in the arguments of this tool as JSON, with the whole finished content. Real content only: "
+                    "no placeholders and no made-up figures."
                 ),
-            },
+            }
         ]
-        content: list[str] = []
+        said: list[str] = []
         try:
-            async for part in self._chat(
-                model,
-                ask,
-                [],
-                False,
-                options={"temperature": 0.85, "num_predict": 8_192},
-            ):
-                content.append((part.get("message") or {}).get("content") or "")
+            async for part in self._chat(model, ask, [], False, form, {"num_predict": 6_000}):
+                said.append((part.get("message") or {}).get("content") or "")
         except (RuntimeError_, RuntimeUnavailable) as e:
-            log.info("page authoring failed: %s", e)
-            return ""
-        return extract_html("".join(content))
+            log.info("the form for %s was not filled in: %s", tool, e)
+            return {}
+        return parse_tool_args("".join(said)) or {}
 
     async def _chat(
         self,
@@ -2082,7 +2660,7 @@ class AssistantRuntime:
             "options": opts,
         }
         if schema is not None:
-            body |= {"format": schema, "options": {"num_ctx": window, "temperature": 0}}
+            body |= {"format": schema, "options": {"num_ctx": window, "temperature": 0} | (options or {})}
         finished = False
         last_err: Exception | None = None
         name = model.removeprefix("ollama/")

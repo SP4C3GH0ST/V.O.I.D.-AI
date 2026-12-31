@@ -18,14 +18,20 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { ApiClient, EventStream, VOICE_SETUP_TIMEOUT_MS, VOICE_TURN_TIMEOUT_MS } from "./api";
+import { ApiClient, CODE_EDIT_TIMEOUT_MS, EventStream, VOICE_SETUP_TIMEOUT_MS, VOICE_TURN_TIMEOUT_MS } from "./api";
 import { CHANNELS, RECENT_EVENTS, type BridgeResult, type ConnectionState, type FilePreviewOut } from "./bridge";
+import type { FileRenderOut } from "@void/contracts";
+import { CodeFolders } from "./code";
 import { applyStaticIcon } from "./icon";
+import { shells, Terminals } from "./terminal";
 import {
   agentAction,
   agentProposal,
   agentRunInput,
   bool,
+  codeEdit,
+  editKey,
+  folderChoice,
   conversationPatch,
   copyText,
   frameReport,
@@ -36,6 +42,7 @@ import {
   messageText,
   nodeId,
   noticeId,
+  paneWidth,
   preferences,
   projectAction,
   projectDemo,
@@ -105,9 +112,11 @@ let win: BrowserWindow | null = null;
 let orb: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let connection: ConnectionState = "connecting";
-/** Bounds before an artifact expanded the compact window to the right. */
-let compactBounds: Electron.Rectangle | null = null;
-const ARTIFACT_EXTRA = 460;
+/** How much wider the window was made for an open artifact, and the width that is asked for now. */
+let stretched = 0;
+let fitWidth = 0;
+let fitTimer: NodeJS.Timeout | null = null;
+const FIT_SETTLE_MS = 220;
 
 function fromOurRenderer(event: IpcMainInvokeEvent): boolean {
   const ours = [win, orb].some((w) => w !== null && !w.isDestroyed() && event.sender === w.webContents);
@@ -124,6 +133,99 @@ function handle(channel: string, fn: (...args: unknown[]) => Promise<BridgeResul
       if (e instanceof InvalidInput) return { ok: false, error: e.message };
       return { ok: false, error: "internal error in desktop shell" };
     }
+  });
+}
+
+const folders = new CodeFolders(
+  path.join(app.getPath("userData"), "code-folders.json"),
+  [repoRoot, path.join(process.env.LOCALAPPDATA ?? app.getPath("userData"), "VOID")],
+  (id) => toMain(CHANNELS.codeChanged, id),
+);
+const terminals = new Terminals(
+  (id, text) => toMain(CHANNELS.codeTermData, { id, text }),
+  (id, code) => toMain(CHANNELS.codeTermEnd, { id, code }),
+);
+
+function toMain(channel: string, value: unknown): void {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, value);
+}
+
+/** Folders, files and terminals of code mode. The owner's own actions in this window, so they do not go to the API. */
+function registerCode(client: ApiClient): void {
+  const done = { ok: true as const, value: null };
+  let asked: Promise<void> | null = null;
+  const workspace = () =>
+    (asked ??= client.request<{ root: string }>("GET", "/v1/files/tree").then((r) => {
+      if (r.ok && r.value.root) folders.setWorkspace(r.value.root);
+      else asked = null;
+    }));
+  const on = (channel: string, fn: (...args: unknown[]) => unknown) =>
+    handle(channel, async (...args) => {
+      await workspace();
+      try {
+        return { ok: true, value: await fn(...args) };
+      } catch (e) {
+        if (e instanceof InvalidInput) throw e;
+        const code = (e as NodeJS.ErrnoException).code;
+        const known: Record<string, string> = {
+          ENOENT: "This file or folder is no longer there.",
+          EACCES: "Windows does not allow this.",
+          EPERM: "Windows does not allow this.",
+          EBUSY: "Another program is using this file.",
+          EEXIST: "There is something with this name already.",
+          ENOSPC: "The disk is full.",
+        };
+        return { ok: false, error: (code && known[code]) || "This did not work." };
+      }
+    });
+  on(CHANNELS.codeRecent, () => folders.folders());
+  on(CHANNELS.codeMade, () => folders.made());
+  on(CHANNELS.codeForget, (id) => folders.forget(id));
+  on(CHANNELS.codePickFolder, () => folders.pick(win));
+  on(CHANNELS.codePickFile, () => folders.pickFile(win));
+  on(CHANNELS.codeOpenFolder, (id) => folders.open(id));
+  on(CHANNELS.codeOpenMade, (file) => folders.openMade(file));
+  on(CHANNELS.codeCreate, (name, kind) => folders.create(name, kind));
+  on(CHANNELS.codeList, (id, dir) => {
+    if (dir === "") folders.watch(id);
+    return folders.list(id, dir);
+  });
+  on(CHANNELS.codeFiles, (id) => folders.files(id));
+  on(CHANNELS.codeSearch, (id, query, exactCase) => folders.search(id, query, bool(exactCase, "exactCase")));
+  on(CHANNELS.codeRead, (id, file) => folders.read(id, file));
+  on(CHANNELS.codeWrite, (id, file, text, known) => folders.write(id, file, text, known));
+  on(CHANNELS.codeMake, (id, file, dir) => folders.make(id, file, bool(dir, "dir")));
+  on(CHANNELS.codeRename, (id, file, to) => folders.rename(id, file, to));
+  on(CHANNELS.codeTrash, (id, file) => folders.trash(id, file).then(() => null));
+  on(CHANNELS.codeReveal, (id, file) => (folders.reveal(id, file), null));
+  on(CHANNELS.codeOpenOutside, (id, file) => folders.openOutside(id, file).then(() => null));
+  handle(CHANNELS.codeEdit, (input) => client.request("POST", "/v1/code/edit", codeEdit(input), CODE_EDIT_TIMEOUT_MS));
+  on(CHANNELS.codeShells, () => shells());
+  on(CHANNELS.codeTermStart, (id, shell, cols, rows) =>
+    terminals.start(id === null ? (folders.home ?? app.getPath("home")) : folders.root(id), shell, cols, rows),
+  );
+  on(CHANNELS.codeTermWrite, (id, text) => (terminals.write(id, text), null));
+  on(CHANNELS.codeTermResize, (id, cols, rows) => (terminals.resize(id, cols, rows), null));
+  on(CHANNELS.codeTermKill, (id) => (terminals.kill(id), null));
+  handle(CHANNELS.zoom, async (step) => {
+    if (!win) return done;
+    const now = step === 0 ? 0 : win.webContents.getZoomLevel() + (step === 1 ? 0.5 : -0.5);
+    win.webContents.setZoomLevel(Math.min(4, Math.max(-3, now)));
+    return { ok: true, value: win.webContents.getZoomLevel() };
+  });
+  handle(CHANNELS.fullScreen, async () => {
+    win?.setFullScreen(!win.isFullScreen());
+    return { ok: true, value: Boolean(win?.isFullScreen()) };
+  });
+  handle(CHANNELS.press, async (key) => {
+    const contents = win?.webContents;
+    const press = { undo: "undo", redo: "redo", cut: "cut", copy: "copy", paste: "paste", selectAll: "selectAll" } as const;
+    contents?.[press[editKey(key)]]();
+    return done;
+  });
+  handle(CHANNELS.quit, async () => {
+    win?.close();
+    return done;
   });
 }
 
@@ -169,6 +271,7 @@ function registerIpc(client: ApiClient): void {
           reasoning: opts.reasoning,
           spoken: opts.spoken,
           ...(opts.deep === true ? { deep: true } : {}),
+          ...(opts.code ? { code: opts.code } : {}),
           ...(opts.researchModel ? { research_model: opts.researchModel } : {}),
         };
       })(),
@@ -236,6 +339,10 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.personalModelsGet, () => client.request("GET", "/v1/personal/models"));
   handle(CHANNELS.personalModelsSave, (folders) => client.request("PUT", "/v1/personal/models", folders));
   handle(CHANNELS.personalModelsSearch, () => client.request("POST", "/v1/personal/models/search"));
+  handle(CHANNELS.picturesGet, () => client.request("GET", "/v1/pictures"));
+  handle(CHANNELS.picturesSetUp, (folder) => client.request("POST", "/v1/pictures/setup", { folder: folderChoice(folder) }));
+  handle(CHANNELS.picturesMove, (folder) => client.request("POST", "/v1/pictures/move", { folder: folderChoice(folder) }));
+  handle(CHANNELS.picturesCancel, () => client.request("POST", "/v1/pictures/cancel"));
   handle(CHANNELS.filePick, async () => {
     const options = {
       title: "Open file",
@@ -324,6 +431,8 @@ function registerIpc(client: ApiClient): void {
   );
   handle(CHANNELS.companionGet, () => client.request("GET", "/v1/companion"));
   handle(CHANNELS.companionSet, (value) => client.request("PUT", "/v1/companion", preferences(value)));
+  handle(CHANNELS.overview, () => client.request("GET", "/v1/overview"));
+  handle(CHANNELS.noticesClear, () => client.request("POST", "/v1/notices/clear"));
   handle(CHANNELS.noticeReveal, (id) => client.request("POST", `/v1/notices/${noticeId(id)}/reveal`));
   handle(CHANNELS.memoriesList, (query, scope) => {
     const q = searchQuery(query);
@@ -433,8 +542,8 @@ function registerIpc(client: ApiClient): void {
     showMain();
     return { ok: true, value: null };
   });
-  handle(CHANNELS.fitArtifacts, async (open) => {
-    fitArtifactsWindow(bool(open, "open"));
+  handle(CHANNELS.fitWindow, async (width) => {
+    fitWindow(paneWidth(width));
     return { ok: true, value: null };
   });
   handle(CHANNELS.windowMaximized, async () => ({ ok: true, value: Boolean(win?.isMaximized()) }));
@@ -471,6 +580,12 @@ async function stopAll(client: ApiClient): Promise<BridgeResult<unknown>> {
 const ARTIFACT_PAGE_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:;";
 
+/** A page the owner is working on: its own files, and nothing from the internet. */
+const CODE_PAGE_CSP =
+  "default-src 'none'; style-src 'unsafe-inline' void-artifact://code; script-src 'unsafe-inline' 'unsafe-eval' blob: void-artifact://code; " +
+  "img-src data: blob: void-artifact://code; font-src data: void-artifact://code; media-src data: blob: void-artifact://code; " +
+  "connect-src data: blob: void-artifact://code; worker-src blob: void-artifact://code;";
+
 function artifactError(message: string, status = 400): Response {
   const safe = message.replace(/[<>&]/g, "");
   return new Response(`<!DOCTYPE html><html><body style="background:#0b0d10;color:#ddd;font-family:Segoe UI,sans-serif;padding:24px">${safe}</body></html>`, {
@@ -483,11 +598,19 @@ function registerArtifactProtocol(client: ApiClient): void {
   protocol.handle("void-artifact", async (request) => {
     try {
       const url = new URL(request.url);
+      if (url.host === "code") {
+        // A page of an open folder, with its own styles, programs and pictures beside it.
+        const [, folder = "", ...rest] = url.pathname.split("/");
+        const file = folders.serve(folder, decodeURIComponent(rest.join("/")));
+        if (!file) return artifactError("This file cannot be shown here.", 404);
+        return new Response(new Uint8Array(file.body), {
+          headers: { "content-type": file.type, "content-security-policy": CODE_PAGE_CSP, "cache-control": "no-store", "access-control-allow-origin": "*" },
+        });
+      }
       const file = workspacePath(url.searchParams.get("path") ?? "");
-      if (!/\.html?$/i.test(file)) return artifactError("Only HTML artifacts can be rendered here.", 415);
-      const preview = await client.request<FilePreviewOut>("POST", "/v1/files/preview", { path: file });
-      if (!preview.ok || !preview.value.text) return artifactError(preview.ok ? "Preview is empty." : preview.error, 404);
-      return new Response(preview.value.text, {
+      const page = await client.request<FileRenderOut>("POST", "/v1/files/render", { path: file });
+      if (!page.ok) return artifactError(page.error, 404);
+      return new Response(page.value.html, {
         headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": ARTIFACT_PAGE_CSP },
       });
     } catch (err) {
@@ -541,8 +664,8 @@ function watchRenderer(window: BrowserWindow, name: string): void {
 
 const DEFAULT_WIDTH = 1680;
 const DEFAULT_HEIGHT = 860;
-const MIN_WIDTH = 1000;
-const MIN_HEIGHT = 600;
+const MIN_WIDTH = 1080;
+const MIN_HEIGHT = 640;
 
 /** The smallest useful window. A screen smaller than that, or strongly scaled, gets one of its own size. */
 function floorSize(area: { width: number; height: number }): { width: number; height: number } {
@@ -550,6 +673,41 @@ function floorSize(area: { width: number; height: number }): { width: number; he
     width: Math.min(MIN_WIDTH, Math.max(640, area.width)),
     height: Math.min(MIN_HEIGHT, Math.max(480, area.height)),
   };
+}
+
+/** Right click: the usual copy and paste, wherever there is text. */
+function addContextMenu(contents: Electron.WebContents): void {
+  contents.on("context-menu", async (_e, p) => {
+    const can = p.editFlags;
+    const items: Electron.MenuItemConstructorOptions[] = [];
+    if (p.linkURL.startsWith("https://"))
+      items.push(
+        { label: "Open link", click: () => void shell.openExternal(p.linkURL) },
+        { label: "Copy link", click: () => clipboard.writeText(p.linkURL) },
+        { type: "separator" },
+      );
+    if (p.mediaType === "image")
+      items.push({ label: "Copy picture", click: () => contents.copyImageAt(p.x, p.y) }, { type: "separator" });
+    if (p.isEditable)
+      items.push(
+        { label: "Undo", role: "undo", enabled: can.canUndo },
+        { label: "Redo", role: "redo", enabled: can.canRedo },
+        { type: "separator" },
+        { label: "Cut", role: "cut", enabled: can.canCut },
+        { label: "Copy", role: "copy", enabled: can.canCopy },
+        { label: "Paste", role: "pasteAndMatchStyle" },
+        { type: "separator" },
+      );
+    else if (p.selectionText.trim()) items.push({ label: "Copy", role: "copy" });
+    else {
+      // Nothing is marked: offer the whole message or block of code under the pointer.
+      const at = `document.elementFromPoint(${Math.round(p.x)}, ${Math.round(p.y)})?.closest(".code-block pre, .message .bubble")`;
+      const text: unknown = await contents.executeJavaScript(`${at}?.innerText ?? ""`).catch(() => "");
+      if (typeof text === "string" && text.trim()) items.push({ label: "Copy this", click: () => clipboard.writeText(text.trim()) });
+    }
+    items.push({ label: "Select all", role: "selectAll" });
+    Menu.buildFromTemplate(items).popup();
+  });
 }
 
 function createWindow(): BrowserWindow {
@@ -578,11 +736,15 @@ function createWindow(): BrowserWindow {
     webPreferences: WEB_PREFERENCES,
   });
   window.once("ready-to-show", () => window.show());
+  addContextMenu(window.webContents);
   const sendMax = () => {
     if (!window.isDestroyed()) window.webContents.send(CHANNELS.maximized, window.isMaximized());
   };
   window.on("maximize", sendMax);
-  window.on("unmaximize", sendMax);
+  window.on("unmaximize", () => {
+    sendMax();
+    applyFit();
+  });
   const applyFloor = () => {
     if (window.isDestroyed() || window.isMaximized()) return;
     const bounds = window.getBounds();
@@ -600,11 +762,26 @@ function createWindow(): BrowserWindow {
     const floorNow = floorSize(screen.getDisplayMatching(nextBounds).workAreaSize);
     if (nextBounds.width < floorNow.width || nextBounds.height < floorNow.height) event.preventDefault();
   });
-  window.on("move", applyFloor);
+  // Only when a move is over: changing the window in the middle of a drag would make it stutter.
+  window.on("moved", applyFloor);
   window.on("unmaximize", applyFloor);
   watchRenderer(window, "main");
   // The main window is the app: closing it quits, which tells dev.ps1 to stop the API.
   window.webContents.on("did-navigate", () => watchPointer(false));
+  // Code mode has changes that are not saved. Closing must never lose them without a word.
+  window.webContents.on("will-prevent-unload", (event) => {
+    const choice = dialog.showMessageBoxSync(window, {
+      type: "warning",
+      title: "V.O.I.D.",
+      message: "Some files in Code are not saved.",
+      buttons: ["Save and close", "Close without saving", "Cancel"],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true,
+    });
+    if (choice === 1) event.preventDefault();
+    else if (choice === 0) window.webContents.send(CHANNELS.codeSaveAll);
+  });
   window.on("closed", () => {
     win = null;
     watchPointer(false);
@@ -664,24 +841,32 @@ function showMain(): void {
   win.focus();
 }
 
-/** Widen the compact window toward the right so Chat, Artifacts, and Brain share the row. */
-function fitArtifactsWindow(open: boolean): void {
-  if (!win || win.isDestroyed() || win.isMinimized() || win.isMaximized()) return;
-  if (!open) {
-    if (compactBounds) {
-      win.setBounds(compactBounds);
-      compactBounds = null;
-    }
+/** Room for one more pane. Closing one and opening the next within a moment does not make the window jump. */
+function fitWindow(width: number): void {
+  fitWidth = width;
+  if (fitTimer) clearTimeout(fitTimer);
+  fitTimer = setTimeout(applyFit, width ? 0 : FIT_SETTLE_MS);
+}
+
+function applyFit(): void {
+  fitTimer = null;
+  if (!win || win.isDestroyed() || win.isMinimized() || win.isMaximized() || win.isFullScreen()) return;
+  const now = win.getBounds();
+  const area = screen.getDisplayMatching(now).workArea;
+  if (!fitWidth) {
+    if (!stretched) return;
+    const least = floorSize(area).width;
+    const width = Math.max(least, now.width - stretched);
+    stretched = 0;
+    win.setBounds({ x: now.x + (now.width - width), y: now.y, width, height: now.height });
     return;
   }
-  const bounds = win.getBounds();
-  const area = screen.getDisplayMatching(bounds).workArea;
-  const want = Math.min(area.width, Math.max(bounds.width + ARTIFACT_EXTRA, bounds.width));
-  if (want <= bounds.width + 8) return;
-  if (!compactBounds) compactBounds = { ...bounds };
-  let x = bounds.x;
-  if (x + want > area.x + area.width) x = Math.max(area.x, area.x + area.width - want);
-  win.setBounds({ x, y: bounds.y, width: want, height: bounds.height });
+  const width = Math.min(area.width, fitWidth);
+  if (now.width >= width) return;
+  const more = width - now.width;
+  stretched += more;
+  const x = Math.min(Math.max(now.x - more, area.x), area.x + area.width - width);
+  win.setBounds({ x, y: now.y, width, height: now.height });
 }
 
 let trayClient: ApiClient | null = null;
@@ -724,6 +909,7 @@ if (!app.requestSingleInstanceLock()) {
     const client = new ApiClient(apiBase, token);
     registerArtifactProtocol(client);
     registerIpc(client);
+    registerCode(client);
     win = createWindow();
     createTray(client);
     // Ambient orb always opens with the app (same persona animation + Talk).
@@ -743,6 +929,8 @@ if (!app.requestSingleInstanceLock()) {
       stream.start(head.ok ? head.value.seq : 0);
     });
     app.on("before-quit", () => {
+      terminals.close();
+      folders.close();
       stream.stop();
       stopIcon();
       tray?.destroy();

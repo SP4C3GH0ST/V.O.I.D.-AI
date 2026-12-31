@@ -23,7 +23,7 @@ What is enforced on this PC, by phase. Normative rules: [`VOID_BUILD_SPEC.md`](.
 
 | Control | Setting | Verified by |
 |---|---|---|
-| Loopback only | API on `127.0.0.1:8765`, gateway `bind: loopback` on 18789, Postgres published on `127.0.0.1:55432`; settings reject non-loopback bind | `test_listens_on_loopback_only`, settings validators |
+| Loopback only | API on `127.0.0.1:8765`, gateway `bind: loopback` on 18789, Postgres published on `127.0.0.1:25432` (or the next free port); settings reject non-loopback bind | `test_listens_on_loopback_only`, settings validators |
 | API authentication | Per-launch 256-bit bearer token created by `dev.ps1`, passed to the API and Electron main through the environment and removed from it at startup; compared with `hmac.compare_digest`; API refuses to start with a token under 32 characters | `test_api.py` token tests |
 | Host header | `TrustedHostMiddleware` allows loopback names only (DNS-rebinding defence) | `test_api.py` |
 | Default-deny policy broker | Every route declares an `Action`; only owner grants are allowed; denials return 401/403 and are audited | `test_policy.py`, `test_api.py` |
@@ -127,7 +127,7 @@ Not a numbered build-spec phase. Security controls added on top of Phases 3 and 
 
 | Patch | Setting | Verified by |
 |---|---|---|
-| Not hearing itself | Without voice setup, microphone sound is thrown away while V.O.I.D. speaks and for 0.6 s after. With it, a clear allowed voice cuts the reply after two looks (~100 ms) without needing Whisper; strangers and its own echo do not. Short answers (e.g. "yes") are believed once V.O.I.D. is silent | `test_its_own_garbled_voice_never_interrupts_it`, `tests/test_voiceprint.py`, live voice tests |
+| Not hearing itself | Its own voice is taken out of the microphone sound, and words that match what it is saying are never an order. When someone talks over it, it falls silent for a moment and listens before it acts. Once a voice is taught, strangers do not get through | `test_its_own_garbled_voice_never_interrupts_it`, `tests/test_voiceprint.py`, live voice tests |
 | Voice profile | Made only when the owner presses the button, with the microphone shown as on. Stored as numbers in `%LOCALAPPDATA%\VOID\voice\profile.npz`, never as a recording; other people can be added the same way. One allowed person holds the floor until the sentence ends. "Forget" removes one name; "Forget all voices" deletes the file. It decides whom to listen to and is **not** a login | `void/voice/voiceprint.py`, code review |
 | Clean recognition | Rumble and hiss are gated out before Whisper; who is speaking is decided by voiceprints on the whole turn, not by chopping spans (that dropped real words) | `tests/test_asr_clean.py`, `tests/test_voiceprint.py` |
 | Low power | When a game or editor needs the GPU (or Settings forces it), large models leave the GPU; `qwen3:8b` answers; speech recognition moves to the CPU. Spoken turns always use the already-loaded default (or the low-power model) | `tests/test_companion.py`, measured on this PC |
@@ -172,6 +172,23 @@ Not a numbered build-spec phase. Controls added with the 28 Dec hardening.
 
 ---
 
+## Hardening of 30 December 2026: files, Code, learning, pictures
+
+Not a numbered build-spec phase.
+
+| Control | Setting | Verified by |
+|---|---|---|
+| Pages in the artifact pane | A page V.O.I.D. made runs in a sandboxed frame on a scheme of its own, without access to the app, the token or the disk. The pages of its reports load nothing from the internet | `test_a_page_runs_no_foreign_code_and_loads_nothing`, `test_a_page_cannot_pull_in_files_from_elsewhere` |
+| Workbooks | Formulas that could start a program or fetch something are written as text | `test_a_workbook_calculates_and_never_runs_a_risky_formula` |
+| Code mode | The model proposes; only the owner's click writes a file. Folders are opened by the owner's own choice, and paths outside the open one are refused. The terminal is the owner's, and the model cannot type into it | `apps/desktop/e2e/code.spec.ts` |
+| Orders to apps | Only granted apps. Success is reported from what Windows says about the app, not from the model | `tests/test_orders.py` |
+| Learning by itself | Local model, local database. Kept only when the owner's own words carry it; secrets, health and similar private things are left out; at most 20 a day; shown as "learned"; can be turned off. What guests say is never learned | `tests/test_learning.py`, `tests/integration/test_learner.py` |
+| Picture engine | Fetched only after a yes, from a fixed address, used only when size and SHA-256 are the pinned ones. Runs as a separate program on 127.0.0.1 with a key of its own, only while a picture is made, and ends with V.O.I.D. The archive is checked for paths that lead outside | `tests/test_pictures.py` |
+| Picture model | Same check. When it is moved to another drive, an original goes only after its copy was checked | `test_a_bad_copy_never_costs_the_original` |
+| What is not painted | Sexual pictures, minors in any such context, and lifelike pictures of real people. The chat model judges, and a word list counts without it | `test_what_is_not_painted` |
+
+---
+
 ## Known risks
 
 | Risk | Severity | Mitigation / owner decision |
@@ -187,6 +204,8 @@ Not a numbered build-spec phase. Controls added with the 28 Dec hardening.
 | Whole-screen screenshot captures whatever is visible | Medium | `take_screenshot` stays in the workspace. `screen_see` sends the picture to the local vision model for that turn only; frames are deleted when the turn ends |
 | Owner-chat `run_python` / `run_shell` run with the user's rights | High | Owner chat only; specialists refused; secrets stripped from the child environment; timeout and output cap. A crafted screen or page can still steer the model |
 | Pillow 13.0.0 CVE-2026-137940 | Moderate | VOID does not call ImageMath. Upgrade to 13.1.0 when it is published (scheduled 2 Jan 2027) |
+| The picture engine is a program by others | Medium | Pinned version and checksum. It runs with the owner's rights, so a new version is looked at before the pin is changed |
+| Krea 2 is not under an open-source licence | Legal | Fetched by each owner from its source, never shipped. Read its conditions before selling V.O.I.D. |
 | Local models mis-select tools | Medium | VOID creates workers deterministically; model spawn denied; toolbox allowlists |
 | AIRI default avatars and Live2D/Spine runtimes are not MIT | Legal | Do not ship; original procedural core only |
 | Deleting a chat removes VOID DB events, but an OpenClaw session file under `%LOCALAPPDATA%\VOID\openclaw\state` may remain | Medium (privacy, local only) | Documented; remove when session lifecycle is tightened |

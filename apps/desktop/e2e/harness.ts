@@ -77,6 +77,25 @@ export class TestApi {
     }
   }
 
+  log(): string {
+    return fs.readFileSync(path.join(this.dataDir, "api.log"), "utf8");
+  }
+
+  /** Waits until the chat model is loaded. From a slow drive the first time after a restart takes minutes. */
+  async warmed(model = "ollama/gemma4:12b"): Promise<void> {
+    const deadline = Date.now() + 6 * 60_000;
+    while (Date.now() < deadline) {
+      const r = await fetch(`${this.url}/v1/models/warm`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model }),
+      });
+      if (r.ok && !((await r.json()) as { warming: boolean }).warming) return;
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+    throw new Error(`${model} did not load within six minutes`);
+  }
+
   /** Abrupt termination, as when the API crashes. */
   kill(): void {
     this.proc?.kill();
@@ -122,6 +141,8 @@ export async function launchDesktop(api: TestApi, opts: { scale?: number } = {})
   const deadline = Date.now() + 30_000;
   while (!app.windows().some(isMain) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
   const page = app.windows().find(isMain);
+  // A browser profile is 13 MB, and nobody looks at it again.
+  app.on("close", () => setTimeout(() => fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }), 500));
   if (!page) throw new Error("the main window did not open");
   // Playwright's input does not go through the OS, so the real mouse can be shut out: a stray click in these
   // visible windows would change what is being tested.

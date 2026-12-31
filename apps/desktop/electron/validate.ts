@@ -6,6 +6,9 @@ import {
   MAX_SPEAK_CHARS,
   MAX_TITLE_CHARS,
   MAX_TOOL_ARGS_CHARS,
+  type CodeContext,
+  type CodeEditIn,
+  type EditKey,
   type FrameReport,
   type SendOptions,
   type ToolExecuteRequest,
@@ -28,6 +31,12 @@ export function messageText(value: unknown): string {
   return value;
 }
 
+/** One of the folders the API offered, or empty for its own choice. The API checks it against that list. */
+export function folderChoice(value: unknown): string {
+  if (typeof value !== "string" || value.length > 400) throw new InvalidInput("folder invalid");
+  return value;
+}
+
 function record(value: unknown, name: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new InvalidInput(`${name} invalid`);
   return value as Record<string, unknown>;
@@ -43,6 +52,7 @@ export function sendOptions(value: unknown): SendOptions {
     reasoning: bool(v.reasoning, "reasoning"),
     spoken: bool(v.spoken, "spoken"),
     ...(typeof v.deep === "boolean" ? { deep: v.deep } : {}),
+    ...(v.code !== undefined && v.code !== null ? { code: codeContext(v.code) } : {}),
     ...(typeof research === "string" && research.length > 0 && research.length <= 128
       ? { researchModel: research }
       : {}),
@@ -104,6 +114,40 @@ export function workspacePath(value: unknown): string {
 export function workspaceText(value: unknown): string {
   if (typeof value !== "string" || value.length > 200_000) throw new InvalidInput("file text invalid");
   return value;
+}
+
+const EDIT_KEYS: readonly EditKey[] = ["undo", "redo", "cut", "copy", "paste", "selectAll"];
+
+export function editKey(value: unknown): EditKey {
+  const found = EDIT_KEYS.find((k) => k === value);
+  if (!found) throw new InvalidInput("unknown key");
+  return found;
+}
+
+export function codeEdit(value: unknown): CodeEditIn {
+  const v = record(value, "edit");
+  const text = (key: string, most: number) => {
+    const found = v[key];
+    if (typeof found !== "string" || found.length > most) throw new InvalidInput(`${key} invalid`);
+    return found;
+  };
+  const line = (key: string) => {
+    const found = v[key];
+    if (typeof found !== "number" || !Number.isInteger(found) || found < 1) throw new InvalidInput(`${key} invalid`);
+    return found;
+  };
+  return { path: text("path", 400), text: text("text", 400_000), from: line("from"), to: line("to"), ask: text("ask", 4_000), model: text("model", 128) };
+}
+
+/** What the chat may know about the open editor: names, and the file that is in front. */
+function codeContext(value: unknown): CodeContext {
+  const v = record(value, "code context");
+  const text = (key: string, most: number) => {
+    const found = v[key];
+    return typeof found === "string" && found ? found.slice(0, most) : null;
+  };
+  const files = Array.isArray(v.files) ? v.files.filter((f): f is string => typeof f === "string").slice(0, 200).map((f) => f.slice(0, 200)) : [];
+  return { folder: text("folder", 120) ?? "", files, path: text("path", 400), text: text("text", 60_000), selected: text("selected", 20_000) };
 }
 
 export function speakText(value: unknown): string {
@@ -255,7 +299,7 @@ export function agentRunInput(value: unknown): AgentRunIn {
   return out;
 }
 
-const LEARN_STEPS = ["owner", "commands", "own", "stoptest", "finish"] as const;
+const LEARN_STEPS = ["owner", "commands", "own", "stoptest", "who", "finish"] as const;
 export type LearnStep = (typeof LEARN_STEPS)[number];
 
 export function learnStep(value: unknown): LearnStep {
@@ -282,7 +326,14 @@ export function preferences(value: unknown): Preferences {
     power: v.power,
     announce: bool(v.announce, "announce"),
     listen_for_answer: bool(v.listen_for_answer, "listen_for_answer"),
+    learn: bool(v.learn, "learn"),
   };
+}
+
+/** 0, or a width that can be a window's. */
+export function paneWidth(value: unknown): number {
+  if (value === 0) return 0;
+  return Math.round(finite(value, "width", 400, 10_000));
 }
 
 export function bool(value: unknown, name: string): boolean {

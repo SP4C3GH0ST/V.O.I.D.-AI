@@ -7,6 +7,8 @@ $script:DataDir = Join-Path $env:LOCALAPPDATA 'VOID'
 $script:RunDir = Join-Path $script:DataDir 'run'
 $script:LogDir = Join-Path $script:DataDir 'logs'
 $script:Compose = Join-Path $script:Root 'infra\compose.yaml'
+$script:Project = 'void'
+$script:DbContainer = 'void-postgres-1'
 $script:Python = Join-Path $script:Root '.venv\Scripts\python.exe'
 $script:NodeMin = [version]'24.16.0'
 
@@ -25,6 +27,7 @@ function Test-NodeVersion {
 }
 
 function Get-VoidSecret([string]$Name) {
+    $ErrorActionPreference = 'Continue'
     $value = & $script:Python -m void.secrets get $Name 2>$null
     if ($LASTEXITCODE -ne 0 -or -not $value) { throw "Secret '$Name' is missing; run scripts\setup.ps1" }
     return $value
@@ -40,13 +43,52 @@ function New-RandomToken {
 # Runs docker compose with the DB password present only in this process for the duration of the call.
 function Invoke-Compose([string[]]$Arguments) {
     $env:VOID_DB_PASSWORD = Get-VoidSecret 'db-password'
-    try { & docker compose -f $script:Compose @Arguments } finally { Remove-Item Env:VOID_DB_PASSWORD -ErrorAction SilentlyContinue }
+    $ErrorActionPreference = 'Continue'
+    try { & docker compose -p $script:Project -f $script:Compose @Arguments } finally { Remove-Item Env:VOID_DB_PASSWORD -ErrorAction SilentlyContinue }
     if ($LASTEXITCODE -ne 0) { throw "docker compose $($Arguments -join ' ') failed" }
 }
 
 function Test-Postgres {
-    $state = docker inspect -f '{{.State.Health.Status}}' void-postgres-1 2>$null
+    $ErrorActionPreference = 'Continue'  # In here only: PowerShell 5.1 takes any line on stderr for a failure.
+    $state = docker inspect -f '{{.State.Health.Status}}' $script:DbContainer 2>$null
     return ($LASTEXITCODE -eq 0 -and $state -eq 'healthy')
+}
+
+function Test-PortAnswers([int]$Port) {
+    $client = New-Object Net.Sockets.TcpClient
+    try { return $client.ConnectAsync('127.0.0.1', $Port).Wait(2000) -and $client.Connected } catch { return $false } finally { $client.Dispose() }
+}
+
+# False when another program has the port, or when Windows has reserved it.
+function Test-PortFree([int]$Port) {
+    $listener = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), $Port
+    try { $listener.Start(); return $true } catch { return $false } finally { $listener.Stop() }
+}
+
+# The port the running database can really be reached on, or 0. After a restart of the PC, Docker can bring the
+# container back without its port, because Windows hands out blocks of high ports to other services at every boot.
+function Get-DatabasePort {
+    if (-not (Test-Postgres)) { return 0 }
+    $ErrorActionPreference = 'Continue'
+    $said = docker port $script:DbContainer 5432 2>$null | Select-Object -First 1
+    if ("$said" -match ':(\d+)$' -and (Test-PortAnswers ([int]$Matches[1]))) { return [int]$Matches[1] }
+    return 0
+}
+
+# Starts the database when it is not reachable and tells this process and its children where it is.
+# The data lives in a volume of its own, so making the container again keeps all of it.
+function Start-Database {
+    $port = Get-DatabasePort
+    if (-not $port) {
+        # Below 49152, where Windows does not reserve blocks. The last one is where older versions had it.
+        $port = 25432, 25433, 35432, 15432, 55432 | Where-Object { Test-PortFree $_ } | Select-Object -First 1
+        if (-not $port) { throw 'No free port was found for the database.' }
+        $env:VOID_DB_PORT = "$port"
+        Invoke-Compose @('up', '-d', '--force-recreate', '--wait')
+        if (-not (Test-PortAnswers $port)) { throw "The database is running but cannot be reached on port $port." }
+    }
+    $env:VOID_DB_PORT = "$port"
+    return $port
 }
 
 function Wait-Http([string]$Url, [int]$TimeoutSec = 60) {
@@ -117,15 +159,17 @@ function Start-ModelWarmup([string]$Model = '') {
     New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null
     # Same ctx as void.runtime.assistant.CONTEXT_TOKENS (12k) — mismatched ctx forces a full reload.
     $payload = '{"model":"' + $Model + '","keep_alive":"24h","prompt":"","stream":false,"options":{"num_ctx":12288}}'
-    $tmp = Join-Path $env:TEMP ('void-warm-' + [guid]::NewGuid().ToString('n') + '.json')
-    Set-Content -Path $tmp -Value $payload -Encoding ASCII
+    # One file, written again each time: curl reads it after this script has moved on, so nobody could delete it.
+    $body = Join-Path $script:LogDir 'model-warm.json'
+    Set-Content -LiteralPath $body -Value $payload -Encoding ASCII
     $log = Join-Path $script:LogDir 'model-warm.log'
     Start-Process -FilePath 'curl.exe' -WindowStyle Hidden -ArgumentList @(
         '-sS', '-X', 'POST', 'http://127.0.0.1:11434/api/generate',
-        '-H', 'Content-Type: application/json',
-        '--data-binary', "@$tmp",
+        # Start-Process does not quote what holds a space, and a Windows user name may hold one.
+        '-H', '"Content-Type: application/json"',
+        '--data-binary', "`"@$body`"",
         '--max-time', '600',
-        '-o', $log
+        '-o', "`"$log`""
     ) | Out-Null
     Write-Ok "loading $Model in the background (12k ctx, keep 24h)"
 }

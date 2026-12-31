@@ -20,7 +20,10 @@ dependencies = [
     "pycaw>=20260927; sys_platform == 'win32'",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
+    "pygments>=2.21.1",
+    "pypdfium2>=5.16.1",
     "python-docx>=1.2.0",
+    "python-pptx>=1.0.2",
     "pywebrtc-audio==0.2.0",
     "sounddevice>=0.5.6",
     "sqlalchemy[asyncio]>=2.1.10",
@@ -55,8 +58,9 @@ max-line-length = 120
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106", "S108", "S603", "S607", "ASYNC221"]
-# Whole web pages kept as text. Wrapping their lines would only make them harder to read.
-"void/runtime/page_design.py" = ["E501"]
+# Styles, patterns and instructions kept as text. Wrapping their lines would only make them harder to read.
+"void/studio/**" = ["E501"]
+"void/runtime/{deliver,pages,writer}.py" = ["E501"]
 "void/tools/sandbox.py" = ["S603", "S607", "S108"]
 
 [tool.mypy]
@@ -68,9 +72,14 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 module = [
     "keyring.*", "faster_whisper.*", "sounddevice.*", "openpyxl.*", "onnxruntime.*", "kaldi_native_fbank.*",
-    "psutil.*", "winrt.*", "pycaw.*",
+    "psutil.*", "winrt.*", "pycaw.*", "pptx.*", "pypdfium2.*", "pygments.*", "lxml.*",
 ]
 ignore_missing_imports = true
+
+# Libraries for Office files that carry only part of their types.
+[[tool.mypy.overrides]]
+module = ["void.studio.deck", "void.studio.paper"]
+disallow_untyped_calls = false
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

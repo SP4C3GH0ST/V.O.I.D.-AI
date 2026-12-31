@@ -2,8 +2,8 @@
 
 - "schedule a task" starts the New Task questions, one at a time, and makes the task from the answers.
 - "that will be all" ends the exchange with a short word.
-- "search Adobe in the Microsoft Store", with that app open, asks which window to use. The same for a site that is
-  already open in Chrome.
+- "search Adobe in the Microsoft Store", with that app open, uses the open window. The same for a site that is already
+  open in Chrome. Only who wants to be asked each time is asked.
 
 The state between a question and its answer is stored with V.O.I.D.'s own message in the event log, so the owner can
 start by voice, go on in chat, and lose nothing at a restart.
@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -30,7 +31,7 @@ from void.persistence import project_repo, repo
 from void.personal import habits, profile
 from void.projects import interview
 from void.projects.dag import ProjectPlanError
-from void.runtime import app_search, site_intent
+from void.runtime import app_search, orders, site_intent
 from void.runtime.app_search import HERE, NEW, AppSearch
 from void.runtime.base import Completed
 from void.runtime.greeting import closing, farewell
@@ -40,6 +41,10 @@ log = logging.getLogger("void.dialogue")
 WINDOW = "window"
 TAB = "tab"
 RESULTS = "results"
+NOTICE = "notice"
+APP_ASKS = "app_asks"
+OFFER = "offer"
+READ_IT = "Read it"
 OPEN_ONE, NEW_ONE, ALWAYS = "Use the open one", "Open a new one", "Always use the open one"
 APPS_FRESH_S = 600.0
 
@@ -59,6 +64,7 @@ _YES = re.compile(r"^\W*(?:yes|yeah|yep|sure|ok|okay|please|go\s+ahead|do\s+(?:i
 _ALWAYS = re.compile(r"\balways\b", re.IGNORECASE)
 _THERE = re.compile(r"\b(?:there|that\s+(?:one|tab)|this\s+(?:one|tab)|same\s+(?:one|tab))\b", re.IGNORECASE)
 _NO = re.compile(r"^\W*(?:no|nope|cancel|never\s*mind|forget\s+it|leave\s+it|don'?t)\b", re.IGNORECASE)
+_READ_IT = re.compile(r"^\W*(?:read|what\s+does\s+it\s+say|tell\s+me|go\s+on|show\s+me)\b", re.IGNORECASE)
 _ORDINAL = {
     "first": 0, "1st": 0, "top": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4,
     "5th": 4, "last": -1,
@@ -68,6 +74,12 @@ _OPEN_RESULT = re.compile(
     r"(?:open|show|select|choose|pick|click|press|go\s+(?:to|with|into)|take)\s+(?:me\s+)?(?:up\s+)?(?:the\s+)?(?P<what>.+?)\W*$",
     re.IGNORECASE,
 )
+
+
+class Notices(Protocol):
+    async def about_notice(self, text: str, *, since: float) -> tuple[str, int | None] | None: ...
+
+    async def read_notice(self, notice_id: int) -> str: ...
 
 
 class Dialogue:
@@ -85,6 +97,9 @@ class Dialogue:
         self._actor = actor
         self.timezone = ""
         """The owner's time zone, as the app last told it."""
+        self.notices: Notices | None = None
+        """Answers about notifications, once there is something that watches them."""
+        self._heard_at = -math.inf
         self._apps: dict[str, str] = {}
         self._apps_at = 0.0
         self.installed: Callable[[], dict[str, str]] = _installed
@@ -114,6 +129,14 @@ class Dialogue:
                 return answered
         if closing(said):
             return _say(farewell(address))
+        habits.learn_window(said)
+        before, self._heard_at = self._heard_at, time.monotonic()
+        if self.notices is not None and (told := await self.notices.about_notice(said, since=before)):
+            words, notice = told
+            if notice is None:
+                return _say(words)
+            state = {"kind": NOTICE, "id": notice}
+            return Said(reply=Completed(words, extra={"dialogue": state, "options": [READ_IT]}))
         turn = interview.start(said, address)
         if turn is not None:
             return self._ask(turn)
@@ -129,6 +152,17 @@ class Dialogue:
             return self._answer_tab(state, said, address)
         if kind == RESULTS:
             return self._answer_results(state, said)
+        if kind == APP_ASKS:
+            return self._answer_app(state, said, address)
+        if kind == OFFER:
+            if _NO.match(said):
+                return _say(f"Very good{f', {address}' if address else ''}.")
+            return Said(ask=str(state.get("ask") or "")) if _YES.match(said) else None
+        if kind == NOTICE and self.notices is not None:
+            if _NO.match(said):
+                return _say(f"Very good{f', {address}' if address else ''}.")
+            if _YES.match(said) or _READ_IT.match(said):
+                return _say(await self.notices.read_notice(int(state.get("id") or 0)))
         return None
 
     # A new task
@@ -228,7 +262,7 @@ class Dialogue:
         except Exception:
             log.info("could not look at the open windows", exc_info=True)
             return None
-        settled = habits.preferred_window(found.app)
+        settled = habits.preferred_window(found.app) or HERE
         if settled in (HERE, NEW):
             return Said(ask=app_search.as_request(found, settled))
         sir = f", {address}" if address else ""
@@ -245,7 +279,7 @@ class Dialogue:
         found = site_intent.tab_question(said)
         if found is None or not await asyncio.to_thread(self.open_tab, found.site):
             return None
-        settled = habits.preferred_window(found.site)
+        settled = habits.preferred_window(found.site) or HERE
         if settled in (HERE, NEW):
             return Said(ask=_in_tab(said, settled))
         name = _site_name(found.site)
@@ -271,6 +305,29 @@ class Dialogue:
             app, tuple(str(q) for q in state.get("queries") or ()), place, str(state.get("then") or "")
         )
         return Said(ask=app_search.as_request(found, place))
+
+    # A question of an app that is in the way of an order
+
+    def _answer_app(self, state: dict[str, Any], said: str, address: str) -> Said | None:
+        choices = [str(c) for c in state.get("choices") or []]
+        words = re.sub(r"[^a-z0-9 ]+", "", said.casefold()).strip()
+        picked = next((c for c in choices if c.casefold() == words), None) or next(
+            (
+                c
+                for c in choices
+                if re.search(rf"\b{re.escape(re.sub(r'[^a-z0-9 ]+', '', c.casefold()))}\b", words)
+            ),
+            None,
+        )
+        if picked is None:
+            ordinal = next(
+                (at for word, at in _ORDINAL.items() if re.fullmatch(rf"(?:the )?{word}(?: one)?", words)),
+                None,
+            )
+            picked = choices[ordinal] if ordinal is not None and ordinal < len(choices) else None
+        if picked is None:
+            return _say(f"Very good{f', {address}' if address else ''}.") if _NO.match(said) else None
+        return Said(ask=orders.answered(str(state.get("app") or ""), picked, str(state.get("act") or "")))
 
     # "Open the first one"
 

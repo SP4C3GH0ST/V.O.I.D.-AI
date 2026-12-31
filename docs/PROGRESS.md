@@ -1,6 +1,126 @@
 # Progress log
 
-**Current state:** Phases 0 to 7 pushed; hardening of 25, 28, 29 and 30 Dec 2026 also on `main`. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+**Current state:** Phases 0 to 7 pushed; hardening of 25, 28, 29, 30 and 31 Dec 2026 on top. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+
+## Hardening: hearing, documents, Code, learning, pictures (30 and 31 Dec 2026)
+
+Not a numbered phase. Follows H14–H18, after the owner had used them.
+
+**Checks on the owner's PC (31 Dec 2026):** 866 unit tests passed and 1 was skipped, 83 with a database, 76 for the
+interface and 51 in the real desktop window; `ruff`, `mypy` and the TypeScript checks are clean, and the API types are up
+to date. With the real models: a conversation by voice from greeting to goodbye, talking over a reply, a story of five
+minutes, a spreadsheet and a question about the news all passed. `npm audit` reports nothing. `pip-audit` reports one
+known issue in Pillow 13.0.0 (CVE-2026-137940), for which no fix is released yet; see [`SECURITY.md`](SECURITY.md).
+
+### H19 Hearing and voices (Phase 3)
+
+- Voice registration is new: four short steps in Settings, with a try-out at the end in which V.O.I.D. talks and the
+  owner talks over it. It keeps the owner and at least two more people, tells who spoke, and goes on learning how each
+  one sounds. The old test refused the owner's voice; one bad moment no longer throws a voice away.
+- Any words said over a reply make it fall silent, not only "stop". V.O.I.D. holds its breath for a moment, listens
+  without its own voice, and either answers or goes on from the word where it was. This also works before a voice is
+  taught.
+- What is said during a reply is understood better: with the speaker 12 dB louder than the person, 69% of the words
+  are read correctly, against 9% before.
+- It answers about 0.7 to 1.0 s after the last word instead of 4 s, and waits longer when a sentence is not finished.
+- Speech is one level throughout, as before. It is ready about 15% sooner and takes 5 processor cores instead of 18.
+- A long story was once cut short although nobody had spoken. In what is left of an echo the recognizer finds the same
+  stock phrases again and again ("Thank you.", "Let's go.", "Stop it."). Such words count only when they were read with
+  certainty or when a second voice was noticed too, and a stock phrase alone never ends a reply.
+- When the PC is busy for a moment, the step that separates two voices rests until the next conversation, not until
+  V.O.I.D. is started again.
+
+Measured with recordings of 26 real people: 1.5 s of someone is recognised in 19 of 20 cases, and a stranger is taken
+for them in fewer than 1 of 100.
+
+Measured in four simulated rooms, at a desk, in an echoing room, with a loud speaker and with a very loud one:
+
+| | Before the last changes | Now |
+|---|---|---|
+| Orders to stop ("Stop!", "VOID, stop.") that end the reply | not measured in this way | 31 of 32, after 1.2 s on average |
+| Remarks of one to four words that end the reply, over a loud speaker | 34 of 108 | 48 of 108 |
+| Suspicious moments of its own voice taken for a person | 1 of 167 | 0 of 167 |
+| Needless pauses of one second in a story of five minutes | 5 | 1 |
+
+**A loud speaker close to the microphone is still the weak case**: a short, quiet remark can go unnoticed there. Turning
+the speaker down or using headphones helps.
+
+### H20 Notifications (Phase 3)
+
+- "Who is it from?" and "read it" are understood right after V.O.I.D. told about a message, by voice and in chat, and
+  answered without a round of the model. The text is still read only when asked for.
+- The bell and the mail box each have a small Clear button. A finished file opens from the mail box beside the chat or
+  the tasks.
+
+### H21 Documents and artifacts (Phases 3 and 6)
+
+- Files open in an artifact pane beside the chat and beside the tasks: pages, slides, Word, Excel, PDF, pictures,
+  code and text, each as it looks. The window widens to the left when there is no room.
+- A document is written in steps: look it up, plan it, write each part from the pages that fit it, and take out
+  figures those pages do not give. A report from an empty search says so instead of inventing one.
+- Slides, Word files, workbooks, PDFs and web artifacts are designed, with drawings, charts and tables that belong to
+  the content, in one look per document. A `.txt` or `.md` file is made only when it is asked for by name.
+- "As an artifact", "as a PPT" and so on work in chat, for a follow-up ("make that a Word file") and in a planned task.
+- A task that is running is no longer shown under Planned as well.
+
+### H22 Window, menus and pages (Phase 2)
+
+- The top bar moves the window, and each button on it is a separate area. The status bar shows live values that cannot
+  be selected; Notifs, Inbox and Chats on it are buttons.
+- File, Edit, Selection, View, Go, Run and Terminal do what they say, with themes and other settings under View.
+  Right-click copies and pastes everywhere.
+- Memory: a category shows its memories below, and no longer hides the others.
+- Permissions: a category shows only its apps. Apps that fit nowhere are under "Other apps". "Allow all" is one button
+  beside the search field, for what is shown.
+
+### H23 Code (Phase 7)
+
+- A real editor (Monaco) with tabs, folder tree, search across files, change marks, problems and a real terminal. Side
+  menu, terminal and chat can each be hidden, and the panes keep a smallest width.
+- Opening an artifact opens its folder and the files that belong to it. A folder of the owner's own can be opened too.
+- V.O.I.D. answers about the open file and proposes changes, which are shown beside the old text and taken or left.
+  Ctrl+K changes the selected lines. Tried with `gemma4:12b`: an inline change took 0.4 s, an answer with a changed
+  file 5 to 9 s, and a change inside a file of about 290 lines hit the right place.
+
+### H24 Working in apps (Phase 3)
+
+- "Open Audacity and start recording" opens it once, presses its own record button and says so only when Windows
+  reports that the app takes sound from a microphone. "Stop the recording" works at once and needs no model. This is
+  one general way for recorders, players and timers, with no script per app.
+- When an app records from a device that gives no sound, V.O.I.D. says which one and offers to switch. On the owner's
+  PC that was a silent virtual device from Steam.
+- Screen work reads the names and places of what can be pressed, so the model picks from a list instead of guessing.
+  The same step is not repeated without an effect.
+- The open window or tab is used without asking. "Always ask" or "open a new one" changes that, for one time or for good.
+
+### H25 Learning (Phase 4)
+
+- "Remember that …" takes about a second. It took over two minutes, because Ollama reloaded the model for it.
+- While it is quiet, V.O.I.D. goes through what the owner said and keeps lasting facts, preferences and corrections. It
+  never loads a model for this, stops when it is needed, and leaves out secrets, health and other private things that
+  nobody asked to have kept. Such memories are marked "learned" on the Memory page and can be changed or deleted. A
+  switch in Settings turns it off.
+- The same thing is kept once: a new version replaces the old one, but what was learned never rewrites what the owner
+  saved.
+
+### H26 Pictures (Phase 7)
+
+- Pictures are made on this PC, in the chat or by voice: "draw …", then "make it wider", "another one", "as an oil
+  painting". The chat model writes the description, the picture model paints it at up to 2048 pixels, and the picture
+  stands in the reply and opens large beside it. The graphics card is freed before and given back after.
+- The model is Krea 2 Turbo, which reads letters well. V.O.I.D. finds a copy that is already on the PC, also in
+  ComfyUI's folder, and can move it into its own. Nothing is fetched before the owner says yes, and every file is
+  checked against a fixed SHA-256.
+- The engine is `stable-diffusion.cpp`, a separate program that runs only while a picture is made, listens on this PC
+  only and needs a key. ComfyUI is not needed.
+- Not made: sexual pictures and lifelike pictures of real people.
+- **Not tried yet:** the engine itself has not run on the owner's PC. Everything around it is tested with a stand-in that
+  answers as the engine does; the first real picture is still to be made.
+
+**Added third-party parts:** DTLN-aec echo model (MIT, `void/voice/models/LICENSE.txt`), Monaco editor, xterm.js and
+node-pty (MIT), DOMPurify (MPL-2.0 or Apache-2.0), python-pptx (MIT), pypdfium2 (BSD-3-Clause or Apache-2.0), Pygments
+(BSD-2-Clause). Fetched only on request and not part of the repository: stable-diffusion.cpp (MIT) and Krea 2 Turbo
+(Krea 2 Community License; it has conditions for commercial use that must be read before V.O.I.D. is sold with it).
 
 ## Hardening: conversation, tasks, PC control, layout, install (30 Dec 2026)
 

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from void.domain.models import ComponentHealth
+from void.runtime.coding import CodeContext
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,7 @@ class AgentRuntime(Protocol):
         owner_text: str | None = None,
         spoken: bool = False,
         research_model: str | None = None,
+        code: CodeContext | None = None,
     ) -> AsyncIterator[Chunk]:
         """Yield zero or more `Delta`s then exactly one `Completed`, or raise `RuntimeError_`."""
         ...

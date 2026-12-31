@@ -12,6 +12,7 @@ import pytest
 
 from void.control import access, app_search, desktop, documents, search
 from void.personal import habits
+from void.runtime import toolbox
 from void.runtime.assistant import HARD_MAX_STEPS, AssistantRuntime, _unfinished, trim_history, with_time
 from void.runtime.base import (
     Chunk,
@@ -38,6 +39,8 @@ async def _run(
     tmp_path: Path,
     answer: Callable[[int, dict[str, Any]], httpx.Response],
     plan: dict[str, Any] | None = None,
+    form: dict[str, Any] | None = None,
+    ops: Any = None,
     **kw: Any,
 ) -> tuple[list[Chunk], list[dict[str, Any]]]:
     bodies: list[dict[str, Any]] = []
@@ -46,6 +49,10 @@ async def _run(
         if request.url.path == "/api/ps":
             return httpx.Response(200, json={"models": [{"name": "qwen3:8b"}]})
         body = json.loads(request.content)
+        if "say" in str(body.get("format")):  # "remember that ..."
+            return _reply(json.dumps(form or {}))
+        if "headers" in str(body.get("format")):  # the form of a file the model only talked about
+            return _reply(json.dumps(form or {}))
         if "format" in body:  # the planning step before every answer
             return _reply(json.dumps(plan or {"length": "medium"}))
         bodies.append(body)
@@ -55,7 +62,7 @@ async def _run(
         return [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "yes"}]
 
     transport = httpx.MockTransport(handle)
-    rt = AssistantRuntime("http://127.0.0.1:1", (MODEL,), tmp_path, history, transport=transport)
+    rt = AssistantRuntime("http://127.0.0.1:1", (MODEL,), tmp_path, history, transport=transport, ops=ops)
     try:
         args = {"session_ref": "s", "model": MODEL, "text": "say hello", **kw}
         return [c async for c in rt.stream(**args)], bodies
@@ -108,53 +115,51 @@ async def test_an_unusable_plan_does_not_stop_the_answer(tmp_path: Path) -> None
     assert isinstance(chunks[-1], Completed) and chunks[-1].text == "Hello"
 
 
-async def test_a_weak_webpage_is_rewritten_into_a_designed_page(tmp_path: Path) -> None:
-    from void.runtime.page_design import designed_page, page_needs_rewrite
-
-    weak = "<!DOCTYPE html><html><body><h1>Formula 1</h1></body></html>"
-    strong = designed_page("Formula 1").replace("</body>", "<!-- UNIQUE-PAGE -->\n</body>")
-    ask = "Can you create a proper designer website about Formula 1? I want to see the artifact right here."
-
-    def answer(n: int, body: dict[str, Any]) -> httpx.Response:
-        if body.get("tools"):
-            if n == 1:
-                return _reply(
-                    calls=[
-                        {
-                            "function": {
-                                "name": "create_note",
-                                "arguments": {"filename": "index.html", "text": weak},
-                            }
-                        }
-                    ]
-                )
-            return _reply("The page is ready.")
-        return _reply(strong)
-
-    chunks, bodies = await _run(tmp_path, answer, text=ask)
-    assert bodies[0]["model"] == "qwen3:8b"
-    assert bodies[0]["tools"] and [t["function"]["name"] for t in bodies[0]["tools"]] == ["create_note"]
-    pages = list((tmp_path / "notes").glob("*.html"))
-    assert len(pages) == 1
-    html = pages[0].read_text(encoding="utf-8")
-    assert not page_needs_rewrite(html)
-    assert "UNIQUE-PAGE" in html
-    assert isinstance(chunks[-1], Completed)
+async def test_an_asked_page_is_written_as_a_working_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The model writes the page itself, and it is kept as a folder with its style beside it."""
+    page = (
+        "<!DOCTYPE html><html lang='en'><head><title>Formula 1</title><meta name='viewport' "
+        "content='width=device-width'><style>"
+        + "body{color:#111;background:#fff}"
+        * 20
+        + "</style></head><body>"
+        "<h1>Formula 1</h1><p>" + "Ten teams race twenty cars through the season. " * 30 + "</p>"
+        "<script>document.title='Formula 1'</script></body></html>"
+    )
+    monkeypatch.setattr("void.studio.tryout.problems", lambda *_a, **_k: [])
+    nothing = toolbox.ToolResult("nothing found", False, "")
+    monkeypatch.setattr("void.runtime.toolbox.Toolbox.run", lambda *_a, **_k: nothing)  # stays offline
+    ask = "Can you create a proper designer website about Formula 1? I want to see it right here as an artifact."
+    chunks, _ = await _run(tmp_path, lambda _n, _b: _reply(page), text=ask)
+    pages = list((tmp_path / "artifacts").rglob("*.html"))
+    assert len(pages) == 1 and "Ten teams race" in pages[0].read_text(encoding="utf-8")
+    assert {p.name for p in pages[0].parent.iterdir()} == {pages[0].name, "style.css"}
+    made = [c for c in chunks if isinstance(c, ToolFinished) and (c.detail or {}).get("file")]
+    assert made and all(c.verified for c in made)
+    assert isinstance(chunks[-1], Completed) and "<h1>" not in chunks[-1].text
 
 
 async def test_spreadsheet_is_created_when_the_model_only_talks(tmp_path: Path) -> None:
-    """If the model narrates a fake file, VOID still writes a real spreadsheet artifact."""
-    chunks, _ = await _run(
-        tmp_path,
-        lambda _n, _b: _reply("I have prepared the spreadsheet for you."),
-        text="create a spreadsheet of 5 rows and 5 columns and preview it in the chat",
-    )
+    """If the model narrates a fake file, VOID asks it for the content and writes the real spreadsheet."""
+    ask = "create a spreadsheet of 5 rows and 5 columns and preview it in the chat"
+    said = "I have prepared the spreadsheet for you."
+    form = {"filename": "Costs", "headers": ["Item", "Cost"], "rows": [["Rent", "1200"], ["Food", "300"]]}
+    chunks, _ = await _run(tmp_path, lambda _n, _b: _reply(said), text=ask, form=form)
     finished = [c for c in chunks if isinstance(c, ToolFinished)]
     assert len(finished) == 1 and finished[0].verified and finished[0].tool == "create_spreadsheet"
-    assert (tmp_path / "spreadsheets").exists()
     assert any((tmp_path / "spreadsheets").glob("*.xlsx"))
-    assert isinstance(chunks[-1], Completed)
-    assert "preview" in chunks[-1].text.casefold() or ".xlsx" in chunks[-1].text.casefold()
+    assert isinstance(chunks[-1], Completed) and ".xlsx" in chunks[-1].text.casefold()
+
+
+async def test_a_file_without_content_is_never_claimed(tmp_path: Path) -> None:
+    ask = "create a spreadsheet of 5 rows and 5 columns"
+    chunks, _ = await _run(
+        tmp_path, lambda _n, _b: _reply("I have prepared the spreadsheet for you."), text=ask
+    )
+    assert not any(isinstance(c, ToolFinished) for c in chunks)
+    assert isinstance(chunks[-1], Completed) and "could not" in chunks[-1].text
 
 
 async def test_an_agent_cannot_use_a_tool_outside_its_allowlist(tmp_path: Path) -> None:
@@ -402,3 +407,53 @@ async def test_thinking_is_passed_on_apart_from_the_answer(tmp_path: Path) -> No
     chunks, _ = await _run(tmp_path, answer)
     assert [c.text for c in chunks if isinstance(c, Thinking)] == ["They said hello."]
     assert chunks[-1] == Completed("Hello.", {"prompt_tokens": 0, "completion_tokens": 0})
+
+
+class _Memory:
+    def __init__(self) -> None:
+        self.kept: list[tuple[str, dict[str, Any]]] = []
+
+    def relevant_memories(self, _query: str) -> list[str]:
+        return [f"- {text}" for text, _ in self.kept]
+
+    def remember(self, content: str, **how: Any) -> str:
+        self.kept.append((content, how))
+        return f"Remembered: {content}"
+
+
+async def test_remember_that_is_kept_at_once_without_a_round_of_tools(tmp_path: Path) -> None:
+    ops = _Memory()
+    form = {"text": "The owner hates calls.", "kind": "preference", "folder": "tasks", "say": "I will text."}
+    chunks, bodies = await _run(
+        tmp_path,
+        lambda _n, _b: _reply("unused"),
+        form=form | {"more": False},
+        ops=ops,
+        text="Remember I hate calls",
+    )
+    assert ops.kept == [("The owner hates calls.", {"kind": "preference", "folder": "tasks"})] and not bodies
+    assert [(c.tool, c.verified) for c in chunks if isinstance(c, ToolFinished)] == [("remember", True)]
+    assert isinstance(chunks[-1], Completed) and chunks[-1].text.endswith("I will text.")
+
+    # Something else is asked as well: it is still done, and nothing is saved a second time.
+    chunks, bodies = await _run(
+        tmp_path,
+        lambda _n, _b: _reply("It is 4."),
+        form=form | {"more": True},
+        ops=ops,
+        text="Remember I hate calls, and what is two plus two?",
+    )
+    assert len(ops.kept) == 2 and isinstance(chunks[-1], Completed) and chunks[-1].text == "It is 4."
+    assert "Already saved to memory: The owner hates calls." in str(bodies[0]["messages"][-1]["content"])
+
+    # A guest cannot leave something in the owner's memory this way.
+    await _run(
+        tmp_path,
+        lambda _n, _b: _reply("Good to know."),
+        form=form | {"more": False},
+        ops=ops,
+        text="Remember I hate calls",
+        extra_instruction="Kim is talking to you now.",
+        allowed_tools=[],
+    )
+    assert len(ops.kept) == 2

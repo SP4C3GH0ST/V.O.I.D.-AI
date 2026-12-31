@@ -1,6 +1,7 @@
 import type { VoidEvent } from "@void/contracts";
 import { ChevronDown, Paperclip, Pencil, RefreshCw, ShieldCheck, Volume2 } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import { memo, useContext, useEffect, useState } from "react";
+import { openIn, PaneContext } from "../artifacts";
 import type { ChatMessage, ToolStep } from "../chat";
 import { CopyButton } from "./CopyButton";
 import { FileChip } from "./FileChip";
@@ -221,6 +222,7 @@ function Pictures({ steps }: { steps: readonly ToolStep[] | undefined }) {
 
 function Shot({ step }: { step: ToolStep }) {
   const path = step.file?.path ?? "";
+  const pane = useContext(PaneContext);
   const [src, setSrc] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -234,12 +236,17 @@ function Shot({ step }: { step: ToolStep }) {
       current = false;
     };
   }, [path]);
+  const name = step.file?.name ?? "Screenshot";
   return (
-    <figure className="shot">
-      {src && <img src={src} alt={`Screenshot ${step.file?.name ?? ""}`} />}
+    <figure className={step.picture ? "shot made" : "shot"}>
+      {src && (
+        <button type="button" className="shot-view" aria-label={`Show ${name} large`} title="Show it large" onClick={() => openIn(pane, path)}>
+          <img src={src} alt={step.picture ? step.output || name : `Screenshot ${name}`} />
+        </button>
+      )}
       {error && <p className="muted">Picture unavailable: {error}</p>}
       <figcaption>
-        <FileChip path={path} name={step.file?.name ?? "Screenshot"} location={step.file?.location ?? path} />
+        <FileChip path={path} name={name} location={step.file?.location ?? path} />
       </figcaption>
     </figure>
   );

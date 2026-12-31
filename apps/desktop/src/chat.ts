@@ -15,6 +15,8 @@ export interface ToolStep {
   output: string;
   file?: { name: string; path: string; location: string };
   image: boolean;
+  /** A picture V.O.I.D. painted, not a look at the screen. */
+  picture?: boolean;
   sources: { title: string; url: string }[];
 }
 
@@ -83,7 +85,8 @@ function finishStep(step: ToolStep, p: Record<string, unknown>): void {
   const detail = (p.detail ?? {}) as Record<string, unknown>;
   step.state = p.verified === true ? "ok" : "failed";
   step.summary = String(p.summary ?? "");
-  step.image = detail.image === true;
+  step.picture = detail.picture === true;
+  step.image = detail.image === true || step.picture;
   step.output = typeof detail.output === "string" ? detail.output : "";
   const file = detail.file as Record<string, unknown> | undefined;
   if (file) step.file = { name: String(file.name), path: String(file.path), location: String(file.location) };

@@ -1,19 +1,23 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Capabilities, CompanionOut, Health, ReadyOut, VoiceStatusOut, VoidEvent } from "@void/contracts";
 import type { ConnectionState } from "../electron/bridge";
 import {
   applyEvents,
   deriveView,
   EMPTY_MODEL,
+  ERROR_HOLD_MS,
   seedApprovals,
   seedRuns,
   seedVoice,
+  STOPPED_HOLD_MS,
   type CoreModel,
   type CoreView,
 } from "./core/state";
 
 const POLL_MS = 5000;
-const READY_MS = 400;
+/** Models and permissions change rarely; whether the parts are healthy has to show within seconds. */
+const CAPS_EVERY = 6;
+const READY_MS = 700;
 const CLOCK_MS = 1000;
 
 export interface VoidState {
@@ -45,49 +49,67 @@ export function useVoid(): VoidState {
   const [now, setNow] = useState(() => Date.now());
   const [listeners] = useState(() => new Set<Listener>());
 
-  const refresh = useCallback(async () => {
+  const load = useCallback(async (everything: boolean) => {
     const [h, c, v, p, r] = await Promise.all([
       window.void.health(),
-      window.void.capabilities(),
+      everything ? window.void.capabilities() : null,
       window.void.voiceStatus(),
       window.void.companion(),
       window.void.ready(),
     ]);
-    if (h.ok) setHealth(h.value);
-    if (c.ok) setCaps(c.value);
-    if (v.ok) setVoice(v.value);
-    if (p.ok) setCompanion(p.value);
-    if (r.ok) setReady(r.value);
+    if (h.ok) setHealth(keep(h.value));
+    if (c?.ok) setCaps(keep(c.value));
+    if (v.ok) setVoice(keep(v.value));
+    if (p.ok) setCompanion(keep(p.value));
+    if (r.ok) setReady(keep(r.value));
     setApiError(h.ok ? null : h.error);
   }, []);
+  const refresh = useCallback(() => load(true), [load]);
 
   useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => void refresh(), POLL_MS);
-    return () => clearInterval(timer);
-  }, [refresh]);
-
-  // Poll faster while models are still loading so the banner lists every model that is actually warming.
-  useEffect(() => {
-    const idle = Boolean(ready?.ready) && (ready?.warming?.length ?? 0) === 0;
+    let turn = 0;
+    let asking = true;
+    void load(true).finally(() => (asking = false));
     const timer = setInterval(() => {
-      void window.void.ready().then((r) => {
-        if (r.ok) setReady(r.value);
-      });
-    }, idle ? 1000 : READY_MS);
+      // A slow answer is waited for: asking again meanwhile would only make it slower.
+      if (asking) return;
+      asking = true;
+      turn += 1;
+      void load(turn % CAPS_EVERY === 0).finally(() => (asking = false));
+    }, POLL_MS);
     return () => clearInterval(timer);
-  }, [ready?.ready, ready?.warming?.length]);
+  }, [load]);
 
+  // Faster while models are still loading, so the banner lists every model that is actually warming.
+  const warming = !ready?.ready || (ready.warming?.length ?? 0) > 0;
   useEffect(() => {
+    if (!warming) return;
+    let asking = false;
+    const timer = setInterval(() => {
+      if (asking) return;
+      asking = true;
+      void window.void.ready().then((r) => {
+        asking = false;
+        if (r.ok) setReady(keep(r.value));
+      });
+    }, READY_MS);
+    return () => clearInterval(timer);
+  }, [warming]);
+
+  const held =
+    (model.stoppedAt !== null && now - model.stoppedAt < STOPPED_HOLD_MS) ||
+    (model.errorAt !== null && now - model.errorAt < ERROR_HOLD_MS);
+  useEffect(() => {
+    if (!held) return;
     const clock = setInterval(() => setNow(Date.now()), CLOCK_MS);
     return () => clearInterval(clock);
-  }, []);
+  }, [held]);
 
   useEffect(() => {
     const offEvent = window.void.onEvent((frame) => {
       if (frame.type !== "event") return;
       setModel((m) => applyEvents(m, [frame.event]));
-      setNow(Date.now());
+      if (frame.event.type !== "model.stream.delta" && frame.event.type !== "voice.mouth") setNow(Date.now());
       for (const fn of listeners) fn(frame.event);
       if (frame.event.type === "notice.arrived" || frame.event.type === "system.power") {
         void window.void.companion().then((r) => {
@@ -138,10 +160,22 @@ export function useVoid(): VoidState {
     [listeners],
   );
 
-  const core = useMemo(
+  const view = useMemo(
     () => deriveView(model, { connection, apiReachable: apiError === null && health !== null, health }, now),
     [model, connection, apiError, health, now],
   );
+  // The same words again are the same object, so that nothing is drawn again for them.
+  const shown = useRef(view);
+  if (JSON.stringify(shown.current) !== JSON.stringify(view)) shown.current = view;
+  const core = shown.current;
 
-  return { health, caps, voice, companion, ready, apiError, connection, core, refresh, subscribe };
+  return useMemo(
+    () => ({ health, caps, voice, companion, ready, apiError, connection, core, refresh, subscribe }),
+    [health, caps, voice, companion, ready, apiError, connection, core, refresh, subscribe],
+  );
+}
+
+/** A state update that keeps the old object when the answer says the same as before. */
+function keep<T>(next: T): (current: T | null) => T {
+  return (current) => (current !== null && JSON.stringify(current) === JSON.stringify(next) ? current : next);
 }

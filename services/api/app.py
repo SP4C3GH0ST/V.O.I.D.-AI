@@ -31,6 +31,7 @@ from services.api.agent_service import AgentCapacity, AgentRunRejected, AgentSer
 from services.api.companion import Companion, CompanionOut, Preferences
 from services.api.dialogue import Dialogue
 from services.api.events import EventBus, EventWriter, SubscriberOverflow
+from services.api.learner import Learner
 from services.api.project_service import ProjectRunRejected, ProjectService
 from services.api.runs import ACTOR_VOID, ConversationGone, RunCapacity, RunConflict, RunManager
 from services.api.tool_factory_service import ToolFactoryRejected, ToolFactoryService
@@ -84,13 +85,16 @@ from void.persistence import agent_repo, memory_repo, project_repo, repo, speech
 from void.persistence.db import make_engine, make_sessionmaker
 from void.personal import habits
 from void.personal.profile import address, learn_address
+from void.pictures.library import LibraryError
+from void.pictures.studio import Studio
 from void.projects import ProjectPlanError, next_weekly_run, validate_dag
 from void.runtime import greeting
 from void.runtime.assistant import AssistantRuntime
-from void.runtime.base import AgentRuntime, RuntimeUnavailable
+from void.runtime.base import AgentRuntime, RuntimeError_, RuntimeUnavailable
+from void.runtime.coding import CodeContext
 from void.runtime.fixture import FixtureRuntime
 from void.runtime.openclaw import OpenClawRuntime
-from void.runtime.ops import memory_category
+from void.runtime.ops import memory_category, memory_label
 from void.runtime.router import ModelRouter, ModelSpec
 from void.runtime.supervisor import GatewaySupervisor
 from void.security.paths import PathPolicyError, resolve_in_workspace
@@ -122,6 +126,8 @@ class MessageIn(BaseModel):
     research_model: str | None = None
     # The owner's time zone, for a schedule set in the conversation.
     timezone: str | None = Field(default=None, max_length=64)
+    # The folder and file that are open in Code while this is asked.
+    code: CodeContext | None = None
 
 
 class GreetingOut(BaseModel):
@@ -391,6 +397,8 @@ class ListenOut(BaseModel):
 class TurnOut(BaseModel):
     text: str
     ended: Literal["speech", "silence", "cancelled"]
+    speaker: str | None = None
+    """Who said it, when V.O.I.D. knows the voice. `owner` for the owner."""
 
 
 class FileIn(BaseModel):
@@ -410,7 +418,23 @@ class FileImportIn(BaseModel):
     data_base64: str = Field(min_length=1, max_length=12_000_000)
 
 
+class CodeEditIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, max_length=400)
+    text: str = Field(max_length=400_000)
+    # The first and last line that may change, counted from 1.
+    start: int = Field(alias="from", ge=1)
+    end: int = Field(alias="to", ge=1)
+    ask: str = Field(min_length=1, max_length=4_000)
+    model: str = Field(default="auto", max_length=128)
+
+
+class CodeEditOut(BaseModel):
+    text: str
+
+
 class FileTreeOut(BaseModel):
+    root: str
     entries: list[dict[str, str]]
 
 
@@ -432,12 +456,69 @@ class FilePreviewOut(BaseModel):
     data_url: str | None = None
 
 
+class FileRenderOut(BaseModel):
+    html: str
+    """The file as a page that loads nothing from the network."""
+
+
 class FileRunOut(BaseModel):
     ok: bool
     code: int
     stdout: str
     stderr: str
     name: str
+
+
+class PictureEngineOut(BaseModel):
+    name: str
+    version: str
+    licence: str
+    page: str
+    size: int
+    installed: bool
+
+
+class PictureModelOut(BaseModel):
+    name: str
+    maker: str
+    about: str
+    licence: str
+    licence_url: str
+    size: int
+    to_fetch: int
+    """Bytes still missing on this PC."""
+    folder: str
+    own: bool
+    """It lies in V.O.I.D.'s own folder, not in another program's."""
+    slow: bool
+
+
+class PictureTargetOut(BaseModel):
+    path: str
+    free: int
+    slow: bool
+
+
+class PictureWorkOut(BaseModel):
+    what: str
+    done: int
+    total: int
+    error: str
+    finished: bool
+
+
+class PicturesOut(BaseModel):
+    ready: bool
+    supported: bool
+    engine: PictureEngineOut
+    model: PictureModelOut
+    targets: list[PictureTargetOut]
+    work: PictureWorkOut | None
+
+
+class PictureFolderIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    folder: str = Field(default="", max_length=400)
 
 
 class ImageOut(BaseModel):
@@ -460,6 +541,15 @@ class ReadyOut(BaseModel):
     speech: bool
     warming: list[str] = Field(default_factory=list)
     detail: str = ""
+
+
+class OverviewOut(BaseModel):
+    """What the bell, the inbox, the status bar and the Tasks page all need, in one answer."""
+
+    conversations: int
+    projects: list[ProjectPlan]
+    runs: list[ProjectRunRecord]
+    schedules: list[ProjectSchedule]
 
 
 class NoticeTextOut(BaseModel):
@@ -491,6 +581,7 @@ class AppState:
     voice: VoiceService
     companion: Companion
     dialogue: Dialogue
+    pictures: Studio
     runtime_error: str | None = None
     warm_tasks: set[asyncio.Task[None]] = field(default_factory=set)
     warming_models: set[str] = field(default_factory=set)
@@ -560,8 +651,10 @@ def create_app(
         bus = EventBus()
         writer = EventWriter(sm, bus)
         voice = VoiceService(writer, settings)
+        pictures = Studio(settings.data_dir)
         if isinstance(rt, AssistantRuntime):
             rt.bind_gpu_room(voice.room_for_model)
+            rt.bind_pictures(pictures)
         runs = RunManager(
             writer,
             rt,
@@ -606,9 +699,12 @@ def create_app(
             broker=PolicyBroker(),
             voice=voice,
             dialogue=Dialogue(sm, writer, projects),
+            pictures=pictures,
         )
         state.voice.attach_loop()
         voice.on_interrupt = state.runs.cancel_spoken
+        state.dialogue.notices = state.companion
+        learner: Learner | None = None
         if isinstance(rt, AssistantRuntime):
             from void.runtime.ops import ChatOps
 
@@ -645,6 +741,21 @@ def create_app(
                 lex_rows = await speech_repo.list_corrections(lex_s, limit=400)
             speech_lexicon.load([(r["heard"], r["meant"], r["hits"]) for r in lex_rows])
             voice.teach_speech = ops.correct_speech
+            learner = Learner(
+                sm,
+                rt,
+                ops,
+                model=settings.default_model,
+                data_dir=settings.data_dir,
+                allowed=lambda: state.companion.preferences.learn,
+                busy=lambda: bool(
+                    runs.active
+                    or projects.active
+                    or state.agents.active
+                    or state.companion.low_power
+                    or voice.in_use
+                ),
+            )
             try:
                 from void.personal.profile import ensure_seeded, seed_persona_from_memories
 
@@ -694,6 +805,8 @@ def create_app(
         state.projects.start_scheduler()
         if preload and settings.companion:
             state.companion.start()
+            if learner is not None:
+                learner.start()
         starter: asyncio.Task[None] | None = None
         if supervisor is not None and isinstance(rt, OpenClawRuntime):
             starter = asyncio.create_task(_start_gateway(state, supervisor, rt))
@@ -709,11 +822,14 @@ def create_app(
                 recover.cancel()
             if warming is not None:
                 warming.cancel()
+            if learner is not None:
+                await learner.shutdown()
             await state.companion.shutdown()
             await state.projects.shutdown()
             await state.agents.shutdown()
             await state.runs.shutdown()
             await state.voice.shutdown()
+            await pictures.shutdown()
             await rt.aclose()
             if supervisor is not None:
                 await asyncio.to_thread(supervisor.stop)
@@ -1132,6 +1248,7 @@ def _routes(app: FastAPI) -> None:
                 spoken=body.spoken,
                 research_model=research,
                 deep=deep,
+                code=body.code,
             )
         except ConversationGone:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found") from None
@@ -1174,9 +1291,16 @@ def _routes(app: FastAPI) -> None:
             "companion",
             PolicyDecisionKind.ALLOW,
             "ok",
-            f"power={body.power}, announce={body.announce}, listen_for_answer={body.listen_for_answer}",
+            f"power={body.power}, announce={body.announce}, listen_for_answer={body.listen_for_answer}, "
+            f"learn={body.learn}",
         )
         return out
+
+    @app.post("/v1/notices/clear", response_model=CompanionOut)
+    async def notices_clear(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.NOTICE_READ))]
+    ) -> CompanionOut:
+        return _state(request).companion.clear()
 
     @app.post("/v1/notices/{notice_id}/reveal", response_model=NoticeTextOut)
     async def notice_reveal(
@@ -1452,7 +1576,23 @@ def _routes(app: FastAPI) -> None:
     ) -> FileTreeOut:
         st = _state(request)
         entries = await asyncio.to_thread(documents.list_tree, st.settings.workspace_dir)
-        return FileTreeOut(entries=entries)
+        return FileTreeOut(root=str(st.settings.workspace_dir.resolve()), entries=entries)
+
+    @app.post("/v1/code/edit", response_model=CodeEditOut)
+    async def edit_code(
+        request: Request,
+        body: CodeEditIn,
+        _: Annotated[Principal, Depends(authorize(Action.CONVERSATION_MESSAGE))],
+    ) -> CodeEditOut:
+        """New text for the selected lines. Nothing is written: the owner sees it beside the old text first."""
+        rt = _state(request).runtime
+        if not isinstance(rt, AssistantRuntime):
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "editing needs the local model")
+        try:
+            text = await rt.edit_code(body.model, body.path, body.text, body.start, body.end, body.ask)
+        except RuntimeError_ as e:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(e)) from e
+        return CodeEditOut(text=text)
 
     @app.post("/v1/files/write", response_model=FilePreviewOut)
     async def write_workspace_file(
@@ -1588,6 +1728,19 @@ def _routes(app: FastAPI) -> None:
         return FilePreviewOut(
             path=rel, location=str(path), name=path.name, kind=kind, text=text, data_url=data_url
         )
+
+    @app.post("/v1/files/render", response_model=FileRenderOut)
+    async def render_workspace_file(
+        request: Request, body: FileIn, _: Annotated[Principal, Depends(authorize(Action.TOOL_READ))]
+    ) -> FileRenderOut:
+        """Slides, documents, workbooks, PDFs, pictures, code and pages, each as it looks, for the artifact pane."""
+        from void.studio.render import render
+
+        path = _workspace_file(_state(request), body.path)
+        try:
+            return FileRenderOut(html=await asyncio.to_thread(render, path))
+        except OSError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "this file cannot be read") from e
 
     @app.post("/v1/files/image", response_model=ImageOut)
     async def workspace_image(
@@ -1921,7 +2074,9 @@ def _routes(app: FastAPI) -> None:
             "ok",
             f"hands-free turn ended by {ended}, {len(text)} chars",
         )
-        return TurnOut.model_validate({"text": text, "ended": ended})
+        return TurnOut.model_validate(
+            {"text": text, "ended": ended, "speaker": st.voice.last_speaker if text else None}
+        )
 
     @app.post("/v1/voice/cancel", response_model=VoiceActionOut)
     async def voice_cancel(
@@ -1943,10 +2098,11 @@ def _routes(app: FastAPI) -> None:
     @app.post("/v1/voice/profile/{step}", response_model=VoiceStatusOut)
     async def voice_profile_learn(
         request: Request,
-        step: Literal["owner", "commands", "own", "stoptest", "finish"],
+        step: Literal["owner", "commands", "own", "stoptest", "who", "finish"],
         p: Annotated[Principal, Depends(authorize(Action.VOICE_USE))],
     ) -> VoiceStatusOut:
         """Voice test: the owner reads aloud, says the orders, V.O.I.D. hears itself, then the owner talks over it.
+        `who` tells whose voice a sentence is.
 
         `finish` is the Done button: it ends the read in progress once enough was heard.
         """
@@ -1959,6 +2115,7 @@ def _routes(app: FastAPI) -> None:
             "commands": st.voice.learn_commands,
             "own": st.voice.learn_own,
             "stoptest": st.voice.stop_test,
+            "who": st.voice.who_is_it,
         }
         try:
             done = await steps[step]()
@@ -2098,7 +2255,7 @@ def _routes(app: FastAPI) -> None:
                 payload={
                     "action": "created",
                     "category": cat,
-                    "label": f"{cat.upper()} MEMORY UPDATED",
+                    "label": memory_label(cat),
                     "memory_id": str(item.id),
                     "scope": item.scope,
                     "kind": item.kind.value,
@@ -2113,6 +2270,7 @@ def _routes(app: FastAPI) -> None:
         except memory_repo.MemoryRejected as e:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
         learn_address(item.content)
+        habits.learn_window(item.content)
         await _audit(
             st,
             p.id,
@@ -2153,7 +2311,7 @@ def _routes(app: FastAPI) -> None:
                 payload={
                     "action": "updated",
                     "category": cat,
-                    "label": f"{cat.upper()} MEMORY UPDATED",
+                    "label": memory_label(cat),
                     "memory_id": str(item.id),
                     "scope": item.scope,
                     "kind": item.kind.value,
@@ -2170,6 +2328,7 @@ def _routes(app: FastAPI) -> None:
         if item is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "memory not found")
         learn_address(item.content)
+        habits.learn_window(item.content)
         await _audit(
             st,
             p.id,
@@ -2189,10 +2348,10 @@ def _routes(app: FastAPI) -> None:
     ) -> None:
         st = _state(request)
 
-        async def tx(s: AsyncSession) -> tuple[bool, list[Event]]:
+        async def tx(s: AsyncSession) -> tuple[str | None, list[Event]]:
             deleted = await memory_repo.delete_memory(s, principal_id=p.id, memory_id=memory_id)
-            if not deleted:
-                return False, []
+            if deleted is None:
+                return None, []
             ev = await repo.append_event(
                 s,
                 EventType.MEMORY_UPDATED,
@@ -2204,10 +2363,12 @@ def _routes(app: FastAPI) -> None:
                     "memory_id": str(memory_id),
                 },
             )
-            return True, [ev]
+            return deleted, [ev]
 
-        if not await st.writer.write(tx):
+        gone = await st.writer.write(tx)
+        if gone is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "memory not found")
+        habits.unlearn_window(gone)
         await _audit(
             st,
             p.id,
@@ -2811,6 +2972,19 @@ def _routes(app: FastAPI) -> None:
         except ToolFactoryRejected as e:
             raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
 
+    @app.get("/v1/overview", response_model=OverviewOut)
+    async def overview(
+        request: Request,
+        p: Annotated[Principal, Depends(authorize(Action.PROJECT_READ))],
+    ) -> OverviewOut:
+        async with _state(request).sm() as s:
+            return OverviewOut(
+                conversations=await repo.count_conversations(s, p.id),
+                projects=await project_repo.list_plans(s, principal_id=p.id),
+                runs=await project_repo.list_project_runs(s, principal_id=p.id),
+                schedules=await project_repo.list_schedules(s, principal_id=p.id),
+            )
+
     @app.get("/v1/projects", response_model=list[ProjectPlan])
     async def list_projects(
         request: Request,
@@ -3192,6 +3366,56 @@ def _routes(app: FastAPI) -> None:
         out = model_status()
         out["suggested"] = found
         return out
+
+    @app.get("/v1/pictures", response_model=PicturesOut)
+    async def pictures_status(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
+    ) -> dict[str, Any]:
+        return await asyncio.to_thread(_state(request).pictures.status)
+
+    async def _picture_work(
+        request: Request, p: Principal, what: str, start: Callable[[], object]
+    ) -> dict[str, Any]:
+        st = _state(request)
+        try:
+            start()
+        except LibraryError as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        await _audit(st, p.id, Action.SETTINGS_WRITE, "pictures", PolicyDecisionKind.ALLOW, "ok", what)
+        return await asyncio.to_thread(st.pictures.status)
+
+    @app.post("/v1/pictures/setup", response_model=PicturesOut)
+    async def pictures_setup(
+        request: Request,
+        body: PictureFolderIn,
+        p: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))],
+    ) -> dict[str, Any]:
+        studio = _state(request).pictures
+        to = Path(body.folder) if body.folder else None
+        if to is not None and str(to) not in {
+            t["path"] for t in (await asyncio.to_thread(studio.status))["targets"]
+        }:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "that folder cannot take the model")
+        return await _picture_work(request, p, "fetching what pictures need", lambda: studio.set_up(to))
+
+    @app.post("/v1/pictures/move", response_model=PicturesOut)
+    async def pictures_move(
+        request: Request,
+        body: PictureFolderIn,
+        p: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))],
+    ) -> dict[str, Any]:
+        if not body.folder:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "say which folder")
+        studio, to = _state(request).pictures, Path(body.folder)
+        return await _picture_work(request, p, "moving the picture model", lambda: studio.move(to))
+
+    @app.post("/v1/pictures/cancel", response_model=PicturesOut)
+    async def pictures_cancel(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))]
+    ) -> dict[str, Any]:
+        studio = _state(request).pictures
+        await studio.cancel()
+        return await asyncio.to_thread(studio.status)
 
     @app.get("/v1/models", response_model=ModelCatalogOut)
     async def list_models(

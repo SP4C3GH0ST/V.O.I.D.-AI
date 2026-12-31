@@ -703,6 +703,124 @@
         "title": "Capability",
         "type": "object"
       },
+      "CodeContext": {
+        "additionalProperties": false,
+        "description": "What is open in the editor while the owner writes in the chat.",
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Files",
+            "type": "array"
+          },
+          "folder": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Folder",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 60000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "title": "CodeContext",
+        "type": "object"
+      },
+      "CodeEditIn": {
+        "additionalProperties": false,
+        "properties": {
+          "ask": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Ask",
+            "type": "string"
+          },
+          "from": {
+            "minimum": 1.0,
+            "title": "From",
+            "type": "integer"
+          },
+          "model": {
+            "default": "auto",
+            "maxLength": 128,
+            "title": "Model",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 400000,
+            "title": "Text",
+            "type": "string"
+          },
+          "to": {
+            "minimum": 1.0,
+            "title": "To",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "text",
+          "from",
+          "to",
+          "ask"
+        ],
+        "title": "CodeEditIn",
+        "type": "object"
+      },
+      "CodeEditOut": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "CodeEditOut",
+        "type": "object"
+      },
       "CompanionOut": {
         "properties": {
           "because": {
@@ -1192,6 +1310,19 @@
         "title": "FilePreviewOut",
         "type": "object"
       },
+      "FileRenderOut": {
+        "properties": {
+          "html": {
+            "title": "Html",
+            "type": "string"
+          }
+        },
+        "required": [
+          "html"
+        ],
+        "title": "FileRenderOut",
+        "type": "object"
+      },
       "FileRevealOut": {
         "properties": {
           "location": {
@@ -1254,9 +1385,14 @@
             },
             "title": "Entries",
             "type": "array"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
           }
         },
         "required": [
+          "root",
           "entries"
         ],
         "title": "FileTreeOut",
@@ -1621,6 +1757,16 @@
       "MessageIn": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CodeContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "deep": {
             "default": false,
             "title": "Deep",
@@ -1831,6 +1977,254 @@
         "title": "NoticeTextOut",
         "type": "object"
       },
+      "OverviewOut": {
+        "description": "What the bell, the inbox, the status bar and the Tasks page all need, in one answer.",
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectPlan"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectRunRecord"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "schedules": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectSchedule"
+            },
+            "title": "Schedules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "conversations",
+          "projects",
+          "runs",
+          "schedules"
+        ],
+        "title": "OverviewOut",
+        "type": "object"
+      },
+      "PictureEngineOut": {
+        "properties": {
+          "installed": {
+            "title": "Installed",
+            "type": "boolean"
+          },
+          "licence": {
+            "title": "Licence",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "page": {
+            "title": "Page",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "licence",
+          "page",
+          "size",
+          "installed"
+        ],
+        "title": "PictureEngineOut",
+        "type": "object"
+      },
+      "PictureFolderIn": {
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "default": "",
+            "maxLength": 400,
+            "title": "Folder",
+            "type": "string"
+          }
+        },
+        "title": "PictureFolderIn",
+        "type": "object"
+      },
+      "PictureModelOut": {
+        "properties": {
+          "about": {
+            "title": "About",
+            "type": "string"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "licence": {
+            "title": "Licence",
+            "type": "string"
+          },
+          "licence_url": {
+            "title": "Licence Url",
+            "type": "string"
+          },
+          "maker": {
+            "title": "Maker",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "own": {
+            "title": "Own",
+            "type": "boolean"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "slow": {
+            "title": "Slow",
+            "type": "boolean"
+          },
+          "to_fetch": {
+            "title": "To Fetch",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "maker",
+          "about",
+          "licence",
+          "licence_url",
+          "size",
+          "to_fetch",
+          "folder",
+          "own",
+          "slow"
+        ],
+        "title": "PictureModelOut",
+        "type": "object"
+      },
+      "PictureTargetOut": {
+        "properties": {
+          "free": {
+            "title": "Free",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "slow": {
+            "title": "Slow",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "free",
+          "slow"
+        ],
+        "title": "PictureTargetOut",
+        "type": "object"
+      },
+      "PictureWorkOut": {
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "finished": {
+            "title": "Finished",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "what",
+          "done",
+          "total",
+          "error",
+          "finished"
+        ],
+        "title": "PictureWorkOut",
+        "type": "object"
+      },
+      "PicturesOut": {
+        "properties": {
+          "engine": {
+            "$ref": "#/components/schemas/PictureEngineOut"
+          },
+          "model": {
+            "$ref": "#/components/schemas/PictureModelOut"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "supported": {
+            "title": "Supported",
+            "type": "boolean"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/PictureTargetOut"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "work": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PictureWorkOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ready",
+          "supported",
+          "engine",
+          "model",
+          "targets",
+          "work"
+        ],
+        "title": "PicturesOut",
+        "type": "object"
+      },
       "PolicyDecisionKind": {
         "enum": [
           "allow",
@@ -1845,6 +2239,11 @@
           "announce": {
             "default": true,
             "title": "Announce",
+            "type": "boolean"
+          },
+          "learn": {
+            "default": true,
+            "title": "Learn",
             "type": "boolean"
           },
           "listen_for_answer": {
@@ -3411,6 +3810,17 @@
             "title": "Ended",
             "type": "string"
           },
+          "speaker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speaker"
+          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -4446,6 +4856,45 @@
         "summary": "Capabilities"
       }
     },
+    "/v1/code/edit": {
+      "post": {
+        "description": "New text for the selected lines. Nothing is written: the owner sees it beside the old text first.",
+        "operationId": "edit_code_v1_code_edit_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeEditIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeEditOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Code"
+      }
+    },
     "/v1/companion": {
       "get": {
         "description": "Power mode, and which apps have notifications. Never what a notification says.",
@@ -5087,6 +5536,45 @@
         "summary": "Preview Workspace File"
       }
     },
+    "/v1/files/render": {
+      "post": {
+        "description": "Slides, documents, workbooks, PDFs, pictures, code and pages, each as it looks, for the artifact pane.",
+        "operationId": "render_workspace_file_v1_files_render_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileRenderOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Render Workspace File"
+      }
+    },
     "/v1/files/reveal": {
       "post": {
         "operationId": "reveal_workspace_file_v1_files_reveal_post",
@@ -5567,6 +6055,24 @@
         "summary": "Warm Model"
       }
     },
+    "/v1/notices/clear": {
+      "post": {
+        "operationId": "notices_clear_v1_notices_clear_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Notices Clear"
+      }
+    },
     "/v1/notices/{notice_id}/reveal": {
       "post": {
         "operationId": "notice_reveal_v1_notices__notice_id__reveal_post",
@@ -5604,6 +6110,24 @@
           }
         },
         "summary": "Notice Reveal"
+      }
+    },
+    "/v1/overview": {
+      "get": {
+        "operationId": "overview_v1_overview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Overview"
       }
     },
     "/v1/personal/models": {
@@ -5686,6 +6210,118 @@
           }
         },
         "summary": "Personal Models Search"
+      }
+    },
+    "/v1/pictures": {
+      "get": {
+        "operationId": "pictures_status_v1_pictures_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PicturesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Pictures Status"
+      }
+    },
+    "/v1/pictures/cancel": {
+      "post": {
+        "operationId": "pictures_cancel_v1_pictures_cancel_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PicturesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Pictures Cancel"
+      }
+    },
+    "/v1/pictures/move": {
+      "post": {
+        "operationId": "pictures_move_v1_pictures_move_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PictureFolderIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PicturesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pictures Move"
+      }
+    },
+    "/v1/pictures/setup": {
+      "post": {
+        "operationId": "pictures_setup_v1_pictures_setup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PictureFolderIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PicturesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pictures Setup"
       }
     },
     "/v1/project-runs": {
@@ -7463,7 +8099,7 @@
     },
     "/v1/voice/profile/{step}": {
       "post": {
-        "description": "Voice test: the owner reads aloud, says the orders, V.O.I.D. hears itself, then the owner talks over it.\n\n`finish` is the Done button: it ends the read in progress once enough was heard.",
+        "description": "Voice test: the owner reads aloud, says the orders, V.O.I.D. hears itself, then the owner talks over it.\n`who` tells whose voice a sentence is.\n\n`finish` is the Done button: it ends the read in progress once enough was heard.",
         "operationId": "voice_profile_learn_v1_voice_profile__step__post",
         "parameters": [
           {
@@ -7476,6 +8112,7 @@
                 "commands",
                 "own",
                 "stoptest",
+                "who",
                 "finish"
               ],
               "title": "Step",

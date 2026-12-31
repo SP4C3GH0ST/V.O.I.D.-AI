@@ -4,7 +4,7 @@ A personal assistant that runs on one Windows PC: chat and voice, a 3D brain or 
 
 ## Where the project stands
 
-**Phases 0 to 7 are pushed. Phase 8 is next.** Last updated 30 December 2026. Hardening through that date is on `main`; see [`docs/PROGRESS.md`](docs/PROGRESS.md).
+**Phases 0 to 7 are pushed. Phase 8 is next.** Last updated 31 December 2026. Hardening through that date is on `main`; see [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 | Phase | What it adds | Status |
 |---|---|---|
@@ -23,12 +23,15 @@ What each gate requires, and which tests passed, are partial or were not run: [`
 
 ## What it does today
 
-- **Talk or type.** Conversations with an open microphone. Teach your voice in Settings ("Know my voice") so only you are heard; you can interrupt with a clear talk-over or by saying stop.
+- **Talk or type.** Conversations with an open microphone. Say anything over a reply and it stops and listens. Teach it your voice and those of others in Settings, and strangers are left out.
 - **Do things.** Makes spreadsheets, documents and notes, takes screenshots, opens installed apps and sites, and can work in granted apps by looking at the screen. In your own chat it can also run code it writes, run a PowerShell command, and download a public HTTPS file, then look at the result. It must not claim success unless the screen or the tool result shows it. Specialist agents do not get those PC tools.
+- **Make finished work.** Reports, slides, Word files, workbooks, PDFs and web artifacts, researched, designed and shown beside the chat.
+- **Paint.** Pictures, logos and wallpapers from a description, made on this PC.
+- **Write code with you.** An editor with a folder tree, terminal and suggestions that you take or leave.
 - **Look things up.** Reads Wikipedia, news and web pages before answering factual questions, and shows its sources.
 - **Step aside.** While a game or editor needs the graphics card, the large model leaves it and `qwen3:8b` answers when spoken to.
 - **Keep notifications private.** Says which app has a message. Who it is from and what it says is read only after a yes.
-- **Remember, delegate, continue.** Scoped memory, bounded specialist agents, and projects that carry on after a restart.
+- **Remember, delegate, continue.** It keeps lasting facts and preferences by itself, in a memory you can read and change; bounded specialist agents, and projects that carry on after a restart.
 
 It does not log in to websites, pay, or act on messages. In your chat, with your grants, it can operate programs on this PC. Specialist agents cannot. It runs a 12-billion-parameter model, which makes mistakes that a large cloud model would not.
 

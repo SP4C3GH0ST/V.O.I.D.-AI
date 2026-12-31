@@ -11,6 +11,7 @@ let desktop: Desktop;
 
 test.beforeAll(async () => {
   await api.start();
+  await api.warmed();
   desktop = await launchDesktop(api);
   await desktop.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 1000));
 });

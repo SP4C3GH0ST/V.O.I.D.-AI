@@ -33,8 +33,7 @@ if (Test-Path $pidFile) {
 if (Test-PortListening 8765) { throw 'Port 8765 is in use. Is V.O.I.D. already running?' }
 
 Write-Step 'Database'
-if (-not (Test-Postgres)) { Invoke-Compose @('up', '-d', '--wait') }
-Write-Ok 'postgres healthy on 127.0.0.1:55432'
+Write-Ok "postgres healthy on 127.0.0.1:$(Start-Database)"
 if (-not $Fixture) {
     Write-Step 'Ollama'
     if (-not (Start-OllamaIfNeeded)) { throw 'Ollama is not reachable on 127.0.0.1:11434.' }

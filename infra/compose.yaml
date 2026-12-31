@@ -1,5 +1,6 @@
 # Local PostgreSQL + pgvector for V.O.I.D. Loopback only; no Docker socket or host paths are mounted.
 # The password comes from VOID_DB_PASSWORD, which scripts/dev.ps1 reads from Windows Credential Manager.
+# The port is chosen by Start-Database in scripts/lib.ps1: Windows reserves blocks of high ports at every boot.
 name: void
 
 services:
@@ -11,7 +12,7 @@ services:
       POSTGRES_DB: void
       POSTGRES_PASSWORD: ${VOID_DB_PASSWORD:?VOID_DB_PASSWORD must be set}
     ports:
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:${VOID_DB_PORT:-25432}:5432"
     volumes:
       - void-pgdata:/var/lib/postgresql/data
       - ./postgres-init:/docker-entrypoint-initdb.d:ro

@@ -354,6 +354,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/code/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Edit Code
+         * @description New text for the selected lines. Nothing is written: the owner sees it beside the old text first.
+         */
+        post: operations["edit_code_v1_code_edit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/companion": {
         parameters: {
             query?: never;
@@ -565,6 +585,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/files/render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Render Workspace File
+         * @description Slides, documents, workbooks, PDFs, pictures, code and pages, each as it looks, for the artifact pane.
+         */
+        post: operations["render_workspace_file_v1_files_render_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/files/reveal": {
         parameters: {
             query?: never;
@@ -758,6 +798,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/notices/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Notices Clear */
+        post: operations["notices_clear_v1_notices_clear_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/notices/{notice_id}/reveal": {
         parameters: {
             query?: never;
@@ -769,6 +826,23 @@ export interface paths {
         put?: never;
         /** Notice Reveal */
         post: operations["notice_reveal_v1_notices__notice_id__reveal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Overview */
+        get: operations["overview_v1_overview_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -804,6 +878,74 @@ export interface paths {
         put?: never;
         /** Personal Models Search */
         post: operations["personal_models_search_v1_personal_models_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pictures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pictures Status */
+        get: operations["pictures_status_v1_pictures_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pictures/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pictures Cancel */
+        post: operations["pictures_cancel_v1_pictures_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pictures/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pictures Move */
+        post: operations["pictures_move_v1_pictures_move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pictures/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pictures Setup */
+        post: operations["pictures_setup_v1_pictures_setup_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1543,6 +1685,7 @@ export interface paths {
         /**
          * Voice Profile Learn
          * @description Voice test: the owner reads aloud, says the orders, V.O.I.D. hears itself, then the owner talks over it.
+         *     `who` tells whose voice a sentence is.
          *
          *     `finish` is the Done button: it ends the read in progress once enough was heard.
          */
@@ -1945,6 +2088,48 @@ export interface components {
             /** Version */
             version?: string | null;
         };
+        /**
+         * CodeContext
+         * @description What is open in the editor while the owner writes in the chat.
+         */
+        CodeContext: {
+            /** Files */
+            files?: string[];
+            /**
+             * Folder
+             * @default
+             */
+            folder: string;
+            /** Path */
+            path?: string | null;
+            /** Selected */
+            selected?: string | null;
+            /** Text */
+            text?: string | null;
+        };
+        /** CodeEditIn */
+        CodeEditIn: {
+            /** Ask */
+            ask: string;
+            /** From */
+            from: number;
+            /**
+             * Model
+             * @default auto
+             */
+            model: string;
+            /** Path */
+            path: string;
+            /** Text */
+            text: string;
+            /** To */
+            to: number;
+        };
+        /** CodeEditOut */
+        CodeEditOut: {
+            /** Text */
+            text: string;
+        };
         /** CompanionOut */
         CompanionOut: {
             /** Because */
@@ -2131,6 +2316,11 @@ export interface components {
             /** Text */
             text?: string | null;
         };
+        /** FileRenderOut */
+        FileRenderOut: {
+            /** Html */
+            html: string;
+        };
         /** FileRevealOut */
         FileRevealOut: {
             /** Location */
@@ -2157,6 +2347,8 @@ export interface components {
             entries: {
                 [key: string]: string;
             }[];
+            /** Root */
+            root: string;
         };
         /** FileWriteIn */
         FileWriteIn: {
@@ -2300,6 +2492,7 @@ export interface components {
         MemoryPrivacy: "private" | "shared";
         /** MessageIn */
         MessageIn: {
+            code?: components["schemas"]["CodeContext"] | null;
             /**
              * Deep
              * @default false
@@ -2384,6 +2577,100 @@ export interface components {
             title: string;
         };
         /**
+         * OverviewOut
+         * @description What the bell, the inbox, the status bar and the Tasks page all need, in one answer.
+         */
+        OverviewOut: {
+            /** Conversations */
+            conversations: number;
+            /** Projects */
+            projects: components["schemas"]["ProjectPlan"][];
+            /** Runs */
+            runs: components["schemas"]["ProjectRunRecord"][];
+            /** Schedules */
+            schedules: components["schemas"]["ProjectSchedule"][];
+        };
+        /** PictureEngineOut */
+        PictureEngineOut: {
+            /** Installed */
+            installed: boolean;
+            /** Licence */
+            licence: string;
+            /** Name */
+            name: string;
+            /** Page */
+            page: string;
+            /** Size */
+            size: number;
+            /** Version */
+            version: string;
+        };
+        /** PictureFolderIn */
+        PictureFolderIn: {
+            /**
+             * Folder
+             * @default
+             */
+            folder: string;
+        };
+        /** PictureModelOut */
+        PictureModelOut: {
+            /** About */
+            about: string;
+            /** Folder */
+            folder: string;
+            /** Licence */
+            licence: string;
+            /** Licence Url */
+            licence_url: string;
+            /** Maker */
+            maker: string;
+            /** Name */
+            name: string;
+            /** Own */
+            own: boolean;
+            /** Size */
+            size: number;
+            /** Slow */
+            slow: boolean;
+            /** To Fetch */
+            to_fetch: number;
+        };
+        /** PictureTargetOut */
+        PictureTargetOut: {
+            /** Free */
+            free: number;
+            /** Path */
+            path: string;
+            /** Slow */
+            slow: boolean;
+        };
+        /** PictureWorkOut */
+        PictureWorkOut: {
+            /** Done */
+            done: number;
+            /** Error */
+            error: string;
+            /** Finished */
+            finished: boolean;
+            /** Total */
+            total: number;
+            /** What */
+            what: string;
+        };
+        /** PicturesOut */
+        PicturesOut: {
+            engine: components["schemas"]["PictureEngineOut"];
+            model: components["schemas"]["PictureModelOut"];
+            /** Ready */
+            ready: boolean;
+            /** Supported */
+            supported: boolean;
+            /** Targets */
+            targets: components["schemas"]["PictureTargetOut"][];
+            work: components["schemas"]["PictureWorkOut"] | null;
+        };
+        /**
          * PolicyDecisionKind
          * @enum {string}
          */
@@ -2395,6 +2682,11 @@ export interface components {
              * @default true
              */
             announce: boolean;
+            /**
+             * Learn
+             * @default true
+             */
+            learn: boolean;
             /**
              * Listen For Answer
              * @default true
@@ -3044,6 +3336,8 @@ export interface components {
              * @enum {string}
              */
             ended: "speech" | "silence" | "cancelled";
+            /** Speaker */
+            speaker?: string | null;
             /** Text */
             text: string;
         };
@@ -3768,6 +4062,39 @@ export interface operations {
             };
         };
     };
+    edit_code_v1_code_edit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeEditIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeEditOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     companion_status_v1_companion_get: {
         parameters: {
             query?: never;
@@ -4254,6 +4581,39 @@ export interface operations {
             };
         };
     };
+    render_workspace_file_v1_files_render_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileRenderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     reveal_workspace_file_v1_files_reveal_post: {
         parameters: {
             query?: never;
@@ -4649,6 +5009,26 @@ export interface operations {
             };
         };
     };
+    notices_clear_v1_notices_clear_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanionOut"];
+                };
+            };
+        };
+    };
     notice_reveal_v1_notices__notice_id__reveal_post: {
         parameters: {
             query?: never;
@@ -4676,6 +5056,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    overview_v1_overview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverviewOut"];
                 };
             };
         };
@@ -4757,6 +5157,112 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    pictures_status_v1_pictures_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PicturesOut"];
+                };
+            };
+        };
+    };
+    pictures_cancel_v1_pictures_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PicturesOut"];
+                };
+            };
+        };
+    };
+    pictures_move_v1_pictures_move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PictureFolderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PicturesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pictures_setup_v1_pictures_setup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PictureFolderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PicturesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -6140,7 +6646,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                step: "owner" | "commands" | "own" | "stoptest" | "finish";
+                step: "owner" | "commands" | "own" | "stoptest" | "who" | "finish";
             };
             cookie?: never;
         };

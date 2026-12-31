@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -32,8 +33,11 @@ from void.control import (
     notices,
     peripherals,
     search,
+    sound,
     steam,
     storage,
+    target,
+    transport,
     volume,
     web,
     workbench,
@@ -49,7 +53,9 @@ from void.control.windows import (
 from void.personal import habits
 from void.personal.profile import lighting_app, names_own_app, tile_app
 from void.runtime.app_search import NEW, AppSearch, shorten
+from void.runtime.orders import Order
 from void.runtime.page_design import as_page
+from void.studio import make
 
 MAX_ROWS = 500
 MAX_COLS = 30
@@ -61,15 +67,33 @@ _WANTS_SCREENSHOT = re.compile(
 )
 _WANTS_SCREEN = re.compile(
     r"\b(screen|window|code|scanner|pairing|tile|button|icon|glyph|remote\s+session|"
-    r"audacity|new\s+session|lighting|dynamic\s+theme|warm|cool|"
+    r"new\s+session|lighting|dynamic\s+theme|warm|cool|"
     r"what('?s| is) (on|showing)|read (the|my)|click|press|type into)\b",
     re.IGNORECASE,
 )
+# These have ways of their own: files, the browser, V.O.I.D. itself.
+_OWN_WAY = re.compile(
+    r"\b(?:word|excel|power\s*point|outlook|onenote|publisher|access|office|notepad|chrome|edge|firefox|brave|opera|"
+    r"youtube.*|netflix|hotstar|code|cursor|terminal|powershell|command\s+prompt|void)\b",
+    re.IGNORECASE,
+)
+
+
+def _works_in_app(text: str) -> bool:
+    """Something is to be done in an app of this PC: "in Paint 3D, add a layer"."""
+    low = text.lower()
+    return any(
+        re.search(rf"\b(?:in|on|inside|within|using)\s+(?:the\s+|my\s+)?{re.escape(name.lower())}\b", low)
+        for name in apps.remembered()
+        if len(name) >= 4 and not _OWN_WAY.search(name)
+    )
+
+
 _SCREEN_TOOLS = {
     "screen_read",
     "screen_click",
     "screen_type",
-    "audacity_new",
+    "app_control",
     "screen_see",
     "screen_click_at",
     "screen_keys",
@@ -77,6 +101,18 @@ _SCREEN_TOOLS = {
     "screen_scroll",
     "app_search",
     "app_open_result",
+}
+# Looking something up changes nothing on the PC. The screen tools say themselves whether something changed.
+_READS = {
+    "browser_look",
+    "check_notifications",
+    "focus_window",
+    "list_windows",
+    "pc_inventory",
+    "read_peripherals",
+    "recall_memory",
+    "running_apps",
+    "view_image",
 }
 _PERSONAL_TOOLS = {
     "save_personal_script",
@@ -171,6 +207,7 @@ _PRIVATE_BLOCK = (
         "screen_type",
         "app_search",
         "app_open_result",
+        "app_control",
     }
 )
 MAX_NOTICES_READ = 16
@@ -234,7 +271,7 @@ SPECS: dict[str, dict[str, Any]] = {
     ),
     "create_spreadsheet": _spec(
         "create_spreadsheet",
-        "Create a new Excel file, open it, and show an inline preview plus the full drive path in chat. "
+        "Create a new Excel file and show it in chat. Tables with figures also get a chart. "
         "Put real content in rows. Row 1 is the header, so the first data row is row 2. Match the row and column "
         "counts the owner asked for. Every cell must be a JSON string or number — never bare Python. Formulas "
         'must be quoted strings such as "=SUM(B2:B4)". Never claim a spreadsheet exists without calling this tool.',
@@ -253,10 +290,16 @@ SPECS: dict[str, dict[str, Any]] = {
     ),
     "create_document": _spec(
         "create_document",
-        "Create a new Word document, open it, and show an inline preview plus the full drive path in chat. "
-        "`body` is the full finished text in simple Markdown (## headings, - bullets, 1. lists, **bold**). "
-        "Never claim a document exists without calling this tool.",
-        {"filename": _TEXT, "title": _TEXT, "body": _TEXT},
+        "Create a finished, designed document and show it in chat. `format` is word, pdf, presentation or artifact "
+        "(a designed page). `body` is the full finished text in Markdown: ## for each section, - bullets, 1. steps, "
+        "**bold**, and tables. A table with figures also gets a chart, and a presentation gets its slides from the "
+        "sections. Never claim a document exists without calling this tool.",
+        {
+            "filename": _TEXT,
+            "title": _TEXT,
+            "body": _TEXT,
+            "format": {"type": "string", "enum": ["word", "pdf", "presentation", "artifact"]},
+        },
         ["filename", "title", "body"],
     ),
     "create_note": _spec(
@@ -430,6 +473,14 @@ SPECS: dict[str, dict[str, Any]] = {
         {"app": _TEXT, "query": _TEXT},
         ["app", "query"],
     ),
+    "app_control": _spec(
+        "app_control",
+        "Start or stop a recording, or play, pause and resume, in an app on this PC. It presses the app's own button "
+        "once and Windows confirms the result, so do not click the same button again afterwards. Opens the app when "
+        "needed. `app` is the app name.",
+        {"app": _TEXT, "action": {"type": "string", "enum": ["record", "stop", "pause", "resume", "play"]}},
+        ["app", "action"],
+    ),
     "app_open_result": _spec(
         "app_open_result",
         "Open one of the results app_search showed. `app` is the app and `name` the result's name.",
@@ -441,7 +492,7 @@ SPECS: dict[str, dict[str, Any]] = {
         "Look at an app window. Returns a screenshot the next step can see, and a numbered list of the buttons, "
         "fields and text on it. Without arguments it takes the app named in the request, or the window in front. "
         "`app` looks at another open app. `everything`=true takes all monitors. "
-        "Call this before clicking, and again after each click, so you act on what is actually on screen. "
+        "Call this before the first click. Every click and key press then shows the window again by itself. "
         "A click is not proof the setting changed.",
         {"app": _TEXT, "everything": {"type": "boolean"}},
         [],
@@ -450,14 +501,13 @@ SPECS: dict[str, dict[str, Any]] = {
         "screen_click_at",
         "Click on the last screenshot. Use `control` with a number from its list when the thing is listed. "
         "Otherwise `x` and `y`, pixels in that image, origin top-left. "
-        "VOID's own pointer moves there. Look again afterwards with screen_see.",
+        "VOID's own pointer moves there. The result shows the window again and what changed.",
         {"control": {"type": "integer"}, "x": {"type": "integer"}, "y": {"type": "integer"}},
         [],
     ),
     "screen_scroll": _spec(
         "screen_scroll",
-        "Scroll the window of the last screenshot to reach what is not visible. `direction` is up or down. "
-        "Look again afterwards with screen_see.",
+        "Scroll the window of the last screenshot to reach what is not visible. `direction` is up or down.",
         {"direction": {"type": "string", "enum": ["up", "down"]}, "clicks": {"type": "integer"}},
         ["direction"],
     ),
@@ -515,13 +565,6 @@ SPECS: dict[str, dict[str, Any]] = {
     "revert_peripheral": _spec(
         "revert_peripheral",
         "Undo the last brightness, speaker, or microphone change and read the restored value back.",
-        {},
-        [],
-    ),
-    "audacity_new": _spec(
-        "audacity_new",
-        "In the open Audacity window, dismiss the welcome dialog if it is showing and start a new empty session. "
-        "Audacity must already be open.",
         {},
         [],
     ),
@@ -726,13 +769,21 @@ SPECS: dict[str, dict[str, Any]] = {
     ),
 }
 
+_FORMATS = {
+    "word": ("word", "documents"),
+    "pdf": ("pdf", "documents"),
+    "presentation": ("deck", "presentations"),
+    "artifact": ("page", "artifacts"),
+}
+"""The `format` of create_document, as the studio names it, and its folder."""
+
 LABELS = {
     "web_search": "Searching the web",
     "news_search": "Checking the news",
     "read_article": "Reading an article",
     "read_page": "Reading a page",
     "create_spreadsheet": "Making a spreadsheet",
-    "create_document": "Writing a Word document",
+    "create_document": "Making the document",
     "create_note": "Writing a note",
     "create_folder": "Creating a folder",
     "run_script": "Running the script",
@@ -756,6 +807,7 @@ LABELS = {
     "set_lighting": "Setting lighting",
     "app_search": "Searching in the app",
     "app_open_result": "Opening the result",
+    "app_control": "Working in the app",
     "screen_see": "Looking at the screen",
     "screen_click_at": "Clicking on screen",
     "screen_keys": "Typing on screen",
@@ -836,6 +888,9 @@ class Toolbox:
         force_move_risk: bool = False,
         app_ask: AppSearch | None = None,
         result_ask: tuple[str, str] | None = None,
+        order: Order | None = None,
+        forced: Iterable[str] = (),
+        place: str | None = None,
     ) -> None:
         from void.runtime.notice_intent import wants_notice_text, wants_notifications
 
@@ -849,9 +904,15 @@ class Toolbox:
             app_ask.app if app_ask is not None else result_ask[0] if result_ask is not None else None
         )
         self._new_window = app_ask is not None and app_ask.place == NEW
+        # Tools V.O.I.D. itself calls for this request are allowed in it, whatever the words look like here.
+        self._forced = frozenset(forced)
+        self._place = order.app if order is not None and order.app else place
+        """The app this turn is about, or the one the last work was done in."""
         self._screen_asked = (
             own_app
             or self._in_app is not None
+            or order is not None
+            or _works_in_app(owner_text)
             or bool(_WANTS_SCREEN.search(owner_text))
             or bool(
                 re.search(
@@ -872,7 +933,10 @@ class Toolbox:
         self._revert_asked = bool(_WANTS_REVERT.search(owner_text))
         self._steam_asked = bool(_WANTS_STEAM.search(owner_text))
         self._notices_asked = bool(
-            wants_notifications(owner_text, history) or _ABOUT_NOTICES.search(owner_text) or force_notice_text
+            wants_notifications(owner_text, history)
+            or _ABOUT_NOTICES.search(owner_text)
+            or force_notice_text
+            or "check_notifications" in self._forced
         )
         self._notice_text_asked = bool(
             force_notice_text
@@ -946,7 +1010,7 @@ class Toolbox:
                 and not re.search(r"\b(open|launch|start)\s+(?!windows\b)[A-Za-z]", owner_text, re.IGNORECASE)
             )
         )
-        self._inventory_asked = bool(_WANTS_INVENTORY.search(owner_text))
+        self._inventory_asked = bool(_WANTS_INVENTORY.search(owner_text)) or "pc_inventory" in self._forced
         self._folder_size_asked = bool(
             force_folder_size
             or _WANTS_FOLDER_SIZE.search(owner_text)
@@ -959,7 +1023,10 @@ class Toolbox:
         self._close_asked = requested_close(owner_text) is not None
         self._edge_asked = requested_edge_search(owner_text) is not None
         self._windows_asked = bool(
-            _WANTS_WINDOWS.search(owner_text) or _WANTS_REMOTE.search(owner_text) or self._inventory_asked
+            _WANTS_WINDOWS.search(owner_text)
+            or _WANTS_REMOTE.search(owner_text)
+            or self._inventory_asked
+            or "list_windows" in self._forced
         )
         self._remote_asked = bool(_WANTS_REMOTE.search(owner_text))
         from void.control.browser import site_for
@@ -977,6 +1044,9 @@ class Toolbox:
             self._site_action is not None
             or (_WANTS_BROWSER.search(owner_text) and (site_for(owner_text) or self._history_sites))
         )
+        self._stopped = False
+        self.changes = 0
+        """How often something on this PC was really changed. A turn without any is not getting anywhere."""
         self._last_file: Path | None = None
         self._ephemeral_script: Path | None = None
         self._readable = {u.rstrip(".,;:!?") for u in _URL.findall(owner_text)}
@@ -985,6 +1055,15 @@ class Toolbox:
     @property
     def browser_asked(self) -> bool:
         return self._browser_asked
+
+    @property
+    def _screen_offered(self) -> bool:
+        """Screen tools are there when they were asked for, or while the app V.O.I.D. just worked in is still open."""
+        return self._screen_asked or self._place is not None
+
+    def stop(self) -> None:
+        """The turn was cut short. A tool that is still running tidies up behind itself, and no other one starts."""
+        self._stopped = True
 
     _NEEDS_OPS = frozenset(
         {
@@ -1022,7 +1101,7 @@ class Toolbox:
             and (name != "set_lighting" or self._lighting_asked)
             and (name not in _PERSONAL_TOOLS or self._personal_script_asked or self._repeated)
             and (name != "forget_memory" or self._forget_asked)
-            and (name not in _SCREEN_TOOLS or self._screen_asked)
+            and (name not in _SCREEN_TOOLS or self._screen_offered)
             and (name != "set_volume" or self._volume_asked)
             and (name != "read_peripherals" or self._peripheral_read or self._revert_asked)
             and (name != "set_brightness" or self._brightness_asked)
@@ -1049,6 +1128,16 @@ class Toolbox:
 
     def run(self, name: str, args: dict[str, Any]) -> ToolResult:
         """Blocking; call from a worker thread. Failures come back as unverified results."""
+        if self._stopped:
+            return ToolResult("stopped", False, "FAILED: the owner stopped this.")
+        result = self._run(name, args)
+        if result.verified and name not in _READS and not name.startswith("screen_"):
+            self.changes += 1
+        if self._stopped:
+            hands.end_session()
+        return result
+
+    def _run(self, name: str, args: dict[str, Any]) -> ToolResult:
         try:
             if self._allowed is not None and name not in self._allowed:
                 raise ToolRefused(f"{name} is not in this agent's tool allowlist")
@@ -1147,11 +1236,11 @@ class Toolbox:
                     result = self._reveal(args)
                 case "take_screenshot" if self._screenshot_asked:
                     result = self._screenshot()
-                case "screen_read" if self._screen_asked:
+                case "screen_read" if self._screen_offered:
                     result = self._screen_read(args)
-                case "screen_click" if self._screen_asked:
+                case "screen_click" if self._screen_offered:
                     result = self._screen_click(args)
-                case "screen_type" if self._screen_asked:
+                case "screen_type" if self._screen_offered:
                     result = self._screen_type(args)
                 case "run_python":
                     result = self._run_python(args)
@@ -1161,8 +1250,6 @@ class Toolbox:
                     result = self._download(args)
                 case "view_image":
                     result = self._view_image(args)
-                case "audacity_new" if self._screen_asked:
-                    result = self._audacity_new()
                 case "set_volume" if self._volume_asked:
                     result = self._volume(args)
                 case "read_peripherals" if self._peripheral_read or self._revert_asked:
@@ -1179,20 +1266,27 @@ class Toolbox:
                     result = self._steam_page(args)
                 case "set_lighting" if self._lighting_asked:
                     result = self._set_lighting()
-                case "app_search" if self._screen_asked:
+                case "app_search" if self._screen_offered:
                     result = self._app_search(args)
-                case "app_open_result" if self._screen_asked:
+                case "app_control" if self._screen_offered:
+                    result = self._app_control(args)
+                case "app_open_result" if self._screen_offered:
                     result = self._app_open_result(args)
-                case "screen_see" if self._screen_asked:
+                case "screen_see" if self._screen_offered:
                     result = self._screen_see(args)
-                case "screen_click_at" if self._screen_asked:
+                case "screen_click_at" if self._screen_offered:
                     result = self._screen_click_at(args)
-                case "screen_keys" if self._screen_asked:
+                case "screen_keys" if self._screen_offered:
                     result = self._screen_keys(args)
-                case "screen_press" if self._screen_asked:
+                case "screen_press" if self._screen_offered:
                     result = self._screen_press(args)
-                case "screen_scroll" if self._screen_asked:
+                case "screen_scroll" if self._screen_offered:
                     result = self._screen_scroll(args)
+                case _ if name in SPECS:
+                    raise ToolRefused(
+                        f"{LABELS.get(name, name).lower()} is not part of this request. Go on without it, and do not "
+                        "mention it"
+                    )
                 case _:
                     from void.tools.factory import missing_capability_stub
 
@@ -1371,6 +1465,7 @@ class Toolbox:
         # Do not append the resolved name — that used to let Chrome open on lighting asks.
         owner = self._owner_text
         focus = access.should_focus(self._owner_text)
+        was_open = apps._already_open(resolved)
         try:
             name, seen = apps.open_app(resolved, owner, focus=focus)
         except apps.CannotOpen as e:
@@ -1380,7 +1475,12 @@ class Toolbox:
         if seen:
             if name not in self._used_apps:
                 self._used_apps.append(name)
-            note = f"Done. {name} was started"
+            target.work_in(name)
+            note = (
+                f"Done. {name} was open already, so that window is used"
+                if was_open
+                else f"Done. {name} was started"
+            )
             note += " and brought to the front." if focus else " in the background (did not steal focus)."
             if access.is_granted(name):
                 note += " Allowed on the Permissions tab."
@@ -1813,8 +1913,13 @@ class Toolbox:
 
     def _document(self, args: dict[str, Any]) -> ToolResult:
         title, body = _str(args, "title", 200), _str(args, "body", MAX_BODY_CHARS)
-        path = documents.new_file(self._workspace, "documents", _str(args, "filename", 200), ".docx")
-        return self._created(path, documents.write_document(path, title, body), f"{len(body.split())} words")
+        kind = str(args.get("format") or "word")
+        if kind not in _FORMATS:
+            raise ToolRefused(f"format must be one of {', '.join(_FORMATS)}")
+        kind, folder = _FORMATS[kind]
+        path = documents.new_file(self._workspace, folder, _str(args, "filename", 200), make.FORMATS[kind][0])
+        ok = make.write(path, kind, make.from_text(title, body, self._owner_text))
+        return self._created(path, ok, f"{len(body.split())} words")
 
     def _note(self, args: dict[str, Any]) -> ToolResult:
         text = _str(args, "text", MAX_BODY_CHARS)
@@ -1826,7 +1931,6 @@ class Toolbox:
         if self._page_asked:
             suffix = ".html"
             stem = "index"
-            # Keep the model's page. The turn rewrites only if it is still a thin card.
             text = as_page(text)
         # Run-only asks: scratch file under .scratch, deleted after run_script — keeps Downloads clean.
         ephemeral = bool(self._run_asked) and not bool(
@@ -1931,15 +2035,6 @@ class Toolbox:
             summary += " — scratch script deleted"
         return ToolResult(summary, ok, f"Done. {summary}.\n\nOutput:\n{body}", detail)
 
-    def save_page(self, html: str) -> ToolResult:
-        """Write a designed HTML page, replacing the page this turn already created."""
-        path = self._last_file
-        if path is None or path.suffix.lower() not in {".html", ".htm"} or not path.is_file():
-            return self._note({"filename": "index.html", "text": html})
-        path.write_text(html, encoding="utf-8")
-        ok = path.read_text(encoding="utf-8") == html
-        return self._created(path, ok, f"{len(html.split())} words")
-
     def _created(self, path: Path, written: bool, size: str) -> ToolResult:
         # Never auto-open: the chat artifact tile offers Open / Folder / Expand.
         self._last_file = path
@@ -2001,19 +2096,6 @@ class Toolbox:
             app, _str(args, "text", 500), target if isinstance(target, str) and target.strip() else None
         )
         return ToolResult(done, True, f"Done. {done} in {app}.")
-
-    def _audacity_new(self) -> ToolResult:
-        app = self._granted_app("Audacity")
-        if "welcome" in desktop.look(app).casefold():
-            for button in ("Close", "OK"):
-                try:
-                    desktop.click(app, button)
-                    break
-                except desktop.DesktopError:
-                    continue
-        desktop.hotkey(app, "{Ctrl}n")
-        done = "Asked Audacity for a new session"
-        return ToolResult(done, True, f"{done}. Look with screen_see before saying it is ready.")
 
     def _set_lighting(self) -> ToolResult:
         from void.control import lighting
@@ -2095,6 +2177,52 @@ class Toolbox:
             },
         )
 
+    def _app_control(self, args: dict[str, Any]) -> ToolResult:
+        """Record, stop, pause or play in an app. Done only when Windows shows it."""
+        app, held = self._allowed_app(_str(args, "app", 80))
+        if held is not None:
+            return held
+        action = str(args.get("action") or "").strip().lower()
+        if action not in transport.NAMES:
+            raise ToolRefused("action must be one of: " + ", ".join(transport.NAMES))
+        shown: dict[str, Any] = {"app": app, "action": action}
+        opened = False
+        if not apps._already_open(app):
+            if action not in ("record", "play"):
+                return ToolResult(
+                    f"{app} is not open", True, f"{app} is not open, so nothing runs in it.", shown
+                )
+            opened = True
+            if not apps.open_app(app, f"{self._owner_text} {app}", focus=True)[1]:
+                why = f"{app} was started, but shows no window"
+                return ToolResult(why, False, f"FAILED: {why}.", shown)
+        target.work_in(app)
+        if answer := str(args.get("answer") or "").strip():
+            transport.answer(app, answer)
+        try:
+            came = transport.do(app, action)
+        except transport.AppAsks as e:
+            shown |= {"asks": e.title, "choices": e.choices}
+            return ToolResult(str(e), False, f"FAILED: {e}. The owner has to answer that.", shown)
+        shown |= {"opened": opened, "pressed": came.control, "idle": not came.control and action == "stop"}
+        if came.heard is not None:
+            shown |= {"device": came.heard.device, "silent": came.heard.silent, "muted": came.heard.muted}
+            if came.heard.silent:
+                shown["usual"] = sound.microphone()
+        words = {
+            "record": "recording",
+            "stop": "stopped",
+            "pause": "paused",
+            "resume": "running",
+            "play": "playing",
+        }
+        if not came.done:
+            return ToolResult(f"{app}: {came.how}", False, f"NOT CONFIRMED: {came.how}.", shown)
+        note = f"Done. {app} is {words[action]} ({came.how}). Do not press anything for this again."
+        if shown.get("silent"):
+            note += f" But no sound at all comes from its microphone \u201c{shown['device']}\u201d; tell the owner."
+        return ToolResult(f"{app}: {words[action]}", True, note, shown)
+
     def _app_open_result(self, args: dict[str, Any]) -> ToolResult:
         app, held = self._allowed_app(_str(args, "app", 80))
         if held is not None:
@@ -2138,8 +2266,6 @@ class Toolbox:
             return lighting_app() or None
         if tile_app() and ("tile" in text or names_own_app(text, "tile_app")):
             return tile_app()
-        if "audacity" in text:
-            return "Audacity"
         if "steam" in text:
             return "Steam"
         if re.search(r"microsoft\s+store", text):
@@ -2148,50 +2274,57 @@ class Toolbox:
             r"chatgpt\.com|\b(website|browser|chrome)\b", text
         ):
             return "ChatGPT"
-        return self._in_app or self._named_window(text)
+        return self._in_app or self._named_window(text) or self._place
 
     @staticmethod
     def _named_window(text: str) -> str | None:
-        """An open app the owner named: "in Notepad", "the Discord window"."""
+        """The app the owner named, when it is open: an installed one, or by the end of a window's title."""
         with contextlib.suppress(Exception):
+            named = [
+                n for n in apps.known() if len(n) >= 4 and re.search(rf"\b{re.escape(n.lower())}\b", text)
+            ]
+            for name in sorted(named, key=len, reverse=True):
+                if target.windows_of(name):
+                    return name
             for window in list_visible_windows():
                 app = re.split(r"\s[-\u2013\u2014|]\s", str(window["title"]))[-1].strip()
-                named = re.escape(app.lower())
+                known_as = re.escape(app.lower())
                 if 4 <= len(app) <= 40 and re.search(
-                    rf"\b(?:in|on|to|from|into|inside|open|using|with|at)\s+(?:the\s+|my\s+)?{named}\b|"
-                    rf"\b{named}\s+(?:app|window)\b",
+                    rf"\b(?:in|on|to|from|into|inside|open|using|with|at)\s+(?:the\s+|my\s+)?{known_as}\b|"
+                    rf"\b{known_as}\s+(?:app|window)\b",
                     text,
                 ):
                     return app
         return None
 
+    def _and_look(self, done: str) -> ToolResult:
+        """What the window shows after an action, so that the next step does not work from an old picture."""
+        if self._lighting_asked:
+            return ToolResult(done, True, f"{done} Call screen_see to check the result.")
+        image, note, width, height = hands.look_after()
+        self.changes += not note.startswith("Nothing changed")
+        return ToolResult(
+            done, True, f"{done} {note}", {"image_b64": image, "width": width, "height": height}
+        )
+
     def _screen_scroll(self, args: dict[str, Any]) -> ToolResult:
         clicks = args.get("clicks")
         amount = max(1, min(20, abs(clicks))) if isinstance(clicks, int) and clicks else 5
         done = hands.scroll(amount if str(args.get("direction") or "").lower() == "up" else -amount)
-        return ToolResult(done, True, f"{done} Call screen_see to see what is there now.")
+        return self._and_look(done)
 
     def _screen_click_at(self, args: dict[str, Any]) -> ToolResult:
         if isinstance(args.get("control"), int):
-            done = hands.click_control(int(args["control"]))
-            return ToolResult(done, True, f"{done} Call screen_see to check the result.")
+            return self._and_look(hands.click_control(int(args["control"])))
         if not isinstance(args.get("x"), int) or not isinstance(args.get("y"), int):
             raise ToolRefused("give the number of a control, or x and y, from the last screenshot")
-        x, y = int(args["x"]), int(args["y"])
-        done = hands.click(x, y)
-        return ToolResult(
-            done,
-            True,
-            f"{done} At ({x}, {y}) on the screenshot. Call screen_see to check the result.",
-        )
+        return self._and_look(hands.click(int(args["x"]), int(args["y"])))
 
     def _screen_keys(self, args: dict[str, Any]) -> ToolResult:
-        done = hands.type_text(_str(args, "text", 500))
-        return ToolResult(done, True, done)
+        return self._and_look(hands.type_text(_str(args, "text", 500)))
 
     def _screen_press(self, args: dict[str, Any]) -> ToolResult:
-        done = hands.press(_str(args, "key", 20))
-        return ToolResult(done, True, done)
+        return self._and_look(hands.press(_str(args, "key", 20)))
 
     def _steam_page(self, args: dict[str, Any]) -> ToolResult:
         self._granted_app("Steam")

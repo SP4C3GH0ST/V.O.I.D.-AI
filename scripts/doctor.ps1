@@ -29,9 +29,10 @@ Write-Step 'Services'
 Check 'docker engine' { docker info --format '{{.ServerVersion}}' 2>$null } 'start Docker Desktop'
 Check 'postgres container healthy' { Test-Postgres } 'run scripts\dev.ps1 (starts it) or scripts\setup.ps1'
 Check 'postgres bound to loopback only' {
-    $ports = docker port void-postgres-1 5432 2>$null
+    $ports = docker port $script:DbContainer 5432 2>$null
     $ports -and -not ($ports | Where-Object { $_ -notmatch '^127\.0\.0\.1:' })
-} 'compose must publish 127.0.0.1:55432 only'
+} 'compose must publish it on 127.0.0.1 only'
+Check 'postgres reachable' { $p = Get-DatabasePort; if ($p) { "127.0.0.1:$p" } } 'close V.O.I.D. and start it again; it picks a free port'
 Check 'ollama reachable' { (Invoke-RestMethod http://127.0.0.1:11434/api/version -TimeoutSec 3).version } 'start the Ollama app'
 Check 'model gemma4:12b' { (ollama list 2>$null) -match 'gemma4:12b' } 'ollama pull gemma4:12b'
 Check 'model qwen3:8b (on demand)' { (ollama list 2>$null) -match 'qwen3:8b' } 'ollama pull qwen3:8b' -Optional

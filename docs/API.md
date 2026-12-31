@@ -1,6 +1,6 @@
 # API surface
 
-## VOID API (Phases 1–6, implemented)
+## VOID API (implemented)
 
 Served by `services/api` on `http://127.0.0.1:8765`. The OpenAPI document is generated into [`packages/contracts/openapi.json`](../packages/contracts/openapi.json) and the desktop's TypeScript types into `packages/contracts/src/api.ts` (`npm run contracts`). CI fails if they drift.
 
@@ -70,6 +70,19 @@ Every route except `/healthz` needs `Authorization: Bearer <per-launch token>` a
 | `DELETE /v1/voice/profile` | Forget the owner's voice | |
 | `GET` / `PUT /v1/companion` | Low power, notification settings, and waiting notifications (app and time only) | `{"power": "auto"\|"low"\|"full", "announce", "listen_for_answer"}` |
 | `POST /v1/notices/{id}/reveal` | Read one notification because the owner asked | Audited without contents; 404 when it is gone |
+| `POST` / `DELETE /v1/voice/voices[/{name}]` | Teach another person's voice, or forget one | Opens the microphone, shown as on |
+| `POST /v1/notices/clear` | Empty the list behind the bell | The notifications in Windows stay |
+| `GET /v1/overview` | Counts for the status bar | |
+| `GET /v1/greeting` | A short opening line for a new chat | No model |
+| `GET /v1/ready`, `POST /v1/models/warm` | Whether the models are loaded; load one | |
+| `GET` / `PUT /v1/personal/models`, `POST /v1/personal/models/search` | Where each kind of model lies on this PC | |
+| `GET /v1/pictures` | Picture model and engine: what is there, what is missing, where it could live, work in progress | Reads the disk only |
+| `POST /v1/pictures/setup` \| `move` | Fetch what is missing, or move the model `{"folder"}` | Owner only, audited; one at a time (409); only folders that `GET` offered; every file checked by SHA-256 |
+| `POST /v1/pictures/cancel` | Stop fetching or moving | What was fetched is kept |
+| `GET /v1/files/tree`, `POST /v1/files/preview` \| `render` \| `image` \| `import` \| `mkdir` \| `write` \| `open` \| `reveal` \| `run` | Files in the workspace | Paths outside it are refused; `render` gives a page for the artifact pane |
+| `POST /v1/code/edit` | New text for the selected lines, from the local model | Nothing is written |
+| `GET /v1/speech/corrections`, `PATCH` / `DELETE /v1/speech/corrections/{id}` | Words that were misheard and corrected | |
+| `/v1/tool-factory…`, `/v1/skills…` | Tools made in the sandbox, and learned skills | Phase 7; see the OpenAPI document |
 | `GET /v1/events?since=&conversation_id=&limit=` | Event replay page | `limit` 1–1000 |
 | `GET /v1/events/head` | Latest event `seq` | Desktop starts its stream here |
 | `WS /v1/events?since=` | Replay then live events | Frames `{"type":"event","event":{...}}` and one `{"type":"replay.complete","seq":n}`; unauthorized → HTTP 403 before accept; a subscriber that falls 2,000 events behind is closed with code 1013 and should reconnect with its last `seq` |

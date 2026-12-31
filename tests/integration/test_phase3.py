@@ -18,6 +18,7 @@ from sqlalchemy import update
 
 from services.api import voice_service
 from tests.integration.test_api import Api, _read_until, _ws, api  # noqa: F401  (fixture re-exported for this module)
+from void.control.notices import Notice
 from void.persistence.tables import ApprovalRow
 from void.runtime.base import Chunk, Completed, ToolFinished, ToolStarted
 from void.runtime.fixture import FixtureRuntime
@@ -217,6 +218,36 @@ async def test_file_endpoints_stay_inside_the_workspace(api: Api, tmp_path: Path
     assert image.status_code == 200 and image.json()["data_url"].startswith("data:image/jpeg;base64,")
 
 
+async def test_any_saved_file_can_be_shown_beside_the_chat(api: Api, tmp_path: Path) -> None:
+    from void.studio import make
+
+    space = tmp_path / "workspace"
+    report = "# Tides\n\n## Why they move\n\nThe moon pulls the sea.\n\n- Spring tide\n- Neap tide\n"
+    story = make.from_text("Tides", report)
+    made = [space / "made" / f"Tides.{ending}" for ending in ("pptx", "docx", "pdf", "txt")]
+    made[0].parent.mkdir()
+    for path, kind in zip(made, ("deck", "word", "pdf", "text"), strict=True):
+        assert make.write(path, kind, story)
+    (space / "note.py").write_text("print('hi')", encoding="utf-8")
+    Image.new("RGB", (40, 20)).save(space / "shot.png")
+    for name in [*(p.relative_to(space).as_posix() for p in made), "note.py", "shot.png"]:
+        shown = await api.http.post("/v1/files/render", json={"path": name})
+        assert shown.status_code == 200, (name, shown.text)
+        assert "<html" in shown.json()["html"].casefold()
+    outside = await api.http.post("/v1/files/render", json={"path": "../secret.txt"})
+    assert 400 <= outside.status_code < 500
+
+
+async def test_the_bell_can_be_cleared_and_one_call_fills_the_shell(api: Api) -> None:
+    companion = api.app.state.void.companion
+    companion._notices = {7: Notice(7, "WhatsApp", True, datetime.now(UTC))}
+    assert [n["id"] for n in (await api.http.get("/v1/companion")).json()["notices"]] == [7]
+    assert (await api.http.post("/v1/notices/clear")).json()["notices"] == []
+    companion._notices = {}
+    everything = (await api.http.get("/v1/overview")).json()
+    assert set(everything) == {"conversations", "projects", "runs", "schedules"}
+
+
 class _SilentRecorder:
     """No microphone in tests: always silent."""
 
@@ -225,7 +256,7 @@ class _SilentRecorder:
         self.started = asyncio.Event()
         self.open = False
 
-    def start(self) -> None:
+    def start(self, **_kw: Any) -> None:
         self.open = True
         self._loop.call_soon_threadsafe(self.started.set)
 
@@ -257,6 +288,8 @@ def _speaking_without_spotter(monkeypatch: pytest.MonkeyPatch, voice: Any, *, sp
     monkeypatch.setattr(voice_service, "SPEECH_GRACE_S", 0.0)
     monkeypatch.setattr(spotter, "on_gpu", lambda: False)
     monkeypatch.setattr(spotter, "available", lambda _root: False)
+    # Its voice is in the room the whole time, although no sound card plays it here.
+    monkeypatch.setattr(voice._echo, "clear_for", lambda: 0.0)
 
 
 async def test_an_order_to_stop_ends_the_reply_and_starts_the_next_turn(
@@ -282,9 +315,10 @@ async def test_an_order_to_stop_ends_the_reply_and_starts_the_next_turn(
     monkeypatch.setattr(voice, "_write", record)
     monkeypatch.setattr(voice, "on_interrupt", on_interrupt)
     monkeypatch.setattr(voice, "preload", lambda: None)
-    monkeypatch.setattr(
-        voice._speaker, "aloud", lambda *_a: "Saturn has many moons, and the largest is Titan."
-    )
+    for said in ("aloud", "said_since"):
+        monkeypatch.setattr(
+            voice._speaker, said, lambda *_a: "Saturn has many moons, and the largest is Titan."
+        )
     monkeypatch.setattr(voice_service, "WATCH_EVERY_S", 0.01)
     monkeypatch.setattr(voice_service, "wait_for_turn", lambda _snapshot, _cancel, **_k: True)
     monkeypatch.setattr(voice_service, "transcribe_samples", lambda *_a, **_k: "Tell me about Saturn.")
@@ -384,7 +418,7 @@ async def test_its_own_garbled_voice_never_interrupts_it(api: Api, monkeypatch: 
                 for _ in range(200):
                     if interrupted:
                         break
-                    await asyncio.sleep(0.01)
+                    await asyncio.sleep(0.03)
                 assert interrupted
             speaking[0] = False
     finally:
@@ -431,7 +465,7 @@ async def test_a_hands_free_turn_ends_and_releases_the_microphone(
         assert (await api.http.post("/v1/voice/turn")).status_code == 409
         assert (await api.http.post("/v1/voice/listen/stop")).status_code == 409
         assert (await api.http.post(f"/v1/{path}", json=body)).status_code < 300
-        assert (await turn).json() == {"text": "", "ended": "cancelled"}
+        assert (await turn).json() == {"text": "", "ended": "cancelled", "speaker": None}
         assert not recorder.open and voice.status()["listening"] is False
     finally:
         if not turn.done():

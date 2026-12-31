@@ -16,6 +16,7 @@ import type {
   GreetingOut,
   Health,
   ImageOut,
+  PicturesOut,
   ModelWarmOut,
   ReadyOut,
   ListenOut,
@@ -24,6 +25,7 @@ import type {
   MemoryPatchIn,
   ModelCatalogOut,
   NoticeTextOut,
+  OverviewOut,
   Preferences,
   ProjectPlan,
   ProjectRunRecord,
@@ -47,7 +49,64 @@ import type {
 export type { FilePreviewOut };
 
 export type FileTreeEntry = { path: string; name: string; kind: "file" | "dir" };
-export type FileTreeOut = { entries: FileTreeEntry[] };
+export type FileTreeOut = { root: string; entries: FileTreeEntry[] };
+
+/**
+ * A folder that is open in Code. Files are named by its id and their path below it. `inWorkspace` is where it is in
+ * V.O.I.D.'s workspace, or null when it is elsewhere on this PC.
+ */
+export type CodeFolder = { id: string; name: string; path: string; readOnly: boolean; inWorkspace: string | null };
+export type CodeEntry = { name: string; path: string; dir: boolean };
+/** `text` is null for what cannot be edited here; `why` says so. `changed` is when the file last changed. */
+export type CodeFile = { text: string | null; changed: number; why: string | null };
+export type CodeHit = { path: string; line: number; column: number; text: string; at: number };
+export type CodeKind = "empty" | "web" | "python" | "node";
+/** Something V.O.I.D. made, by its path in the workspace. */
+export type CodeMade = { path: string; changed: number };
+/** What the keyboard would do to the text field that has the focus. */
+export type EditKey = "undo" | "redo" | "cut" | "copy" | "paste" | "selectAll";
+/** A folder with the files that belong together in it, the main one first. */
+export type CodeOpened = { folder: CodeFolder; main: string | null; files: string[] };
+export type ShellChoice = { id: string; label: string; file: string; args: string[] };
+export type CodeEditIn = { path: string; text: string; from: number; to: number; ask: string; model: string };
+/** What the chat is told about the open editor. */
+export type CodeContext = { folder: string; files: string[]; path: string | null; text: string | null; selected: string | null };
+
+/** Code mode. Nothing here goes through the API: folders and terminals belong to this window. */
+export interface CodeBridge {
+  recent(): Promise<BridgeResult<CodeFolder[]>>;
+  /** The newest things V.O.I.D. made, newest first. */
+  made(): Promise<BridgeResult<CodeMade[]>>;
+  forget(folder: string): Promise<BridgeResult<CodeFolder[]>>;
+  pickFolder(): Promise<BridgeResult<CodeFolder | null>>;
+  pickFile(): Promise<BridgeResult<CodeOpened | null>>;
+  openFolder(folder: string): Promise<BridgeResult<CodeFolder>>;
+  /** Something V.O.I.D. made, by its path in the workspace, with everything that belongs to it. */
+  openMade(path: string): Promise<BridgeResult<CodeOpened>>;
+  create(name: string, kind: CodeKind): Promise<BridgeResult<CodeOpened>>;
+  list(folder: string, path: string): Promise<BridgeResult<CodeEntry[]>>;
+  files(folder: string): Promise<BridgeResult<string[]>>;
+  search(folder: string, query: string, exactCase: boolean): Promise<BridgeResult<CodeHit[]>>;
+  read(folder: string, path: string): Promise<BridgeResult<CodeFile>>;
+  write(folder: string, path: string, text: string, known: number | null): Promise<BridgeResult<{ changed: number; conflict: boolean }>>;
+  make(folder: string, path: string, dir: boolean): Promise<BridgeResult<string>>;
+  rename(folder: string, path: string, to: string): Promise<BridgeResult<string>>;
+  trash(folder: string, path: string): Promise<BridgeResult<null>>;
+  reveal(folder: string, path: string): Promise<BridgeResult<null>>;
+  openOutside(folder: string, path: string): Promise<BridgeResult<null>>;
+  /** Asks the local model to change part of a file. Gives back the new lines; nothing is written. */
+  edit(input: CodeEditIn): Promise<BridgeResult<{ text: string }>>;
+  onChanged(listener: (folder: string) => void): () => void;
+  /** The window is about to close and the owner wants to keep the changes. */
+  onSaveAll(listener: () => void): () => void;
+  shells(): Promise<BridgeResult<ShellChoice[]>>;
+  startTerminal(folder: string | null, shell: string | null, cols: number, rows: number): Promise<BridgeResult<{ id: string; label: string }>>;
+  writeTerminal(id: string, text: string): Promise<BridgeResult<null>>;
+  resizeTerminal(id: string, cols: number, rows: number): Promise<BridgeResult<null>>;
+  killTerminal(id: string): Promise<BridgeResult<null>>;
+  onTerminal(listener: (data: { id: string; text: string }) => void): () => void;
+  onTerminalEnd(listener: (end: { id: string; code: number }) => void): () => void;
+}
 export type FileRunOut = { ok: boolean; code: number; stdout: string; stderr: string; name: string };
 export type PersonalModelsOut = {
   instruction: string;
@@ -111,6 +170,8 @@ export interface SendOptions {
   deep?: boolean;
   /** Deep: look things up with this model, then answer with `model`. */
   researchModel?: string | null;
+  /** Code mode: what is open in the editor. */
+  code?: CodeContext | null;
 }
 
 export interface ToolRequest {
@@ -176,11 +237,25 @@ export interface VoidBridge {
   writeFile(path: string, text: string): Promise<BridgeResult<FilePreviewOut>>;
   makeFolder(path: string): Promise<BridgeResult<FileRevealOut>>;
   runFile(path: string): Promise<BridgeResult<FileRunOut>>;
+  code: CodeBridge;
+  /** Larger, smaller, or back to normal (0). */
+  zoom(step: number): Promise<BridgeResult<number>>;
+  toggleFullScreen(): Promise<BridgeResult<boolean>>;
+  /** For the menus: the same as the key, in whatever has the focus. */
+  press(key: EditKey): Promise<BridgeResult<null>>;
+  quit(): Promise<BridgeResult<null>>;
   pickFiles(): Promise<BridgeResult<FilePreviewOut[]>>;
   pickFolder(): Promise<BridgeResult<string | null>>;
   personalModels(): Promise<BridgeResult<PersonalModelsOut>>;
   savePersonalModels(folders: Record<string, string>): Promise<BridgeResult<PersonalModelsOut>>;
   searchPersonalModels(): Promise<BridgeResult<PersonalModelsOut>>;
+  /** The picture model and its engine: what is there, what is missing, where it could live. */
+  pictures(): Promise<BridgeResult<PicturesOut>>;
+  /** Fetch what is missing. An empty folder leaves the choice to V.O.I.D. */
+  setUpPictures(folder: string): Promise<BridgeResult<PicturesOut>>;
+  /** Bring the model into V.O.I.D.'s own folder. */
+  movePictures(folder: string): Promise<BridgeResult<PicturesOut>>;
+  cancelPictures(): Promise<BridgeResult<PicturesOut>>;
   /** Load a local model into VRAM now (Deep cold start from USB otherwise takes minutes). */
   warmModel(model: string): Promise<BridgeResult<ModelWarmOut>>;
   /** Remember which model to warm on the next boot. */
@@ -199,7 +274,9 @@ export interface VoidBridge {
         focus_only_when_asked: boolean;
         never_interrupt_fullscreen: boolean;
       };
-      apps: Array<{ name: string; granted: boolean; granted_at: number; missing?: boolean }>;
+      apps: Array<{ name: string; granted: boolean; granted_at: number; missing?: boolean; group: string }>;
+      /** Kinds of apps in the order they are shown. The last one holds what fits no other. */
+      groups: Array<{ id: string; label: string; hint: string }>;
       granted_count: number;
       installed_count: number;
       granted_names: string[];
@@ -234,7 +311,7 @@ export interface VoidBridge {
    * Voice test, in order: "owner" (read the passage), "commands" (say the orders), "own" (V.O.I.D. hears itself),
    * "stoptest" (talk over V.O.I.D.). "finish" is the Done button for a read in progress.
    */
-  voiceLearn(step: "owner" | "commands" | "own" | "stoptest" | "finish"): Promise<BridgeResult<VoiceStatusOut>>;
+  voiceLearn(step: "owner" | "commands" | "own" | "stoptest" | "who" | "finish"): Promise<BridgeResult<VoiceStatusOut>>;
   voiceForget(): Promise<BridgeResult<VoiceStatusOut>>;
   /** Add another allowed person: they read aloud for about a minute. */
   voiceAddPerson(name: string): Promise<BridgeResult<VoiceStatusOut>>;
@@ -243,6 +320,10 @@ export interface VoidBridge {
   setCompanion(preferences: Preferences): Promise<BridgeResult<CompanionOut>>;
   /** Read one notification. Until this is called only its app is known. */
   revealNotice(id: number): Promise<BridgeResult<NoticeTextOut>>;
+  /** Empty V.O.I.D.'s own list; the Windows notification centre is not touched. */
+  clearNotices(): Promise<BridgeResult<CompanionOut>>;
+  /** Chats, tasks, runs and schedules in one answer. Screens share it through `overview.ts`. */
+  overview(): Promise<BridgeResult<OverviewOut>>;
   listMemories(query?: string, scope?: string): Promise<BridgeResult<MemoryItem[]>>;
   createMemory(input: MemoryCreateIn): Promise<BridgeResult<MemoryItem>>;
   updateMemory(memoryId: string, patch: MemoryPatchIn): Promise<BridgeResult<MemoryItem>>;
@@ -288,8 +369,8 @@ export interface VoidBridge {
   setOrb(enabled: boolean): Promise<BridgeResult<boolean>>;
   orbState(): Promise<BridgeResult<boolean>>;
   showMain(): Promise<BridgeResult<null>>;
-  /** Grow the unmaximized window to the right so Chat, Artifacts, and Brain fit together. */
-  fitArtifacts(open: boolean): Promise<BridgeResult<null>>;
+  /** Make the window at least this wide, growing to the left first; 0 gives the added width back. */
+  fitWindow(width: number): Promise<BridgeResult<null>>;
   windowMaximized(): Promise<BridgeResult<boolean>>;
   onMaximized(listener: (maxed: boolean) => void): () => void;
   /** Current event-stream state; later changes arrive through onConnection. */
@@ -334,6 +415,38 @@ export const CHANNELS = {
   filePreview: "void:files:preview",
   fileTree: "void:files:tree",
   fileWrite: "void:files:write",
+  codeRecent: "void:code:recent",
+  codeMade: "void:code:made",
+  codeSaveAll: "void:code:save-all",
+  codeForget: "void:code:forget",
+  codePickFolder: "void:code:pick-folder",
+  codePickFile: "void:code:pick-file",
+  codeOpenFolder: "void:code:open-folder",
+  codeOpenMade: "void:code:open-made",
+  codeCreate: "void:code:create",
+  codeList: "void:code:list",
+  codeFiles: "void:code:files",
+  codeSearch: "void:code:search",
+  codeRead: "void:code:read",
+  codeWrite: "void:code:write",
+  codeMake: "void:code:make",
+  codeRename: "void:code:rename",
+  codeTrash: "void:code:trash",
+  codeReveal: "void:code:reveal",
+  codeOpenOutside: "void:code:open-outside",
+  codeEdit: "void:code:edit",
+  codeChanged: "void:code:changed",
+  codeShells: "void:code:shells",
+  codeTermStart: "void:code:term-start",
+  codeTermWrite: "void:code:term-write",
+  codeTermResize: "void:code:term-resize",
+  codeTermKill: "void:code:term-kill",
+  codeTermData: "void:code:term-data",
+  codeTermEnd: "void:code:term-end",
+  zoom: "void:window:zoom",
+  press: "void:window:press",
+  fullScreen: "void:window:full-screen",
+  quit: "void:window:quit",
   fileMkdir: "void:files:mkdir",
   fileRun: "void:files:run",
   filePick: "void:files:pick",
@@ -341,6 +454,10 @@ export const CHANNELS = {
   personalModelsGet: "void:personal:models",
   personalModelsSave: "void:personal:models-save",
   personalModelsSearch: "void:personal:models-search",
+  picturesGet: "void:pictures:get",
+  picturesSetUp: "void:pictures:set-up",
+  picturesMove: "void:pictures:move",
+  picturesCancel: "void:pictures:cancel",
   modelsWarm: "void:models:warm",
   bootModel: "void:boot-model",
   ready: "void:ready",
@@ -368,6 +485,8 @@ export const CHANNELS = {
   companionGet: "void:companion:get",
   companionSet: "void:companion:set",
   noticeReveal: "void:notices:reveal",
+  noticesClear: "void:notices:clear",
+  overview: "void:overview",
   memoriesList: "void:memories:list",
   memoriesCreate: "void:memories:create",
   memoriesUpdate: "void:memories:update",
@@ -399,7 +518,7 @@ export const CHANNELS = {
   setOrb: "void:orb:set",
   orbState: "void:orb:get",
   showMain: "void:window:show-main",
-  fitArtifacts: "void:window:fit-artifacts",
+  fitWindow: "void:window:fit",
   windowMaximized: "void:window:maximized",
   maximized: "void:window:maximized-state",
   connectionState: "void:connection:get",

@@ -56,6 +56,11 @@ const GROUP: Record<string, string> = {
   create_document: "file",
   create_spreadsheet: "file",
   create_note: "file",
+  create_report: "file",
+  create_presentation: "file",
+  create_pdf: "file",
+  create_page: "file",
+  write_part: "write",
   run_python: "code",
   run_shell: "code",
   run_script: "code",
@@ -80,6 +85,10 @@ function phrase(key: string, n: number, step: ToolStep): string {
       return "used the browser";
     case "file":
       return n === 1 ? (step.file ? `made ${step.file.name}` : "made a file") : `made ${n} files`;
+    case "make_picture":
+      return n === 1 ? "painted a picture" : `painted ${n} pictures`;
+    case "write":
+      return "wrote it part by part";
     case "code":
       return n === 1 ? "ran code" : `ran code ${n} times`;
     case "memory":
@@ -103,7 +112,9 @@ function phrase(key: string, n: number, step: ToolStep): string {
 export function nowDoing(m: Pick<ChatMessage, "trail" | "stage" | "status" | "reasoning">): string {
   const last = m.trail?.at(-1);
   if (last?.kind === "step" && last.step.state === "running") {
-    const { label, target } = last.step;
+    const { label, target, tool } = last.step;
+    // A picture takes a while; which step it is at says more than its name.
+    if (tool === "make_picture" && m.stage) return `${m.stage}\u2026`;
     return target && target.length <= 48 ? `${label}: ${target}\u2026` : `${label}\u2026`;
   }
   if (last?.kind === "thought" && last.seconds === null) return "Thinking\u2026";

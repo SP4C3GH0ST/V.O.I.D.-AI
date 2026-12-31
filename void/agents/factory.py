@@ -36,7 +36,7 @@ KNOWN_TOOLS: frozenset[str] = frozenset(SPECS) - {
     "set_microphone",
     "revert_peripheral",
     "steam_page",
-    "audacity_new",
+    "app_control",
     "screen_see",
     "screen_click_at",
     "screen_keys",

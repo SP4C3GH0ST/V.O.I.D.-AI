@@ -47,8 +47,9 @@ foreach ($name in 'db-password', 'openclaw-gateway-token') {
     Write-Ok "$name present"
 }
 
-Write-Step 'PostgreSQL + pgvector (loopback 127.0.0.1:55432)'
-Invoke-Compose @('up', '-d', '--wait')
+Write-Step 'PostgreSQL + pgvector (loopback only)'
+New-Item -ItemType Directory -Force $script:LogDir | Out-Null
+$null = Start-Database
 Write-Ok 'database healthy'
 
 Write-Step 'Migrations'

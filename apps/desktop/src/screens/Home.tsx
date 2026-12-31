@@ -1,8 +1,11 @@
+import { Files } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { Conversation } from "@void/contracts";
 import { activeRunId, addEvents, chatListChanged, foldMessages, removeConversation, toMarkdown, type EventStore } from "../chat";
-import { ArtifactRail } from "../conversation/ArtifactRail";
+import { chatPane, closePane, offerFiles, openIn } from "../artifacts";
+import { ArtifactPane } from "../conversation/ArtifactPane";
 import { ChatApprovals } from "../conversation/ChatApprovals";
+import { useChatPermissions } from "../conversation/ChatPermissions";
 import { ChatProjectRuns } from "../conversation/ChatProjectRuns";
 import { Composer } from "../conversation/Composer";
 import { CopyButton } from "../conversation/CopyButton";
@@ -15,8 +18,14 @@ import { Thread } from "../conversation/Thread";
 import { useGreeting } from "../conversation/useGreeting";
 import { useTalk } from "../conversation/useTalk";
 import { BrainPanel } from "../core/BrainPanel";
+import type { MenuCommand } from "../menuBus";
+import { overview, reloadOverview } from "../overview";
 import { usePaneWidth } from "../paneWidth";
-import { Ide } from "./Ide";
+import { useStore } from "../store";
+import { Beside, CodeStart, Sees } from "../code/Beside";
+import { Ide } from "../code/Ide";
+import { beside, code, workbench as workbenchStore } from "../code/state";
+import * as bench from "../code/workbench";
 import { MAX_MESSAGE_CHARS, MAX_TITLE_CHARS } from "../../electron/bridge";
 import type { FilePreviewOut } from "../../electron/bridge";
 import type { Appearance } from "../settings";
@@ -43,6 +52,11 @@ function withAttachments(text: string, files: readonly Attached[]): string {
 const NEW = "new";
 const SEARCH_DELAY_MS = 200;
 const NO_MODELS: readonly string[] = [];
+/** Rail, message column and persona at their comfortable sizes; the artifact pane comes on top of that. */
+const CHAT_NEEDS = 96 + 460 + 440;
+/** Rail, side menu, editor and chat of code mode without crowding. */
+const CODE_NEEDS = 1320;
+const OFFICE = /\.(xlsx|docx|pptx)$/i;
 
 /** The one way into a new task from here: V.O.I.D. asks for the rest, one question at a time. */
 const SCHEDULE = "Schedule a task";
@@ -74,6 +88,8 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sends, setSends] = useState(0);
+  /** The chat whose history is here: files that show up after that were made just now. */
+  const [settled, setSettled] = useState<string | null>(null);
   const [positions] = useState(() => new Map<string, number>());
   const [mode, setMode, modes, answerModel, setAnswerModel, installedModels] = useMode(
     state.caps?.allowed_models ?? NO_MODELS,
@@ -171,6 +187,7 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
     void window.void.history(selected).then((r) => {
       if (r.ok) setStore((s) => addEvents(s, r.value));
       else if (selectedRef.current === selected) setNotice(r.error);
+      setSettled(selected);
     });
   }, [selected]);
 
@@ -215,6 +232,7 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
           spoken,
           deep: mode.id === "deep",
           researchModel: mode.researchModel ?? (mode.id === "deep" ? mode.model : null),
+          code: workbenchStore.get() === "code" ? await bench.context() : null,
         });
         if (!r.ok) {
           setNotice(r.error);
@@ -349,10 +367,12 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
     setStore((s) => removeConversation(s, id));
     positions.delete(id);
     if (selectedRef.current === id) select(null);
+    void reloadOverview();
   };
 
+  const workbench = useStore(workbenchStore);
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || workbench !== "chat") return;
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.shiftKey || e.altKey) return;
       if (e.key.toLowerCase() === "n") {
@@ -365,33 +385,58 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [visible, select]);
+  }, [visible, workbench, select]);
 
   const empty = selected === null;
-  const artifactCount = new Set(
-    messages.flatMap((m) => (m.steps ?? []).filter((s) => s.file && !s.image).map((s) => s.file!.path)),
-  ).size;
+  const pane = useStore(chatPane);
+  const taskRuns = useStore(overview).runs;
+  const perms = useChatPermissions();
+  const files = useMemo(() => {
+    const found = new Set<string>();
+    for (const m of messages) {
+      for (const s of m.steps ?? []) if (s.file && !s.image && s.state === "ok") found.add(s.file.path);
+      const run = m.task && taskRuns.filter((r) => r.project_id === m.task?.projectId).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+      for (const path of run?.artifacts ?? []) found.add(path);
+    }
+    return [...found];
+  }, [messages, taskRuns]);
+  const before = useRef<{ chat: string | null; files: readonly string[] }>({ chat: null, files: [] });
+  useEffect(() => {
+    const live = settled === selected;
+    const known = before.current;
+    before.current = { chat: selected, files };
+    // While somebody works on a folder, a new file waits for a click instead of taking its place.
+    offerFiles(chatPane, selected, files, live && !(workbenchStore.get() === "code" && code.get().folder));
+    if (!live || known.chat !== selected || !perms.autoOpenFiles) return;
+    for (const path of files) if (OFFICE.test(path) && !known.files.includes(path)) void window.void.openFile(path);
+  }, [files, selected, settled, perms.autoOpenFiles]);
   const [maxed, setMaxed] = useState(false);
   const history = usePaneWidth("void.history-width.v1", 256, 200, 420);
-  const [workbench, setWorkbench] = useState<"chat" | "code">(() =>
-    localStorage.getItem("void.workbench.v1") === "code" ? "code" : "chat",
-  );
-  const [codeFile, setCodeFile] = useState<string | null>(null);
-  const [codeFiles, setCodeFiles] = useState<string[]>([]);
-  const [ideCommand, setIdeCommand] = useState<string | null>(null);
-  const clearIdeCommand = useCallback(() => setIdeCommand(null), []);
+  /** Once opened it stays, so that its terminals and open files do too. */
+  const [codeUsed, setCodeUsed] = useState(workbench === "code");
+  useEffect(() => {
+    if (workbench === "code") setCodeUsed(true);
+  }, [workbench]);
   const [attachments, setAttachments] = useState<Attached[]>([]);
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
-  const setModeView = (next: "chat" | "code") => {
-    localStorage.setItem("void.workbench.v1", next);
-    setWorkbench(next);
-  };
+  const setModeView = workbenchStore.set;
   const openInCode = (path: string) => {
-    setCodeFile(path);
-    setCodeFiles([path]);
     setModeView("code");
+    void bench.openMade(path);
   };
+  // In code mode a finished file opens among its tabs, not in a pane beside the chat.
+  useEffect(() => {
+    if (!visible || workbench !== "code" || !pane.open || !pane.active) return;
+    closePane(chatPane);
+    void bench.openMade(pane.active);
+  }, [visible, workbench, pane]);
+  const codeShown = visible && workbench === "code";
+  useEffect(() => {
+    if (!codeShown) return;
+    void window.void.fitWindow(CODE_NEEDS);
+    return () => void window.void.fitWindow(0);
+  }, [codeShown]);
   const attachFiles = useCallback(async () => {
     const r = await window.void.pickFiles();
     if (!r.ok) {
@@ -399,50 +444,31 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
       return;
     }
     if (r.value.length === 0) return;
-    setModeView("chat");
     setAttachments((cur) => {
       const seen = new Set(cur.map((f) => f.path));
       return [...cur, ...r.value.filter((f) => !seen.has(f.path)).map((f) => ({ path: f.path, name: f.name, kind: f.kind, text: f.text ?? null }))];
     });
   }, []);
-  const openPicked = useCallback(async () => {
-    const r = await window.void.pickFiles();
-    if (!r.ok) {
-      setNotice(r.error);
-      return;
-    }
-    if (r.value.length === 0) return;
-    const paths = r.value.map((f) => f.path);
-    setCodeFiles(paths);
-    setCodeFile(paths[0] ?? null);
-    setModeView("code");
-  }, []);
   useEffect(() => {
     const onMenu = (event: Event) => {
-      const cmd = (event as CustomEvent<string>).detail;
+      const cmd = (event as CustomEvent<MenuCommand>).detail;
       if (cmd === "view-chat") setModeView("chat");
-      else if (cmd === "view-code") setModeView("code");
-      else if (cmd === "attach-file") void attachFiles();
-      else if (cmd === "open-file") void openPicked();
-      else {
-        setModeView("code");
-        setIdeCommand(cmd);
+      else if (cmd === "chat-home") {
+        setModeView("chat");
+        select(null);
       }
+      else if (cmd === "search-chats") {
+        setModeView("chat");
+        setTimeout(() => search.current?.focus());
+      } else if (cmd === "ask-code") {
+        beside.set("chat");
+        setTimeout(() => input.current?.focus());
+      } else if (cmd === "attach-file") void attachFiles();
+      else if (cmd.startsWith("code:")) openInCode(cmd.slice(5));
     };
     window.addEventListener("void-menu", onMenu);
-    const onKey = (e: KeyboardEvent) => {
-      if (!visible || !e.ctrlKey || e.shiftKey || e.altKey) return;
-      if (e.key.toLowerCase() === "o") {
-        e.preventDefault();
-        void openPicked();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("void-menu", onMenu);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [attachFiles, openPicked, visible]);
+    return () => window.removeEventListener("void-menu", onMenu);
+  }, [attachFiles, select]);
   useEffect(() => {
     const apply = (next: boolean) => setMaxed(next);
     const fallback = () =>
@@ -463,9 +489,7 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
     window.addEventListener("resize", fallback);
     return () => window.removeEventListener("resize", fallback);
   }, []);
-  useEffect(() => {
-    void window.void.fitArtifacts(Boolean(visible && workbench === "chat" && artifactCount && !maxed));
-  }, [visible, workbench, artifactCount, maxed]);
+  const paneShown = visible && workbench === "chat" && pane.open && pane.active !== null;
   const workbenchSwitch = (
         <div className="workbench-switch" role="tablist" aria-label="Chat or Code">
           <button type="button" role="tab" aria-selected={workbench === "chat"} className={workbench === "chat" ? "on" : ""} onClick={() => setModeView("chat")}>
@@ -487,7 +511,8 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
             </div>
           )}
           <ChatApprovals subscribe={state.subscribe} />
-          <ChatProjectRuns subscribe={state.subscribe} />
+          <ChatProjectRuns />
+          {workbench === "code" && <Sees />}
           <Composer
             inputRef={input}
             draft={draft}
@@ -530,7 +555,23 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
           />
         </div>
   );
-  const chatPane = (
+  const thread = (
+            <Thread key={selected} id={selected ?? ""} positions={positions} sends={sends}>
+              {messages.map((m) => (
+                <MessageView
+                  key={m.key}
+                  message={m}
+                  onReuse={reuse}
+                  onSpeak={m.role === "assistant" && m.text ? speak : undefined}
+                  onAgain={m.key === lastReply && !runId ? askAgain : undefined}
+                  onAnswer={m.key === lastReply && !runId ? answer : undefined}
+                  subscribe={state.subscribe}
+                  onOpenTasks={openTasks}
+                />
+              ))}
+            </Thread>
+  );
+  const chatArea = (
       <section className={empty ? "home-main empty" : "home-main"}>
         {workbenchSwitch}
         {empty ? (
@@ -586,66 +627,23 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
                   {current ? titleOf(current) : "Chat"}
                 </h1>
               )}
+              {files.length > 0 && !pane.open && (
+                <button type="button" className="ghost small chat-files" onClick={() => openIn(chatPane, pane.active ?? files.at(-1) ?? "", files)}>
+                  <Files size={14} aria-hidden /> {files.length === 1 ? "1 file" : `${files.length} files`}
+                </button>
+              )}
               {messages.length > 0 && (
                 <CopyButton text={() => toMarkdown(current ? titleOf(current) : "Chat", messages)} label="Copy whole chat as Markdown" />
               )}
             </header>
-            <Thread key={selected} id={selected} positions={positions} sends={sends}>
-              {messages.map((m) => (
-                <MessageView
-                  key={m.key}
-                  message={m}
-                  onReuse={reuse}
-                  onSpeak={m.role === "assistant" && m.text ? speak : undefined}
-                  onAgain={m.key === lastReply && !runId ? askAgain : undefined}
-                  onAnswer={m.key === lastReply && !runId ? answer : undefined}
-                  subscribe={state.subscribe}
-                  onOpenTasks={openTasks}
-                />
-              ))}
-            </Thread>
+            {thread}
             {dock}
           </>
         )}
       </section>
   );
 
-  return (
-    <div
-      className={`home${artifactCount && workbench === "chat" ? " has-artifact" : ""}${maxed ? " maxed" : " compact"}${workbench === "code" ? " code-mode" : ""}`}
-      hidden={!visible}
-      style={{ "--history-w": `${history.width}px` } as CSSProperties}
-    >
-      <Sidebar
-        conversations={matches ?? conversations}
-        selected={selected}
-        running={running}
-        unread={unread}
-        query={query}
-        setQuery={setQuery}
-        searchRef={search}
-        onNew={() => select(null)}
-        onSelect={select}
-        onRename={(id, title) => void change(id, { title })}
-        onPin={(id, pinned) => void change(id, { pinned })}
-        onDelete={(id) => void remove(id)}
-        onResizeStart={history.onResizeStart}
-      />
-      {workbench === "code" ? (
-        <Ide
-          openPath={codeFile}
-          openPaths={codeFiles}
-          menuCommand={ideCommand}
-          onMenuHandled={clearIdeCommand}
-          switcher={workbenchSwitch}
-        />
-      ) : (
-        chatPane
-      )}
-      {visible && workbench === "chat" && artifactCount > 0 && (
-        <ArtifactRail steps={messages.flatMap((m) => m.steps ?? [])} onOpenCode={openInCode} />
-      )}
-      {visible && (
+  const persona = visible && (
         <BrainPanel
           state={state}
           appearance={appearance}
@@ -669,7 +667,49 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
             onEnd={() => talk.end()}
           />
         </BrainPanel>
+  );
+  const inCode = workbench === "code";
+
+  return (
+    <div
+      className={`home${paneShown ? " has-artifact" : ""}${maxed ? " maxed" : " compact"}${inCode ? " code-mode" : ""}`}
+      hidden={!visible}
+      style={{ "--history-w": `${history.width}px` } as CSSProperties}
+    >
+      {!inCode && <Sidebar
+        conversations={matches ?? conversations}
+        selected={selected}
+        running={running}
+        unread={unread}
+        query={query}
+        setQuery={setQuery}
+        searchRef={search}
+        onNew={() => select(null)}
+        onSelect={select}
+        onRename={(id, title) => void change(id, { title })}
+        onPin={(id, pinned) => void change(id, { pinned })}
+        onDelete={(id) => void remove(id)}
+        onResizeStart={history.onResizeStart}
+      />}
+      {codeUsed && <Ide hidden={!inCode} switcher={workbenchSwitch} />}
+      {!inCode && chatArea}
+      {inCode && (
+        <Beside
+          title={current ? titleOf(current) : ""}
+          chats={conversations.map((c) => ({ id: c.id, title: titleOf(c) }))}
+          onPick={select}
+          onNew={() => select(null)}
+          persona={persona}
+          chat={
+            <section className="home-main code-chat">
+              {empty ? <CodeStart onUse={reuse} /> : thread}
+              {dock}
+            </section>
+          }
+        />
       )}
+      {paneShown && <ArtifactPane store={chatPane} beside={CHAT_NEEDS + history.width} onOpenCode={openInCode} />}
+      {!inCode && persona}
     </div>
   );
 }

@@ -19,7 +19,8 @@ function Run([string]$Name, [scriptblock]$Block) {
     if ($LASTEXITCODE -ne 0) { $script:failed += $Name; Write-Bad $Name } else { Write-Ok $Name }
 }
 
-if (-not (Test-Postgres)) { Invoke-Compose @('up', '-d', '--wait') }
+New-Item -ItemType Directory -Force $script:LogDir | Out-Null
+$null = Start-Database
 $env:VOID_DB_PASSWORD = Get-VoidSecret 'db-password'
 try {
     Run 'ruff lint' { uv run ruff check . }

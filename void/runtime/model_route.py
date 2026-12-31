@@ -23,12 +23,29 @@ def _first(candidates: tuple[str, ...], installed: set[str]) -> str | None:
     return None
 
 
-def pick_model(asked: str, installed: Iterable[str], *, spoken: bool = False, code: bool = False) -> str:
-    """Best installed model for this turn. Spoken turns stay on the chat model."""
+def pick_model(
+    asked: str,
+    installed: Iterable[str],
+    *,
+    spoken: bool = False,
+    code: bool = False,
+    loaded: Iterable[str] = (),
+) -> str:
+    """Best installed model for this turn. Spoken turns stay on the chat model.
+
+    A coder that is loaded already is taken first: reading another one from the disk can take minutes, and the
+    pages and scripts they write are of the same quality.
+    """
     have = {m if m.startswith("ollama/") else f"ollama/{m}" for m in installed}
     if spoken or not code:
         return _first(CHAT_MODELS, have) or next(iter(have), "ollama/gemma4:12b")
-    return _first(CODE_MODELS, have) or _first(CHAT_MODELS, have) or "ollama/gemma4:12b"
+    ready = have & {m if m.startswith("ollama/") else f"ollama/{m}" for m in loaded}
+    return (
+        _first(CODE_MODELS, ready)
+        or _first(CODE_MODELS, have)
+        or _first(CHAT_MODELS, have)
+        or "ollama/gemma4:12b"
+    )
 
 
 def wants_code_model(asked: str) -> bool:
