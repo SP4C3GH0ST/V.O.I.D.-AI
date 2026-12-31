@@ -90,7 +90,21 @@ def llm_folder(content: str) -> str | None:
         from void.settings import get_settings
 
         model = get_settings().default_model.split("/", 1)[-1]
-        body = json.dumps({"model": model, "prompt": prompt, "stream": False}).encode("utf-8")
+        # Only a model that is loaded, and with the window it has: anything else would load it anew, for one word.
+        with urllib.request.urlopen("http://127.0.0.1:11434/api/ps", timeout=3) as resp:
+            loaded = json.loads(resp.read().decode("utf-8")).get("models") or []
+        window = next((int(m.get("context_length") or 0) for m in loaded if m.get("name") == model), 0)
+        if not window:
+            return None
+        ask = {
+            "model": model,
+            "prompt": prompt,
+            "stream": False,
+            "think": False,
+            "keep_alive": "24h",
+            "options": {"num_ctx": window, "num_predict": 16, "temperature": 0},
+        }
+        body = json.dumps(ask).encode("utf-8")
         req = urllib.request.Request(
             "http://127.0.0.1:11434/api/generate",
             data=body,

@@ -118,8 +118,9 @@ async def test_pgvector_memory_crud_scopes_grants_and_secret_rejection(
         assert edited is not None and "light mode" in edited.content
 
         # Permanent forget deletes the row.
-        assert await memory_repo.delete_memory(s, principal_id=pid, memory_id=m1.id) is True
-        assert await memory_repo.delete_memory(s, principal_id=pid, memory_id=m2.id) is True
+        assert await memory_repo.delete_memory(s, principal_id=pid, memory_id=m1.id) == edited.content
+        assert await memory_repo.delete_memory(s, principal_id=pid, memory_id=m2.id) is not None
+        assert await memory_repo.delete_memory(s, principal_id=pid, memory_id=m2.id) is None
         await s.commit()
         remaining = await memory_repo.list_memories(s, principal_id=pid)
         assert remaining == []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -89,6 +90,76 @@ async def create_memory(
         privacy=privacy,
         created_at=now,
         updated_at=now,
+    )
+
+
+_FILLER = frozenset(
+    "a an and any are as at be been but by can do does for from has have he her him his i if in into is it its just "
+    "like likes me my of on or our owner owners please prefer prefers preference remember she should so some sir than "
+    "that the their them then there these they this those to too us use used uses using user very void want wants was "
+    "we when will with would you your always".split()
+)
+_REFUSES = frozenset("not no never dont doesnt cant wont isnt arent without stop avoid".split())
+ALIKE = 0.6
+"""How much of the longer sentence the shorter one must cover to be about the same thing."""
+
+
+def _sense(content: str) -> tuple[set[str], bool]:
+    """The words that carry the meaning, and whether it is a "no"."""
+    words = re.findall(r"[^\W_]+", content.casefold().replace("'", "").replace("\u2019", ""))
+    kept = {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words if w not in _FILLER | _REFUSES}
+    return kept, any(w in _REFUSES for w in words)
+
+
+def says_the_same(old: str, new: str) -> str | None:
+    """What of two memories to keep when both are about the same thing: the text, or None when they are not.
+
+    The longer one wins. When one says yes and the other no, the newer one does.
+    """
+    was, refused = _sense(old)
+    now, refuses = _sense(new)
+    if not was or not now or not (was <= now or now <= was):
+        return None
+    if min(len(was), len(now)) < ALIKE * max(len(was), len(now)):
+        return None
+    return old if now < was and refused == refuses else new
+
+
+async def save_memory(
+    s: AsyncSession,
+    *,
+    principal_id: str,
+    content: str,
+    scope: str,
+    kind: MemoryKind,
+    source: str,
+    replaces: UUID | None = None,
+) -> tuple[MemoryItem, str]:
+    """Keep a memory once. The second value says what happened: "created", "updated", or "known" when it was there."""
+    clean = _validate_content(content)
+    known = await list_memories(s, principal_id=principal_id, limit=500)
+    for item in known:
+        kept = clean if item.id == replaces else says_the_same(item.content, clean)
+        if kept is None:
+            continue
+        if kept == item.content:
+            return item, "known"
+        if source == "learned" and item.source != source:
+            # What the owner had saved themselves is not rewritten by something that was only picked up.
+            if _sense(item.content)[1] == _sense(clean)[1]:
+                return item, "known"
+            continue
+        folder = scope if item.scope in {"", "global", "notes", "tasks"} else item.scope
+        changed = await update_memory(
+            s, principal_id=principal_id, memory_id=item.id, content=kept, scope=folder, kind=kind
+        )
+        if changed is not None:
+            return changed, "updated"
+    return (
+        await create_memory(
+            s, principal_id=principal_id, content=clean, scope=scope, kind=kind, source=source
+        ),
+        "created",
     )
 
 
@@ -224,12 +295,14 @@ async def update_memory(
     )
 
 
-async def delete_memory(s: AsyncSession, *, principal_id: str, memory_id: UUID) -> bool:
+async def delete_memory(s: AsyncSession, *, principal_id: str, memory_id: UUID) -> str | None:
+    """What it said, or None when there is no such memory."""
     res = await s.execute(
-        text("DELETE FROM memories WHERE id = :id AND principal_id = :pid RETURNING id"),
+        text("DELETE FROM memories WHERE id = :id AND principal_id = :pid RETURNING content"),
         {"id": memory_id, "pid": principal_id},
     )
-    return res.fetchone() is not None
+    row = res.fetchone()
+    return None if row is None else str(row.content)
 
 
 async def grant_memory_share(
