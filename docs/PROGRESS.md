@@ -6,8 +6,8 @@
 
 Not a numbered phase. Follows H14–H18, after the owner had used them.
 
-**Checks on the owner's PC (31 Dec 2026):** 866 unit tests passed and 1 was skipped, 83 with a database, 76 for the
-interface and 51 in the real desktop window; `ruff`, `mypy` and the TypeScript checks are clean, and the API types are up
+**Checks on the owner's PC (31 Dec 2026):** 1,027 unit tests passed and 1 was skipped, 88 with a database, 79 for the
+interface and 54 in the real desktop window; `ruff`, `mypy` and the TypeScript checks are clean, and the API types are up
 to date. With the real models: a conversation by voice from greeting to goodbye, talking over a reply, a story of five
 minutes, a spreadsheet and a question about the news all passed. `npm audit` reports nothing. `pip-audit` reports one
 known issue in Pillow 13.0.0 (CVE-2026-137940), for which no fix is released yet; see [`SECURITY.md`](SECURITY.md).
@@ -26,7 +26,8 @@ known issue in Pillow 13.0.0 (CVE-2026-137940), for which no fix is released yet
 - Speech is one level throughout, as before. It is ready about 15% sooner and takes 5 processor cores instead of 18.
 - A long story was once cut short although nobody had spoken. In what is left of an echo the recognizer finds the same
   stock phrases again and again ("Thank you.", "Let's go.", "Stop it."). Such words count only when they were read with
-  certainty or when a second voice was noticed too, and a stock phrase alone never ends a reply.
+  certainty or when a second voice was noticed too, and a stock phrase alone never ends a reply. Nor does a text that
+  nobody could have said in that time: it once read "Wait." 111 times out of 1.6 seconds of echo.
 - When the PC is busy for a moment, the step that separates two voices rests until the next conversation, not until
   V.O.I.D. is started again.
 
@@ -106,7 +107,7 @@ the speaker down or using headphones helps.
 ### H26 Pictures (Phase 7)
 
 - Pictures are made on this PC, in the chat or by voice: "draw …", then "make it wider", "another one", "as an oil
-  painting". The chat model writes the description, the picture model paints it at up to 2048 pixels, and the picture
+  painting". The chat model writes the description, the picture model paints it, and the picture
   stands in the reply and opens large beside it. The graphics card is freed before and given back after.
 - The model is Krea 2 Turbo, which reads letters well. V.O.I.D. finds a copy that is already on the PC, also in
   ComfyUI's folder, and can move it into its own. Nothing is fetched before the owner says yes, and every file is
@@ -118,7 +119,7 @@ the speaker down or using headphones helps.
 
 ### H27 Models (Phase 4)
 
-- Settings → AI models is new: what this PC can carry, which model does which work, and the open models worth having,
+- Settings shows what this PC can carry, which model does which work, and the open models worth having,
   each with its maker, size and licence. A model is fetched with one click, or by name from Ollama's library or Hugging
   Face. V.O.I.D. ships none.
 - Every model is tuned from what it says about itself: the longest conversation it was made for, whether it uses tools,
@@ -128,6 +129,13 @@ the speaker down or using headphones helps.
   kept in their personal folder, not in the program.
 - The installer and the doctor advise models by the hardware they find instead of naming four fixed ones.
 - A model that needs longer than five minutes from a slow drive is no longer given up, when V.O.I.D. started Ollama.
+- A model that is larger than the graphics card gets as many layers there as really fit beside the desktop. Ollama alone
+  overfills the card: Qwen 4 then wrote 3 tokens a second on the owner's PC, now about 20.
+- The settings that a maker wrote into the file of a model are used. Ollama does not look there, so models from Hugging
+  Face ran with settings of no one in particular.
+- Some models never begin a form they are asked to fill in, because Ollama takes their first words for thoughts. Kimi
+  Linear is one. V.O.I.D. notices at the first word and describes the form in the question as well; then they keep to
+  it. Outlines, plans, notes and files need such forms.
 
 ### H28 Pictures and videos (Phase 7)
 
@@ -143,11 +151,53 @@ the speaker down or using headphones helps.
   picture took 7:41 minutes; now it takes 24 seconds from a fast drive.
 - V.O.I.D. took its own picture engine for a game and would have gone into low power after each picture. No longer.
 - The sound of a video is raised to an even level: the model's own is often hardly to be heard.
+- From a slow drive the part that reads the words is read ahead in one go. On the owner's PC a video gets to painting
+  after 85 instead of 150 s.
+- Settings says beforehand when no drive has room for a model. One that is partly here only needs room for the rest.
+- "Make it night" and the like keep the picture easy to see: V.O.I.D. tells the model where the light comes from.
+
+### H29 One list of models (Phase 4)
+
+- Settings → Models is one list in place of three sections: every model with its path, size, licence, what it can do and
+  what it is used for.
+- Adding is one field: drop a file or folder, choose it, type its path or a name. V.O.I.D. says what it is before it
+  does anything. A language model on the drive of Ollama's folder is linked in without a second copy.
+- "Optimise" measures a model on this PC, keeps settings that are clearly faster, and gives it tasks with one right
+  answer for each kind of work. The best one then does that work. What the owner picked still counts more.
+
+### H30 Quick answers first (Phase 4)
+
+- When the talking model needs minutes from a slow drive, a small one answers until it is there. The window says who
+  answers and when the better one takes over.
+- Models are read into free memory before they are loaded. Ollama gives up after five minutes; now it does not come to
+  that.
+- After work with another model, after a picture or a video, and after a game the talking model comes back the same way.
+- Reading ahead makes way for what is wanted right now, such as hearing or a model for pictures, and a file that two
+  parts of V.O.I.D. want is read once.
+- A load that Ollama gave up on is noticed and tried once more, with what was read by then. When Windows has too little
+  memory left for a model, V.O.I.D. says so and how much is missing, instead of an error number.
+- After a picture the model that the owner picked comes back directly. Before, a small one was loaded first for nobody.
+- A drive that was read by two programs at once is no longer taken for a slow one for days.
+- The large word table of a model such as Qwen 4 stays on the drive. On Windows Ollama would read it into memory. From a
+  hard drive it is kept in free memory instead, and memory that a model only passed through is given back.
+- A model that needs more than half of the PC's memory beside the graphics card is used straight from its file, for the
+  same reason, and the part the processor works on is brought near before the first question.
+- When V.O.I.D. closes, its model leaves the graphics card after ten minutes instead of a day.
+- The PC no longer falls asleep by itself in the middle of an answer, a video, a download or a measurement. The screen
+  still goes dark, and choosing Sleep works as always.
+
+### H31 Fixed versions below OpenClaw (Phase 1)
+
+- GitHub listed 108 known faults in packages that the pinned OpenClaw brings along, most of them in its own copy of npm.
+  The affected packages are replaced by fixed versions, and that copy of npm is left out: it only installs plugins, and
+  V.O.I.D. allows none. OpenClaw itself is unchanged, and its 19 live tests pass. It is an option and not used by default.
+- `npm audit` now reports nothing in every folder with Node packages, not only in the main one.
 
 **Added third-party parts:** DTLN-aec echo model (MIT, `void/voice/models/LICENSE.txt`), Monaco editor, xterm.js and
 node-pty (MIT), DOMPurify (MPL-2.0 or Apache-2.0), python-pptx (MIT), pypdfium2 (BSD-3-Clause or Apache-2.0), Pygments
-(BSD-2-Clause). Fetched only on request and not part of the repository: stable-diffusion.cpp (MIT) and Krea 2 Turbo
-(Krea 2 Community License; it has conditions for commercial use that must be read before V.O.I.D. is sold with it).
+(BSD-2-Clause). Fetched only on request and not part of the repository: stable-diffusion.cpp (MIT), Z-Image Turbo and
+FLUX.2 klein (Apache-2.0), Krea 2 Turbo (Krea 2 Community License) and MiniMax H3 (MiniMax community licence). The last
+two have conditions for commercial use that must be read before V.O.I.D. is sold with them.
 
 ## Hardening: conversation, tasks, PC control, layout, install (30 Dec 2026)
 

@@ -17,6 +17,7 @@ import type {
   Health,
   ImageOut,
   PicturesOut,
+  LookOut,
   SuiteOut,
   ModelWarmOut,
   ReadyOut,
@@ -264,6 +265,18 @@ export interface VoidBridge {
   chooseModel(role: string, model: string): Promise<BridgeResult<SuiteOut>>;
   fetchModel(model: string): Promise<BridgeResult<SuiteOut>>;
   cancelFetch(): Promise<BridgeResult<SuiteOut>>;
+  /** What kind of model lies at a place on this PC. Nothing is changed. */
+  lookAtModel(path: string): Promise<BridgeResult<LookOut>>;
+  addModel(path: string): Promise<BridgeResult<SuiteOut>>;
+  /** Try models out on this PC and keep what suits each best. None named: all of them. */
+  optimiseModels(models: string[]): Promise<BridgeResult<SuiteOut>>;
+  /** Stop adding or optimising. */
+  stopModelWork(): Promise<BridgeResult<SuiteOut>>;
+  pickModelFile(): Promise<BridgeResult<string | null>>;
+  /** Show the file of a model from the list in Explorer. */
+  showModel(path: string): Promise<BridgeResult<null>>;
+  /** Where a file that was dropped on the window lies. "" when it is not a file of this PC. */
+  pathOf(file: File): string;
   /** Load a local model into VRAM now (Deep cold start from USB otherwise takes minutes). */
   warmModel(model: string): Promise<BridgeResult<ModelWarmOut>>;
   /** Remember which model to warm on the next boot. */
@@ -470,6 +483,12 @@ export const CHANNELS = {
   modelChoose: "void:models:choose",
   modelFetch: "void:models:fetch",
   modelCancel: "void:models:cancel",
+  modelLook: "void:models:look",
+  modelAdd: "void:models:add",
+  modelOptimise: "void:models:optimise",
+  modelStop: "void:models:stop",
+  modelPick: "void:models:pick",
+  modelShow: "void:models:show",
   fileVideo: "void:files:video",
   modelsWarm: "void:models:warm",
   bootModel: "void:boot-model",

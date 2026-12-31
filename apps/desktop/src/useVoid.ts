@@ -81,7 +81,7 @@ export function useVoid(): VoidState {
   }, [load]);
 
   // Faster while models are still loading, so the banner lists every model that is actually warming.
-  const warming = !ready?.ready || (ready.warming?.length ?? 0) > 0;
+  const warming = !ready?.ready || (ready.warming?.length ?? 0) > 0 || (ready.coming != null && !ready.coming.ready);
   useEffect(() => {
     if (!warming) return;
     let asking = false;

@@ -1,6 +1,44 @@
 {
   "components": {
     "schemas": {
+      "AddingOut": {
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "finished": {
+            "title": "Finished",
+            "type": "boolean"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "what",
+          "done",
+          "total",
+          "error",
+          "finished",
+          "note"
+        ],
+        "title": "AddingOut",
+        "type": "object"
+      },
       "AgentDefinition": {
         "additionalProperties": false,
         "description": "One immutable, versioned specialist definition (spec section 5). Approved versions never change.",
@@ -861,6 +899,40 @@
         "title": "CodeEditOut",
         "type": "object"
       },
+      "ComingOut": {
+        "description": "A stronger model on its way from the drive.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "percent": {
+            "title": "Percent",
+            "type": "integer"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "seconds": {
+            "title": "Seconds",
+            "type": "integer"
+          },
+          "work": {
+            "title": "Work",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "work",
+          "seconds",
+          "percent",
+          "ready"
+        ],
+        "title": "ComingOut",
+        "type": "object"
+      },
       "CompanionOut": {
         "properties": {
           "because": {
@@ -1609,6 +1681,57 @@
         "title": "ListenOut",
         "type": "object"
       },
+      "LookOut": {
+        "description": "What a file or folder turned out to be, before anything is done with it.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "language",
+              "store",
+              "pictures",
+              "hearing",
+              "voice",
+              "voiceprint",
+              "unknown"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "others": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Others",
+            "type": "array"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "title",
+          "detail",
+          "name",
+          "size",
+          "others"
+        ],
+        "title": "LookOut",
+        "type": "object"
+      },
       "MemoryCreateIn": {
         "additionalProperties": false,
         "properties": {
@@ -1944,6 +2067,122 @@
         "title": "ModelCatalogOut",
         "type": "object"
       },
+      "ModelItemOut": {
+        "properties": {
+          "can": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Can",
+            "type": "array"
+          },
+          "fits": {
+            "enum": [
+              "card",
+              "shared",
+              "no",
+              ""
+            ],
+            "title": "Fits",
+            "type": "string"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "talk",
+              "picture",
+              "video",
+              "hearing",
+              "voice",
+              "voiceprint",
+              "search"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "licence": {
+            "title": "Licence",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "optimise": {
+            "title": "Optimise",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "slow": {
+            "title": "Slow",
+            "type": "boolean"
+          },
+          "tuned": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TunedOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "used_for": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Used For",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "group",
+          "name",
+          "path",
+          "size",
+          "used_for",
+          "can",
+          "fits",
+          "slow",
+          "licence",
+          "tuned",
+          "optimise"
+        ],
+        "title": "ModelItemOut",
+        "type": "object"
+      },
+      "ModelPathIn": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "maxLength": 1000,
+            "minLength": 2,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "ModelPathIn",
+        "type": "object"
+      },
       "ModelWarmIn": {
         "additionalProperties": false,
         "properties": {
@@ -2064,6 +2303,75 @@
           "text"
         ],
         "title": "NoticeTextOut",
+        "type": "object"
+      },
+      "OptimiseIn": {
+        "additionalProperties": false,
+        "properties": {
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 60,
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "title": "OptimiseIn",
+        "type": "object"
+      },
+      "OptimiseOut": {
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "finished": {
+            "title": "Finished",
+            "type": "boolean"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "now": {
+            "title": "Now",
+            "type": "string"
+          },
+          "results": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Results",
+            "type": "object"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "models",
+          "now",
+          "step",
+          "done",
+          "total",
+          "error",
+          "finished",
+          "results"
+        ],
+        "title": "OptimiseOut",
         "type": "object"
       },
       "OverviewOut": {
@@ -3089,6 +3397,16 @@
             "title": "Chat",
             "type": "boolean"
           },
+          "coming": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComingOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "detail": {
             "default": "",
             "title": "Detail",
@@ -3101,6 +3419,11 @@
           "speech": {
             "title": "Speech",
             "type": "boolean"
+          },
+          "stand_in": {
+            "default": "",
+            "title": "Stand In",
+            "type": "string"
           },
           "warming": {
             "items": {
@@ -3577,6 +3900,33 @@
       },
       "SuiteOut": {
         "properties": {
+          "adding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AddingOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "optimise": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptimiseOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pc": {
             "$ref": "#/components/schemas/PcOut"
           },
@@ -3612,9 +3962,12 @@
         "required": [
           "pc",
           "reachable",
+          "items",
           "roles",
           "shelf",
-          "work"
+          "work",
+          "optimise",
+          "adding"
         ],
         "title": "SuiteOut",
         "type": "object"
@@ -4111,6 +4464,38 @@
           "created_at"
         ],
         "title": "ToolTestReport",
+        "type": "object"
+      },
+      "TunedOut": {
+        "description": "What \"Optimise\" found out about a model on this PC.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "load_s": {
+            "title": "Load S",
+            "type": "number"
+          },
+          "marks": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Marks",
+            "type": "object"
+          },
+          "writes": {
+            "title": "Writes",
+            "type": "number"
+          }
+        },
+        "required": [
+          "at",
+          "load_s",
+          "writes",
+          "marks"
+        ],
+        "title": "TunedOut",
         "type": "object"
       },
       "TurnIn": {
@@ -6379,6 +6764,44 @@
         "summary": "List Models"
       }
     },
+    "/v1/models/add": {
+      "post": {
+        "operationId": "add_model_v1_models_add_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelPathIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Model"
+      }
+    },
     "/v1/models/cancel": {
       "post": {
         "operationId": "cancel_fetch_v1_models_cancel_post",
@@ -6471,6 +6894,103 @@
           }
         },
         "summary": "Fetch Model"
+      }
+    },
+    "/v1/models/look": {
+      "post": {
+        "description": "What kind of model lies at a place on this PC. Nothing is changed.",
+        "operationId": "look_at_model_v1_models_look_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelPathIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LookOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Look At Model"
+      }
+    },
+    "/v1/models/optimise": {
+      "post": {
+        "description": "Find out how fast and how good models are on this PC, and keep what suits each best.",
+        "operationId": "optimise_models_v1_models_optimise_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptimiseIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Optimise Models"
+      }
+    },
+    "/v1/models/stop": {
+      "post": {
+        "description": "Stop adding or optimising. What was finished stays.",
+        "operationId": "stop_model_work_v1_models_stop_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Stop Model Work"
       }
     },
     "/v1/models/suite": {

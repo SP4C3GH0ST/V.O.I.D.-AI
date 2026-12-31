@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.api.events import EventWriter
+from void.awake import awake_for
 from void.domain.models import (
     AuditRecord,
     Conversation,
@@ -200,6 +201,7 @@ class RunManager:
             name=f"run-{run.id}",
         )
         self._tasks[run.id] = task
+        awake_for(task, "answering")
         task.add_done_callback(lambda t: self._on_done(run, t))
         return run, conv
 

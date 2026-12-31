@@ -136,6 +136,46 @@ async def test_the_suite_tells_what_this_pc_is_and_takes_only_what_is_there(
     assert answer.status_code == 409 and "not a model name" in answer.json()["detail"]
 
 
+async def test_a_model_on_this_pc_is_looked_at_and_added(client: httpx.AsyncClient, tmp_path: Path) -> None:
+    voice = tmp_path / "somewhere" / "kokoro"
+    voice.mkdir(parents=True)
+    for name in ("kokoro-v1.0.onnx", "voices-v1.0.bin"):
+        (voice / name).write_bytes(b"x")
+    headers = {"Authorization": "Bearer no"}
+    for route in ("look", "add"):
+        answer = await client.post(f"/v1/models/{route}", json={"path": str(voice)}, headers=headers)
+        assert answer.status_code == 401
+        # A place in the network, or one that is no whole path, is not looked at at all.
+        for place in ("models\\poet.gguf", "\\\\server\\share\\poet.gguf", "//server/share/poet.gguf", ""):
+            assert (await client.post(f"/v1/models/{route}", json={"path": place})).status_code == 422
+    seen = (await client.post("/v1/models/look", json={"path": f'"{voice.parent}"'})).json()
+    assert (seen["kind"], seen["title"]) == ("voice", "Kokoro")
+    assert models.load_models().get("kokoro") != str(voice)
+    added = (await client.post("/v1/models/add", json={"path": str(voice.parent)})).json()["adding"]
+    for _ in range(50):
+        if added["finished"]:
+            break
+        await asyncio.sleep(0.05)
+        added = (await client.get("/v1/models/suite")).json()["adding"]
+    assert added["finished"] and not added["error"] and "Kokoro" in added["note"]
+    assert models.load_models()["kokoro"] == str(voice)
+    items = {i["id"]: i for i in (await client.get("/v1/models/suite")).json()["items"]}
+    assert items["voice/kokoro"]["path"] == str(voice) and items["voice/kokoro"]["group"] == "Speaking"
+    # What is no model is told, and nothing is remembered.
+    (tmp_path / "notes.txt").write_text("words")
+    nothing = await client.post("/v1/models/add", json={"path": str(tmp_path / "notes.txt")})
+    assert nothing.status_code == 409 and "no model" in nothing.json()["detail"]
+
+
+async def test_only_models_that_are_here_are_optimised(client: httpx.AsyncClient) -> None:
+    answer = await client.post("/v1/models/optimise", json={"models": ["nobody:1b"]})
+    assert answer.status_code == 422
+    assert (await client.post("/v1/models/optimise", json={"models": []})).status_code == 409
+    assert (await client.post("/v1/models/optimise", json={"models": ["x"] * 61})).status_code == 422
+    stopped = await client.post("/v1/models/stop")
+    assert stopped.status_code == 200 and stopped.json()["optimise"] is None
+
+
 async def test_a_video_is_handed_over_whole(client: httpx.AsyncClient, tmp_path: Path) -> None:
     folder = Path((await client.post("/v1/files/mkdir", json={"path": "videos"})).json()["location"])
     (folder / "a.mp4").write_bytes(b"film")

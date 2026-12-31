@@ -99,7 +99,7 @@ Settings → **Gaming and notifications**.
 - **Low power, Automatic:** turns on when other programs use more than 35% of the graphics card for 8 seconds, or a full-screen game starts. It turns off after 45 seconds below 15%. The top bar shows "Low power". Measured: graphics memory in use fell from 10.4 GB to 0.9 GB. `qwen3:8b` takes about 6 GB while it answers and for a minute after.
 - **Slow first answers:** the models are on a USB hard drive (`E:`). Launch loads your last mode's model (`preferred-model.txt` — Deep is `qwen3:14b`) while the database comes up; the desktop also warms that model when it connects. The first boot after a reboot can still take one to two minutes from that disk; later answers are seconds. Moving `OLLAMA_MODELS` to the NVMe SSD (C: or D:) makes cold start much faster. Auto low-power waits 90 s after start so a GPU spike from the desktop does not unload the model.
 - **Long voice requests:** listening waits for a real pause (about 0.7 to 1 s after a finished sentence, longer when it sounds unfinished) and allows up to three minutes per turn. Say anything over a long reply to cut it, also before voice setup. Quiet / low-pitch speech is boosted before recognition.
-- **Loading screen:** until the chat model and speech recognition are warm, the desktop shows a loading gate instead of the chat window.
+- **Loading screen:** until a model that can talk is loaded, and for eight seconds at most, the desktop shows a loading gate instead of the chat window.
 - **Files:** project artifacts and chat files show the full drive path, Preview, Open, and Folder.
 - **Notifications:** every Windows toast (apps, Phone Link, Bluetooth, system, hardware) is watched. V.O.I.D. says which app it is from and asks before reading the text. If you are in a voice conversation, it waits until that ends, then announces. You can also press Show on the card. Toasts that were already there when V.O.I.D. started are listed but not spoken.
 - **Nothing is announced:** turn on Settings → Gaming and notifications → Announce; unmute voice; grant Windows access (Settings → Privacy & security → Notifications). Programs that never post a Windows toast cannot be seen.
@@ -116,16 +116,33 @@ Settings → **Gaming and notifications**.
 
 Ask for a report, a presentation, a Word file, a spreadsheet, a PDF or an artifact, about any subject or about the conversation ("make that a PPT"). It opens beside the chat; on the Tasks tab beside the tasks. The buttons above it copy, reload, show the folder, open the file in its own app, or fill the window. Files are in the workspace; a click on one in the mail box opens it too.
 
-## AI models
+## Models
 
-Settings → AI models shows what this PC can carry, which model does which work, and the open models worth having for it.
+Settings → Models is one list of everything V.O.I.D. works with on this PC: talking, code, pictures, videos, listening and speaking. Each row shows what the model is used for, what it can do, its size and licence, and the path of its file; a click on the path shows it in Explorer.
 
 - **V.O.I.D. brings no model.** It works with every open model that Ollama can load, from Ollama's library or from Hugging Face. Each model has a licence of its own, named beside it; that is between you and its maker.
-- **Who does what:** V.O.I.D. picks the best installed model for each kind of work on this PC. Choose another one per kind of work and it stays, also when that model is not on the list. Your choices are in `%LOCALAPPDATA%\VOID\personal\choices.json`, not in the program.
-- **A model that is not on the list:** type its name under "Any other open model", for example `qwen3:32b` or `hf.co/maker/model-GGUF:Q4_K_M`. V.O.I.D. reads from the model itself how long a conversation it was made for, whether it uses tools, sees pictures and thinks, and the settings its maker chose, and tunes itself to that. Older, smaller and larger models are treated the same way.
+- **Adding one:** drop a file or folder on "Add a model", choose it, or type its path. V.O.I.D. reads what it is, says so, and puts it where it belongs. Nothing is moved or deleted. A language model (GGUF, also in several files, and with its eyes when they lie beside it) on the drive of your Ollama folder is linked in and takes no second room; from another drive it is copied. Pictures, videos and speech are used where they lie. A name such as `qwen3:14b` or `hf.co/maker/model-GGUF:Q4_K_M` is fetched instead.
+- **Every model is set up by itself** from what it says about itself: how long a conversation it was made for, whether it uses tools, sees pictures and thinks, and the settings its maker chose. Older, smaller and larger models are treated the same way.
+- **Optimise** goes further, for one model or for all. It tries a few settings on this PC and keeps those that are clearly faster, then gives the model small tasks with one right answer: a short talk, an invoice, a tool, a query, a mistake in a program, a whole page, a long report, a picture. The bars show how well it did. The best model for each kind of work then does it. A picture or video model is tried at its usual size, and smaller when the graphics card cannot hold that. It takes a few minutes for each model, longer from a slow drive, and stops by itself when you ask something. The results are in `%LOCALAPPDATA%\VOID\personal\measured.json` and count only for this PC and this file.
+- **Who does what:** choose a model for a kind of work and it stays, whatever Optimise says. Your choices are in `choices.json` in the same folder, not in the program.
 - **"Runs partly in memory, so slower":** it is larger than the graphics card. Models of the kind that use only a part of themselves for each word still run well that way; others are slow. "Too large for this PC" means it would not fit into card and memory together.
-- **From a slow drive** a large model takes minutes to start. V.O.I.D. gives Ollama 20 minutes for it instead of 5, when it is V.O.I.D. that starts Ollama; set `OLLAMA_LOAD_TIMEOUT` yourself otherwise. Two programs that read from the same hard disk at once make both several times slower.
-- **Where models live:** Settings → Model folders. `OLLAMA_MODELS` for Ollama's, `image` and `video` beside it for the others. V.O.I.D. also finds models in ComfyUI's folders and in a folder `ollama-models` on the drives C to G; `VOID_MODEL_DRIVES` names other drives to look on (`DE`, empty for none).
+- **Where models live:** "Where V.O.I.D. looks" at the end of the page. `OLLAMA_MODELS` for Ollama's, `image` and `video` beside it for the others. V.O.I.D. also finds models in ComfyUI's folders and in a folder `ollama-models` on the drives C to G; `VOID_MODEL_DRIVES` names other drives to look on (`DE`, empty for none).
+
+### Quick answers first
+
+One model works at a time, and the graphics card is only cleared for another one when that is worth it.
+
+- **A large model on a slow drive** takes minutes to load. If a smaller one is here that is ready in half the time or less, that one answers first. A line at the top says so, and when the better one takes over. The change happens between two answers, never in the middle of one. For a slow drive, Settings advises such a small model.
+- **While it is on its way** the large model is read into the memory that Windows does not need at the moment. That uses neither the graphics card nor the processor, and pauses during a game.
+- **Pages, code and documents:** when Optimise found a model that is clearly better at this work, it is taken if it can be there within about 25 seconds. If it is further away, the loaded one does the work now, and the better one is brought near for the next time. A line says when it is ready.
+- **A model that is larger than the graphics card** is shared between the card and the processor. The driver tells Ollama how much a program may take, not how much is free, so Ollama fills the card over the brim, and Windows then moves pieces to and fro. V.O.I.D. says itself how many layers go on the card and leaves room for the desktop. Qwen 4 on a 16 GB card writes about 20 tokens a second that way instead of 3. Models that fit are left as they are, and so are PCs with several cards.
+- **Models with a very large word table**, such as Qwen 4, leave that table on the drive and look up single words in it. From an SSD that is quick. From a turning disc it is about a hundred times slower, so V.O.I.D. keeps the table in free memory; that takes a few minutes after loading, and until then such a model writes very slowly. Keep it on an SSD if there is room.
+- **A model that needs more than half of the memory** beside the card, such as Kimi Linear with 32 GB, is not copied into memory but used from its file. That works, but every other open program makes it slower. It is a model for a question now and then, not for quick talk.
+- **"Windows has … GB left to give to programs"** means the memory together with the page file, not only the memory itself. A model on the graphics card counts there too. Close programs with many windows, or give the page file more room.
+- **While it works** V.O.I.D. keeps the PC from falling asleep by itself: during an answer, a project, a video, a download and Optimise. `powercfg /requests` in an administrator's window shows it.
+- **Afterwards** the talking model comes back after two minutes without a wish, so that "make the button red" is still quick.
+- **A model that you picked in the chat** is always the one that answers.
+- **Ollama gives up** on a model that takes more than five minutes to load. V.O.I.D. therefore reads it into memory first, and gives Ollama 20 minutes when it is V.O.I.D. that starts it; set `OLLAMA_LOAD_TIMEOUT` yourself otherwise. Two programs that read from the same hard disk at once make both several times slower.
 
 ## Pictures and videos
 
@@ -133,10 +150,10 @@ Ask in the chat or by voice: "draw a dragon over a neon city", "a logo for my sh
 
 "Make a video of waves on a rocky coast, 8 seconds" makes a short film with its own sound; "make it move" lets the last picture move. Videos are MP4 files in `videos`, up to 10 seconds long, and carry the note that AI made them.
 
-- **Before the first one:** V.O.I.D. needs a small engine (24 MB) and a model. It asks before it fetches them. If a model is already on the PC, for example in ComfyUI's folder, only the engine is fetched. Settings → Pictures and videos shows what is there, what each model is good at, and its licence.
+- **Before the first one:** V.O.I.D. needs a small engine (24 MB) and a model. It asks before it fetches them. If a model is already on the PC, for example in ComfyUI's folder, only the engine is fetched. Settings → Models shows what is there, what each model is good at, and its licence.
 - **Which model:** the best one that is here, or the one you pick. For changing a picture and keeping the rest of it, FLUX.2 klein is used when it is installed; without it the picture is painted again from the changed description.
 - **Which drive:** keep the models on a fast drive. From a USB hard drive every picture takes minutes to start, because the model is read again each time. "Copy it to the fast drive" in Settings keeps a second copy there and uses that one.
-- **Moving a model:** Settings → Pictures and videos → Move it. From then on V.O.I.D. no longer needs the program it came from, and that program no longer finds the files. On the same drive this takes a second; on another one each copy is checked before the original goes.
+- **Moving a model:** Settings → Models → Move it. From then on V.O.I.D. no longer needs the program it came from, and that program no longer finds the files. On the same drive this takes a second; on another one each copy is checked before the original goes.
 - **MiniMax H3** may not be used in the European Union, the United Kingdom, South Korea and the United States. V.O.I.D. does not offer it when Windows is set to one of these regions.
 - **While it paints** the chat model leaves the graphics card and comes back afterwards, so the next answer can take a few seconds longer.
 - **It did not work out:** the reply says why. More is in `%LOCALAPPDATA%\VOID\logs\pictures.log`.

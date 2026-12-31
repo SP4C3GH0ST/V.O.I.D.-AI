@@ -795,6 +795,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/models/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Model */
+        post: operations["add_model_v1_models_add_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/models/cancel": {
         parameters: {
             query?: never;
@@ -840,6 +857,66 @@ export interface paths {
         put?: never;
         /** Fetch Model */
         post: operations["fetch_model_v1_models_fetch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/models/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Look At Model
+         * @description What kind of model lies at a place on this PC. Nothing is changed.
+         */
+        post: operations["look_at_model_v1_models_look_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/models/optimise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Optimise Models
+         * @description Find out how fast and how good models are on this PC, and keep what suits each best.
+         */
+        post: operations["optimise_models_v1_models_optimise_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/models/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Model Work
+         * @description Stop adding or optimising. What was finished stays.
+         */
+        post: operations["stop_model_work_v1_models_stop_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1896,6 +1973,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AddingOut */
+        AddingOut: {
+            /** Done */
+            done: number;
+            /** Error */
+            error: string;
+            /** Finished */
+            finished: boolean;
+            /** Note */
+            note: string;
+            /** Total */
+            total: number;
+            /** What */
+            what: string;
+        };
         /**
          * AgentDefinition
          * @description One immutable, versioned specialist definition (spec section 5). Approved versions never change.
@@ -2235,6 +2327,22 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * ComingOut
+         * @description A stronger model on its way from the drive.
+         */
+        ComingOut: {
+            /** Name */
+            name: string;
+            /** Percent */
+            percent: number;
+            /** Ready */
+            ready: boolean;
+            /** Seconds */
+            seconds: number;
+            /** Work */
+            work: string;
+        };
         /** CompanionOut */
         CompanionOut: {
             /** Because */
@@ -2519,6 +2627,27 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * LookOut
+         * @description What a file or folder turned out to be, before anything is done with it.
+         */
+        LookOut: {
+            /** Detail */
+            detail: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "language" | "store" | "pictures" | "hearing" | "voice" | "voiceprint" | "unknown";
+            /** Name */
+            name: string;
+            /** Others */
+            others: string[];
+            /** Size */
+            size: number;
+            /** Title */
+            title: string;
+        };
         /** MemoryCreateIn */
         MemoryCreateIn: {
             /** Content */
@@ -2651,6 +2780,45 @@ export interface components {
             /** Privacy Mode */
             privacy_mode: string;
         };
+        /** ModelItemOut */
+        ModelItemOut: {
+            /** Can */
+            can: string[];
+            /**
+             * Fits
+             * @enum {string}
+             */
+            fits: "card" | "shared" | "no" | "";
+            /** Group */
+            group: string;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "talk" | "picture" | "video" | "hearing" | "voice" | "voiceprint" | "search";
+            /** Licence */
+            licence: string;
+            /** Name */
+            name: string;
+            /** Optimise */
+            optimise: boolean;
+            /** Path */
+            path: string;
+            /** Size */
+            size: number;
+            /** Slow */
+            slow: boolean;
+            tuned: components["schemas"]["TunedOut"] | null;
+            /** Used For */
+            used_for: string[];
+        };
+        /** ModelPathIn */
+        ModelPathIn: {
+            /** Path */
+            path: string;
+        };
         /** ModelWarmIn */
         ModelWarmIn: {
             /** Model */
@@ -2698,6 +2866,32 @@ export interface components {
             text: string;
             /** Title */
             title: string;
+        };
+        /** OptimiseIn */
+        OptimiseIn: {
+            /** Models */
+            models?: string[];
+        };
+        /** OptimiseOut */
+        OptimiseOut: {
+            /** Done */
+            done: number;
+            /** Error */
+            error: string;
+            /** Finished */
+            finished: boolean;
+            /** Models */
+            models: string[];
+            /** Now */
+            now: string;
+            /** Results */
+            results: {
+                [key: string]: string;
+            };
+            /** Step */
+            step: string;
+            /** Total */
+            total: number;
         };
         /**
          * OverviewOut
@@ -3117,6 +3311,7 @@ export interface components {
         ReadyOut: {
             /** Chat */
             chat: boolean;
+            coming?: components["schemas"]["ComingOut"] | null;
             /**
              * Detail
              * @default
@@ -3126,6 +3321,11 @@ export interface components {
             ready: boolean;
             /** Speech */
             speech: boolean;
+            /**
+             * Stand In
+             * @default
+             */
+            stand_in: string;
             /** Warming */
             warming?: string[];
         };
@@ -3316,6 +3516,10 @@ export interface components {
         };
         /** SuiteOut */
         SuiteOut: {
+            adding: components["schemas"]["AddingOut"] | null;
+            /** Items */
+            items: components["schemas"]["ModelItemOut"][];
+            optimise: components["schemas"]["OptimiseOut"] | null;
             pc: components["schemas"]["PcOut"];
             /** Reachable */
             reachable: boolean;
@@ -3531,6 +3735,22 @@ export interface components {
             passed: boolean;
             /** Summary */
             summary: string;
+        };
+        /**
+         * TunedOut
+         * @description What "Optimise" found out about a model on this PC.
+         */
+        TunedOut: {
+            /** At */
+            at: string;
+            /** Load S */
+            load_s: number;
+            /** Marks */
+            marks: {
+                [key: string]: number;
+            };
+            /** Writes */
+            writes: number;
         };
         /** TurnIn */
         TurnIn: {
@@ -5220,6 +5440,39 @@ export interface operations {
             };
         };
     };
+    add_model_v1_models_add_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelPathIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     cancel_fetch_v1_models_cancel_post: {
         parameters: {
             query?: never;
@@ -5302,6 +5555,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    look_at_model_v1_models_look_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelPathIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LookOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    optimise_models_v1_models_optimise_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptimiseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_model_work_v1_models_stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteOut"];
                 };
             };
         };

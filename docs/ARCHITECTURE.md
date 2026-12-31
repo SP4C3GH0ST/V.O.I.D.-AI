@@ -68,7 +68,7 @@ Default policy since 24 Dec 2026: gemma4:12b at 32K context (about 11.9 GiB in u
 | `migrations/` | Alembic migrations (async) |
 | `packages/contracts/` | TypeScript types generated from the API's OpenAPI document |
 | `apps/desktop/` | Electron main + preload, React renderer |
-| `runtime/openclaw/` | Pinned OpenClaw install (lockfile only in Git) |
+| `runtime/openclaw/` | Pinned OpenClaw install (lockfile only in Git). `no-npm/` stands in for the copy of npm it would bring along |
 | `infra/` | Docker Compose for Postgres + pgvector, loopback only |
 | `scripts/` | `setup.ps1`, `doctor.ps1`, `dev.ps1`, `test.ps1`, `reset_test_db.py` (UI harness), `make_icons.py` (procedural tray and window icons) |
 | `spikes/` | Phase 0 compatibility tests, kept as evidence |
@@ -122,6 +122,21 @@ Echo removal alone failed in the owner's room: his microphone stands beside a lo
 `void/models` knows this PC (`pc.py`: card and its memory, ordinary memory, drives and whether they are slow) and each model (`facts.py`: what Ollama reports about it: size, longest conversation, tools, sight, thinking, its maker's settings). From both, `tune.py` decides how a model runs: the window, whether it needs the card for itself, and which of its own settings stay. Nothing in it depends on the name of a model, except V.O.I.D.'s own tone, which is set only for the models it was measured with.
 
 `shelf.py` lists open models worth having and, for each kind of work, the order in which they do it well. A model that is not listed is judged by what it says about itself. The order of choice is: what the owner picked, then the best installed one that this PC runs well. `python -m void.models` prints the advice for this PC; the installer and the doctor use it.
+
+## Models
+
+`void/models` knows nothing of one PC or one model. Each file has one job:
+
+| File | Job |
+|---|---|
+| `pc.py`, `facts.py`, `gguf.py` | What this PC can carry; what a model says about itself; what its file says before Ollama knows it |
+| `tune.py` | The settings of one request, from the two above |
+| `shelf.py`, `suite.py`, `collection.py` | The models worth having; who does what; everything that is here, with its path |
+| `adding.py`, `fetch.py` | Bringing one in from this PC, or from the internet |
+| `exam.py`, `optimise.py`, `learned.py` | Tasks with one right answer; trying models out with them; what came of it on this PC |
+| `conductor.py` | Who answers now, which model is on its way, and when it takes over |
+
+The assistant asks `for_role` for the best model. The conductor then says whether that one can answer now, or who stands in until it can. It decides differently from before only when a wait is longer than 25 seconds or when "Optimise" was run.
 
 ## Pictures and videos
 

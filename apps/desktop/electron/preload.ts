@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import type { EventFrame } from "@void/contracts";
 import { CHANNELS, type ConnectionState, type PointerPosition, type VoidBridge } from "./bridge";
 
@@ -93,6 +93,13 @@ const bridge: VoidBridge = {
   chooseModel: (role, model) => ipcRenderer.invoke(CHANNELS.modelChoose, role, model),
   fetchModel: (model) => ipcRenderer.invoke(CHANNELS.modelFetch, model),
   cancelFetch: () => ipcRenderer.invoke(CHANNELS.modelCancel),
+  lookAtModel: (path) => ipcRenderer.invoke(CHANNELS.modelLook, path),
+  addModel: (path) => ipcRenderer.invoke(CHANNELS.modelAdd, path),
+  optimiseModels: (models) => ipcRenderer.invoke(CHANNELS.modelOptimise, models),
+  stopModelWork: () => ipcRenderer.invoke(CHANNELS.modelStop),
+  pickModelFile: () => ipcRenderer.invoke(CHANNELS.modelPick),
+  showModel: (path) => ipcRenderer.invoke(CHANNELS.modelShow, path),
+  pathOf: (file) => webUtils.getPathForFile(file),
   warmModel: (model) => ipcRenderer.invoke(CHANNELS.modelsWarm, model),
   setBootModel: (model) => ipcRenderer.invoke(CHANNELS.bootModel, model),
   ready: () => ipcRenderer.invoke(CHANNELS.ready),

@@ -20,9 +20,13 @@ from uuid import uuid4
 import httpx
 
 from void.domain.models import ComponentHealth
+from void.models import learned
 from void.models.choice import load_choices
+from void.models.collection import PER_LAYER, resting_of
+from void.models.conductor import Conductor
 from void.models.facts import Facts, read_facts
-from void.models.pc import this_pc
+from void.models.forms import may_miss, spelled_out
+from void.models.pc import this_pc, too_little_memory
 from void.models.shelf import best
 from void.models.tune import WINDOW as CONTEXT_TOKENS
 from void.models.tune import Tune, tune
@@ -125,6 +129,8 @@ HISTORY_CHARS = 8_000
 LOW_POWER_CONTEXT = 8_192
 LOW_POWER_HISTORY_CHARS = 5_000
 LOW_POWER_READ_CHARS = 8_000
+# How long a model stays loaded after V.O.I.D. closes, and how long closing waits for Ollama to hear of it.
+STAYS_AFTER, LEAVE_WITHIN_S = "10m", 4.0
 
 # Clock in the user turn only when time is relevant — otherwise the model parroted it every reply.
 _ABOUT_TIME = re.compile(
@@ -568,6 +574,8 @@ class AssistantRuntime:
         self._preparing: asyncio.Task[None] | None = None
         self.loading_models: set[str] = set()
         self._loaded_models: set[str] = set()
+        self._told_in_words: set[str] = set()
+        """Models that keep to a form only when it is described in the question as well."""
         self._installed_cache: tuple[float, frozenset[str]] | None = None
         self._sizes: dict[str, int] = {}
         self._facts: dict[str, Facts | None] = {}
@@ -577,6 +585,8 @@ class AssistantRuntime:
         self._ops = ops
         self._gpu_room: Callable[[bool], Awaitable[bool]] | None = None
         self._studio: Studio | None = None
+        self.conductor: Conductor | None = None
+        """Says who answers now while a larger model is on its way. None: always the one that is meant."""
         self._returning: asyncio.Task[None] | None = None
         self._client = httpx.AsyncClient(
             base_url=base_url,
@@ -599,6 +609,28 @@ class AssistantRuntime:
     def bind_pictures(self, studio: Studio) -> None:
         """Attach the picture studio. Without one, a request for a picture takes the usual way."""
         self._studio = studio
+
+    async def leave(self) -> None:
+        """V.O.I.D. closes. Its models leave the graphics card a little later, not after a day: games and other models
+        need it. A quick start again still finds them there.
+        """
+        try:
+            async with asyncio.timeout(LEAVE_WITHIN_S):
+                answer = await self._client.get("/api/ps")
+                answer.raise_for_status()
+                for row in answer.json().get("models", []):
+                    name = str(row.get("name") or row.get("model") or "").removeprefix("ollama/")
+                    if name not in self._loaded_models:
+                        continue
+                    order = await self.load_order(name)
+                    if int(row.get("context_length") or 0) != order["options"]["num_ctx"]:
+                        # Told to stay with other settings, Ollama would load it anew.
+                        order = {"model": name, "keep_alive": 0}
+                    else:
+                        order["keep_alive"] = STAYS_AFTER
+                    await self._client.post("/api/generate", json=order)
+        except (httpx.HTTPError, TimeoutError, ValueError, AttributeError) as e:
+            log.info("the models stay loaded: %s", type(e).__name__)
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -646,7 +678,11 @@ class AssistantRuntime:
             if r.status_code == 200:
                 if name not in self._sizes:
                     await self.installed_ids()
-                self._facts[name] = read_facts(name, r.json(), self._sizes.get(name, 0))
+                shown = r.json()
+                facts = read_facts(name, shown, self._sizes.get(name, 0))
+                if any(str(k).endswith(PER_LAYER) for k in shown.get("model_info") or ()):
+                    facts = replace(facts, resting=await asyncio.to_thread(resting_of, name))
+                self._facts[name] = facts
             elif r.status_code == 404:
                 self._facts[name] = None
         except (httpx.HTTPError, ValueError, TypeError, AttributeError) as e:
@@ -660,18 +696,39 @@ class AssistantRuntime:
     async def tuned(self, model: str) -> Tune:
         """How `model` runs best on this PC, and with a smaller window while the card is needed elsewhere."""
         window = LOW_POWER_CONTEXT if self._low_power else CONTEXT_TOKENS
-        return tune(await self.facts_of(model), await asyncio.to_thread(this_pc), window)
+        known = (await asyncio.to_thread(learned.all_measured)).get(model.removeprefix("ollama/"))
+        return tune(await self.facts_of(model), await asyncio.to_thread(this_pc), window, known)
+
+    async def measured(self) -> dict[str, learned.Measured]:
+        """What "Optimise" found out about the models that are here."""
+        facts = await self.know_all()
+        return await asyncio.to_thread(lambda: learned.valid(facts, this_pc()))
 
     async def model_for(self, role: str, *, spoken: bool = False, loaded_first: bool = False) -> str:
         """The model for one kind of work: the owner's pick, or the best one that is here."""
         facts = await self.know_all()
+        picked = await asyncio.to_thread(load_choices)
+        measured = await self.measured()
+        if (
+            loaded_first
+            and self.conductor is not None
+            and not spoken
+            and role != "chat"
+            and picked.get(role, "") not in facts
+            and (chosen := await self.conductor.choose(role, facts, measured))
+        ):
+            return f"ollama/{chosen}"
+        if role == "documents" and loaded_first and picked.get(role, "") not in facts:
+            # Without anything measured the talking model writes them, as it is on the card already.
+            role = "chat"
         found = for_role(
             "chat" if spoken else role,
             facts or self._allowed,
             loaded=await self.loaded_on_gpu() if loaded_first else (),
             facts=facts,
             pc=await asyncio.to_thread(this_pc),
-            picked=await asyncio.to_thread(load_choices),
+            picked=picked,
+            measured=measured,
         )
         return found or FALLBACK
 
@@ -688,7 +745,7 @@ class AssistantRuntime:
         answering = facts.get(model.removeprefix("ollama/"))
         if answering is not None and answering.vision:
             return model
-        seeing = best("seeing", facts, await asyncio.to_thread(this_pc))
+        seeing = best("seeing", facts, await asyncio.to_thread(this_pc), await self.measured())
         return f"ollama/{seeing[0]}" if seeing else None
 
     async def allows(self, model: str) -> bool:
@@ -704,7 +761,10 @@ class AssistantRuntime:
             self._preparing.cancel()
             self._preparing = None
         if not on:
-            await self.warm_up(next_model)
+            if self.conductor is not None and next_model.removeprefix("ollama/") == self.conductor.talker:
+                self.conductor.go_home()
+            else:
+                await self.warm_up(next_model)
             return
         for name in {*(m.removeprefix("ollama/") for m in self._allowed), *await self.loaded_on_gpu()}:
             try:
@@ -741,24 +801,30 @@ class AssistantRuntime:
         """
         import time as _time
 
-        if model not in self._allowed and model not in await self.installed_ids():
-            return
         name = model.removeprefix("ollama/")
+        if f"ollama/{name}" not in {*self._allowed, *await self.installed_ids()}:
+            return
         began = _time.monotonic()
         order = await self.load_order(model)
         self.loading_models.add(name)
-        # Retry once: Ollama often flaps for a few seconds right after an update.
+        # Retry once: Ollama often flaps for a few seconds right after an update. It also gives up on a slow drive after
+        # five minutes, and the second try is quicker with what was read by then.
         last: Exception | None = None
         try:
             for attempt in range(2):
                 try:
+                    if self.conductor is not None:
+                        await self.conductor.near(name)
                     # Match chat context so the first message does not reallocate KV / reload weights.
-                    await self._client.post(
+                    done = await self._client.post(
                         "/api/generate",
                         json=order,
                         timeout=600.0,
                     )
+                    done.raise_for_status()
                     self._loaded_models.add(name)
+                    if self.conductor is not None:
+                        self.conductor.loaded(name)
                     log.info(
                         "model %s loaded (ctx=%s) in %.1fs",
                         name,
@@ -840,7 +906,9 @@ class AssistantRuntime:
             self._loaded_models.discard(other)
         await self.warm_up(model)
         if name not in await self.loaded_on_gpu():
-            raise RuntimeUnavailable(f"{name} did not load")
+            facts = (await self.know_all()).get(name)
+            why = too_little_memory(facts.needs_gb(CONTEXT_TOKENS)) if facts is not None else ""
+            raise RuntimeUnavailable(f"{name} did not load. {why}".strip())
         return True
 
     async def stream(self, **turn: Any) -> AsyncIterator[Chunk]:
@@ -908,11 +976,16 @@ class AssistantRuntime:
                 yield event
             if settled:
                 return
+        by_owner, work = not is_auto(model) and not spoken, "chat"
         if is_auto(model):
-            coding_turn = code is not None or (
-                wants_code_model(asked_early) and not spoken and deliver.order(asked_early) is None
-            )
-            model = await self.model_for("code" if coding_turn else "chat", spoken=spoken, loaded_first=True)
+            papers = not spoken and code is None and deliver.order(asked_early) is not None
+            coding_turn = code is not None or (wants_code_model(asked_early) and not spoken and not papers)
+            work = "code" if coding_turn else "documents" if papers else "chat"
+            model = await self.model_for(work, spoken=spoken, loaded_first=True)
+        if self.conductor is not None:
+            if not by_owner and work == "chat":
+                model = f"ollama/{await self.conductor.now(model.removeprefix('ollama/'))}"
+            self.conductor.chose(model.removeprefix("ollama/"), by_owner)
         if not await self.allows(model):
             raise ModelNotAllowed(f"model {model!r} is not installed locally")
         # A picked model stays picked. Auto already chose the coder for a webpage or code ask.
@@ -2178,7 +2251,7 @@ class AssistantRuntime:
         async def room() -> None:
             nonlocal freed
             freed = True
-            await self._clear_gpu()
+            await self.clear_gpu()
 
         async def ask(prompt: str, form: dict[str, Any]) -> str:
             return await self.fill(model, prompt, form, 900)
@@ -2204,25 +2277,34 @@ class AssistantRuntime:
         finally:
             if freed:
                 # The chat model comes back while the owner looks at the picture.
-                self._returning = asyncio.create_task(self._back_to_chat(model), name="back-to-chat")
+                back = self.conductor.back_from_work if self.conductor is not None else self.back_to_chat
+                self._returning = asyncio.create_task(
+                    back(model.removeprefix("ollama/")), name="back-to-chat"
+                )
 
-    async def _clear_gpu(self) -> None:
+    async def clear_gpu(self) -> None:
         """Every model leaves the graphics card: a picture needs all of it."""
         if self._gpu_room is not None:
             await self._gpu_room(True)
         for name in await self.loaded_on_gpu():
-            try:
-                await self._client.post("/api/generate", json={"model": name, "keep_alive": 0}, timeout=30.0)
-            except httpx.HTTPError as e:
-                log.info("model %s not unloaded: %s", name, type(e).__name__)
-            self._loaded_models.discard(name)
+            await self.let_go(name)
 
-    async def _back_to_chat(self, model: str) -> None:
+    async def back_to_chat(self, model: str) -> None:
+        """The talking model takes the graphics card again after something else had it."""
         if self._low_power:
             return
+        for other in await self.loaded_on_gpu() - {model.removeprefix("ollama/")}:
+            await self.let_go(other)
         if self._gpu_room is not None:
             await self._gpu_room(False)
         await self.warm_up(model)
+
+    async def let_go(self, name: str) -> None:
+        try:
+            await self._client.post("/api/generate", json={"model": name, "keep_alive": 0}, timeout=30.0)
+        except httpx.HTTPError as e:
+            log.info("model %s not unloaded: %s", name, type(e).__name__)
+        self._loaded_models.discard(name)
 
     async def fill(self, model: str, prompt: str, form: dict[str, Any], most: int = 400) -> str:
         """A form filled in by the model, without thinking or tools. Empty when it did not answer."""
@@ -2777,14 +2859,18 @@ class AssistantRuntime:
         finished = False
         last_err: Exception | None = None
         name = model.removeprefix("ollama/")
+        watched = schema if schema is not None and may_miss(facts) else None
+        if watched is not None and name in self._told_in_words:
+            body["messages"], watched = spelled_out(messages, watched), None
         on_gpu = name in self._loaded_models or name in await self.loaded_on_gpu()
         marked = False
         if not on_gpu:
             self.loading_models.add(name)
             marked = True
         try:
-            for attempt in range(2):
-                finished = False
+            # The third time is only for a form that has to be described first.
+            for attempt in range(3):
+                finished = missed = False
                 try:
                     async with self._client.stream("POST", "/api/chat", json=body) as response:
                         if response.status_code != 200:
@@ -2811,8 +2897,16 @@ class AssistantRuntime:
                                 self.loading_models.discard(name)
                                 self._loaded_models.add(name)
                                 marked = False
+                            if watched is not None and (part.get("message") or {}).get("thinking"):
+                                missed = True
+                                break
                             finished = finished or bool(part.get("done"))
                             yield part
+                    if missed and watched is not None:
+                        log.info("%s needs the form in words", name)
+                        self._told_in_words.add(name)
+                        body["messages"], watched = spelled_out(messages, watched), None
+                        continue
                     last_err = None
                     break
                 except json.JSONDecodeError:

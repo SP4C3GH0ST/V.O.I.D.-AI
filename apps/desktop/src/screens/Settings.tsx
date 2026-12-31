@@ -1,12 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Preferences } from "@void/contracts";
-import type { PersonalModelsOut } from "../../electron/bridge";
 import type { ShellInfo } from "../../electron/bridge";
 import { latestFrames, onFrames, type FrameSnapshot } from "../core/frames";
 import { PALETTE_LABELS, PALETTES, usePrefersReducedMotion, type Appearance } from "../settings";
 import type { VoidState } from "../useVoid";
-import { ModelSuite } from "./ModelSuite";
-import { PictureSetup } from "./PictureSetup";
+import { Library } from "./models/Library";
 import { Unavailable } from "./Unavailable";
 import { VoiceSetup } from "./VoiceSetup";
 
@@ -30,13 +28,10 @@ interface Props {
 export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb }: Props) {
   const [frames, setFrames] = useState<FrameSnapshot | null>(latestFrames());
   const [info, setInfo] = useState<ShellInfo | null>(null);
-  const [models, setModels] = useState<PersonalModelsOut | null>(null);
-  const [modelNote, setModelNote] = useState<string | null>(null);
   const systemReduced = usePrefersReducedMotion();
   useEffect(() => onFrames(setFrames), []);
   useEffect(() => {
     void window.void.shellInfo().then((r) => r.ok && setInfo(r.value));
-    void window.void.personalModels().then((r) => r.ok && setModels(r.value));
   }, []);
   const caps = state.caps;
   const companion = state.companion;
@@ -120,79 +115,13 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
         </div>
       </section>
 
-      <section className="card" aria-labelledby="model-folders-h">
-        <h2 id="model-folders-h">Model folders</h2>
-        <p className="hint">
-          {models?.instruction ??
-            "Point each model type at the folder that holds its files. Use Browse to pick a folder, or Search to look on this PC."}
-        </p>
-        {models ? (
-          <div className="folder-grid">
-            {models.folders.map((row) => (
-              <div key={row.kind} className="folder-field">
-                <span className="hud-label">{row.kind}</span>
-                <span className="hint">{row.hint}</span>
-                <input className="hud-input" aria-label={`${row.kind} folder`} readOnly value={row.path || "not set"} title={row.path || undefined} />
-                <button
-                  type="button"
-                  className="hud-btn"
-                  aria-label={`Browse for the ${row.kind} folder`}
-                  onClick={() => {
-                    void window.void.pickFolder().then(async (picked) => {
-                      if (!picked.ok || !picked.value) return;
-                      const saved = await window.void.savePersonalModels({ [row.kind]: picked.value });
-                      if (saved.ok) {
-                        setModels(saved.value);
-                        setModelNote("Saved. Restart VOID so speech and voice load from the new folder.");
-                      } else setModelNote(saved.error);
-                    });
-                  }}
-                >
-                  Browse
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              className="hud-btn"
-              onClick={() => {
-                void window.void.searchPersonalModels().then(async (found) => {
-                  if (!found.ok) {
-                    setModelNote(found.error);
-                    return;
-                  }
-                  const suggested = Object.fromEntries(
-                    Object.entries(found.value.suggested ?? {}).filter(([, path]) => Boolean(path)),
-                  );
-                  const saved = await window.void.savePersonalModels(suggested);
-                  if (saved.ok) {
-                    setModels(saved.value);
-                    setModelNote("Search filled the folders it could confirm. Restart VOID if a path changed.");
-                  } else setModelNote(saved.error);
-                });
-              }}
-            >
-              Search this PC
-            </button>
-            {modelNote && <p className="hint">{modelNote}</p>}
-          </div>
-        ) : (
-          <p className="muted">Unavailable while the API is unreachable.</p>
-        )}
+      <section className="card" aria-labelledby="library-h">
+        <h2 id="library-h">Models</h2>
+        <Library />
       </section>
 
-      <section className="card" aria-labelledby="suite-h">
-        <h2 id="suite-h">AI models</h2>
-        <ModelSuite />
-      </section>
-
-      <section className="card" aria-labelledby="pictures-h">
-        <h2 id="pictures-h">Pictures and videos</h2>
-        <PictureSetup />
-      </section>
-
-      <section className="card" aria-labelledby="models-h">
-        <h2 id="models-h">Privacy</h2>
+      <section className="card" aria-labelledby="privacy-h">
+        <h2 id="privacy-h">Privacy</h2>
         {caps ? (
           <dl className="kv">
             <Row k="Runtime">
@@ -207,7 +136,7 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
           <p className="muted">Unavailable while the API is unreachable.</p>
         )}
         <p className="hint">
-          The list under the message box picks a model for one chat. Auto takes the one set under AI models for what you ask. Spoken
+          The list under the message box picks a model for one chat. Auto takes the one set under Models for what you ask. Spoken
           conversations stay on the model for talking, so they do not wait for a second one to load. Remote access is not on yet.
         </p>
       </section>

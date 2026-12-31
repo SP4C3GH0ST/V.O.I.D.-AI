@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 
 from void.models.facts import Facts
+from void.models.learned import Measured
 from void.models.pc import Pc, this_pc
 from void.models.shelf import BEST, best
 
@@ -31,6 +32,7 @@ def for_role(
     facts: Mapping[str, Facts | None] | None = None,
     pc: Pc | None = None,
     picked: Mapping[str, str] | None = None,
+    measured: Mapping[str, Measured] | None = None,
 ) -> str | None:
     """The best installed model for one kind of work on this PC. None when none can do it.
 
@@ -41,7 +43,7 @@ def for_role(
     if (mine := _full((picked or {}).get(role, ""))) in have:
         return mine
     known = {m: (facts or {}).get(m.removeprefix("ollama/")) for m in have}
-    ranked = [_full(m) for m in best(role, known, pc or this_pc())]
+    ranked = [_full(m) for m in best(role, known, pc or this_pc(), measured)]
     if role == "code":
         ready = {_full(m) for m in loaded}
         if warm := next(

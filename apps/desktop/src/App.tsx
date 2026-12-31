@@ -21,6 +21,7 @@ import { MemoryTags } from "./MemoryTags";
 import { chatPane, openIn, taskPane } from "./artifacts";
 import { Inbox } from "./Inbox";
 import { emitMenu } from "./menuBus";
+import { modelNews } from "./modelNews";
 import { followOverview } from "./overview";
 import { NoticeBell, Notices } from "./Notices";
 import { LoadingScreen } from "./screens/Loading";
@@ -130,8 +131,7 @@ export function App() {
 
   const runtime = state.health?.components.find((c) => c.name === "runtime");
   const runtimeDown = runtime != null && runtime.status === "down";
-  const warmingModels = state.ready?.warming ?? [];
-  const modelWarming = warmingModels.length > 0;
+  const news = modelNews(state.ready);
 
   if (booting && !state.apiError) {
     return (
@@ -202,9 +202,9 @@ export function App() {
           Local model is offline (often after an Ollama update). VOID stays up — chat resumes when the model boots.
         </div>
       )}
-      {!state.apiError && !runtimeDown && modelWarming && (
+      {!state.apiError && !runtimeDown && news && (
         <div className="banner recover" role="status">
-          Loading {warmingModels.join(", ")}… other services stay available.
+          {news}
         </div>
       )}
       {stopNotice && (

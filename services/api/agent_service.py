@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.api.events import EventWriter
 from void.agents.factory import KNOWN_TOOLS, MAX_DEPTH, ProposalRejected, intersect_child
+from void.awake import awake_for
 from void.domain.models import (
     AgentDefinition,
     AgentRunRecord,
@@ -192,6 +193,7 @@ class AgentService:
             self._execute(run, definition, text, tools, scopes), name=f"agent-run-{run.id}"
         )
         self._tasks[run.id] = task
+        awake_for(task, "a helper is working")
         task.add_done_callback(lambda t: self._on_done(run, t))
         return run
 

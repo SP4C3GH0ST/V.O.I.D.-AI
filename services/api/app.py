@@ -8,6 +8,7 @@ import hmac
 import io
 import json
 import logging
+import os
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -83,14 +84,23 @@ from void.domain.models import (
     utcnow,
 )
 from void.models import suite
+from void.models.adding import Adder, look
 from void.models.choice import load_choices, save_choice
+from void.models.collection import weights_of
+from void.models.conductor import CLEARLY_BETTER, Conductor
+from void.models.facts import Facts
 from void.models.fetch import Fetcher, FetchError
-from void.models.pc import country
+from void.models.fetch import store as model_store
+from void.models.learned import Measured
+from void.models.optimise import OptimiseError, Optimiser
+from void.models.pc import country, this_pc
+from void.models.shelf import book, worth
 from void.persistence import agent_repo, memory_repo, project_repo, repo, speech_repo, tool_repo
 from void.persistence.db import make_engine, make_sessionmaker
 from void.personal import habits
 from void.personal.profile import address, learn_address
 from void.pictures.catalog import PictureModel
+from void.pictures.engine import EngineError
 from void.pictures.library import LibraryError
 from void.pictures.studio import Studio
 from void.projects import ProjectPlanError, next_weekly_run, validate_dag
@@ -107,6 +117,7 @@ from void.security.paths import PathPolicyError, resolve_in_workspace
 from void.security.policy import Action, PolicyBroker, Principal
 from void.settings import RuntimeKind, Settings
 from void.tools.sandbox import SandboxRunner
+from void.voice import spotter
 
 log = logging.getLogger("void.api")
 
@@ -587,13 +598,87 @@ class FetchOut(BaseModel):
     finished: bool
 
 
+class TunedOut(BaseModel):
+    """What "Optimise" found out about a model on this PC."""
+
+    at: str
+    load_s: float
+    writes: float
+    """Tokens a second. 0 for a model that does not write."""
+    marks: dict[str, float]
+    """Kind of work to 0 (cannot) to 1 (all right)."""
+
+
+class ModelItemOut(BaseModel):
+    id: str
+    kind: Literal["talk", "picture", "video", "hearing", "voice", "voiceprint", "search"]
+    group: str
+    name: str
+    path: str
+    size: int
+    used_for: list[str]
+    can: list[str]
+    fits: Literal["card", "shared", "no", ""]
+    slow: bool
+    licence: str
+    tuned: TunedOut | None
+    optimise: bool
+
+
+class OptimiseOut(BaseModel):
+    models: list[str]
+    now: str
+    step: str
+    done: int
+    total: int
+    error: str
+    finished: bool
+    results: dict[str, str]
+
+
+class AddingOut(BaseModel):
+    what: str
+    done: int
+    total: int
+    error: str
+    finished: bool
+    note: str
+
+
 class SuiteOut(BaseModel):
     pc: PcOut
     reachable: bool
     """Ollama answers."""
+    items: list[ModelItemOut]
+    """Every model on this PC, whatever it does."""
     roles: list[RoleOut]
     shelf: list[ShelfOut]
     work: FetchOut | None
+    optimise: OptimiseOut | None
+    adding: AddingOut | None
+
+
+class ModelPathIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=2, max_length=1_000)
+
+
+class LookOut(BaseModel):
+    """What a file or folder turned out to be, before anything is done with it."""
+
+    kind: Literal["language", "store", "pictures", "hearing", "voice", "voiceprint", "unknown"]
+    title: str
+    detail: str
+    name: str
+    size: int
+    others: list[str]
+    """More models in the same folder."""
+
+
+class OptimiseIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    models: list[str] = Field(default_factory=list, max_length=60)
+    """Empty: all that are here."""
 
 
 class ChooseIn(BaseModel):
@@ -621,12 +706,25 @@ class ModelWarmOut(BaseModel):
     warming: bool
 
 
+class ComingOut(BaseModel):
+    """A stronger model on its way from the drive."""
+
+    name: str
+    work: str
+    seconds: int
+    percent: int
+    ready: bool
+
+
 class ReadyOut(BaseModel):
     ready: bool
     chat: bool
     speech: bool
     warming: list[str] = Field(default_factory=list)
     detail: str = ""
+    stand_in: str = ""
+    """Who answers until the usual model is here. Empty when nobody has to."""
+    coming: ComingOut | None = None
 
 
 class OverviewOut(BaseModel):
@@ -669,6 +767,9 @@ class AppState:
     dialogue: Dialogue
     pictures: Studio
     fetcher: Fetcher
+    adder: Adder
+    optimiser: Optimiser
+    conductor: Conductor | None = None
     ops: ChatOps | None = None
     learner: Learner | None = None
     usual_model: str = ""
@@ -760,6 +861,16 @@ def create_app(
             default_model=settings.default_model,
             workspace_dir=settings.workspace_dir,
         )
+        conductor: Conductor | None = None
+        if isinstance(rt, AssistantRuntime):
+            conductor = rt.conductor = Conductor(
+                rt,
+                this_pc,
+                lambda name: weights_of(model_store(), name),
+                busy=lambda: _at_work(state),
+                resting=lambda: state.companion.low_power,
+                drive_needed=lambda: not voice.speech_ready() or state.pictures.painting,
+            )
         state = AppState(
             settings=settings,
             token=api_token,
@@ -793,8 +904,21 @@ def create_app(
             dialogue=Dialogue(sm, writer, projects),
             pictures=pictures,
             fetcher=Fetcher(settings.ollama_base_url, lambda: fetched()),
+            adder=Adder(settings.ollama_base_url, model_store, lambda: fetched()),
+            optimiser=Optimiser(
+                settings.ollama_base_url,
+                facts=rt.know_all if isinstance(rt, AssistantRuntime) else _no_facts,
+                pc=this_pc,
+                room=rt.clear_gpu if isinstance(rt, AssistantRuntime) else _nothing,
+                near=lambda name: conductor.near(name) if conductor is not None else _nothing(),
+                settle=lambda name: conductor.settle(name) if conductor is not None else _nothing(),
+                busy=lambda: _too_busy(state),
+                done=lambda: _optimised(state),
+                other=lambda name, say: _measure_picture(state, name, say),
+            ),
             usual_model=settings.default_model,
             usual_light=settings.low_power_model,
+            conductor=conductor,
         )
 
         def fetched() -> None:
@@ -855,6 +979,8 @@ def create_app(
                     or state.agents.active
                     or state.companion.low_power
                     or voice.in_use
+                    # Learning would fetch the talking model onto the card in the middle of its way here.
+                    or (conductor is not None and conductor.stand_in)
                 ),
             )
             try:
@@ -886,22 +1012,11 @@ def create_app(
         if preload:
             voice.preload()
 
-            if isinstance(rt, AssistantRuntime):
-                assistant = rt
-
-                async def _boot_warm(model: str) -> None:
-                    try:
-                        await assistant.warm_up(model)
-                        state.ready_models.add(model)
-                    finally:
-                        state.warming_models.discard(model)
-
+            if conductor is not None:
                 # Always boot the default model. Deep loads a second model later, in the background,
                 # and must not hold the loading screen.
-                boot_model = settings.default_model
-                state.warming_models.add(boot_model)
                 state.boot_started_at = time.monotonic()
-                warming = asyncio.create_task(_boot_warm(boot_model))
+                warming = asyncio.create_task(_bring_talker(state, conductor))
         await _fail_orphaned_runs(state)
         await state.agents.fail_orphaned()
         await state.projects.reclaim()
@@ -916,15 +1031,22 @@ def create_app(
         recover: asyncio.Task[None] | None = None
         if isinstance(rt, AssistantRuntime):
             recover = asyncio.create_task(_ollama_recover(state, rt), name="ollama-recover")
+        watch: asyncio.Task[None] | None = None
+        if preload and conductor is not None:
+            watch = asyncio.create_task(conductor.watch(), name="back-to-talking")
         try:
             yield
         finally:
+            if watch is not None:
+                watch.cancel()
             if starter is not None:
                 starter.cancel()
             if recover is not None:
                 recover.cancel()
             if warming is not None:
                 warming.cancel()
+            if conductor is not None:
+                await conductor.stop()
             if learner is not None:
                 await learner.shutdown()
             await state.companion.shutdown()
@@ -933,7 +1055,11 @@ def create_app(
             await state.runs.shutdown()
             await state.voice.shutdown()
             await state.fetcher.cancel()
+            await state.adder.cancel()
+            await state.optimiser.cancel()
             await pictures.shutdown()
+            if isinstance(rt, AssistantRuntime):
+                await rt.leave()
             await rt.aclose()
             if supervisor is not None:
                 await asyncio.to_thread(supervisor.stop)
@@ -1054,6 +1180,26 @@ async def _usable_models(st: AppState) -> set[str]:
     return here or set(st.settings.allowed_local_models)
 
 
+async def _bring_talker(st: AppState, conductor: Conductor) -> None:
+    """Load the talking model, and one that answers sooner when that takes long."""
+    model = st.settings.default_model
+    if model not in await _usable_models(st):
+        return
+    st.warming_models.add(model)
+    try:
+        await conductor.begin(model.removeprefix("ollama/"))
+        st.ready_models.add(model)
+    finally:
+        st.warming_models.discard(model)
+
+
+def _at_work(st: AppState) -> bool:
+    """Something is being answered, said, worked on or measured right now."""
+    return bool(
+        st.runs.active or st.projects.active or st.agents.active or st.voice.in_use or st.optimiser.running
+    )
+
+
 async def _settle_models(st: AppState) -> None:
     """Who talks on this PC: the owner's pick, the usual model, or the best one that is here. Also for busy times."""
     rt = st.runtime
@@ -1061,12 +1207,25 @@ async def _settle_models(st: AppState) -> None:
         return
     here = await rt.installed_ids()
     picked = await asyncio.to_thread(load_choices)
+    measured = await rt.measured()
+
+    def shown(role: str, model: str) -> float:
+        """What "Optimise" says about this model at this work. 0 when it was not tried."""
+        found = measured.get(model.removeprefix("ollama/"))
+        return (worth(role, found) if found else None) or 0.0
 
     async def settled(role: str, usual: str) -> str:
         mine = f"ollama/{picked.get(role, '')}"
         if mine in here:
             return mine
-        return usual if usual in here or not here else await rt.model_for(role)
+        if usual not in here and here:
+            return await rt.model_for(role)
+        # Another one takes over only when both were tried here, and it did clearly better.
+        if was := shown(role, usual):
+            other = await rt.model_for(role)
+            if shown(role, other) - was >= CLEARLY_BETTER:
+                return other
+        return usual
 
     st.settings.default_model = chat = await settled("chat", st.usual_model or st.settings.default_model)
     st.settings.low_power_model = await settled("light", st.usual_light or st.settings.low_power_model)
@@ -1075,9 +1234,84 @@ async def _settle_models(st: AppState) -> None:
         st.ops.default_model = chat
     if st.learner is not None:
         st.learner.model = chat
-    if chat in here:
-        order = json.dumps(await rt.load_order(chat))
+    if chat in here and st.conductor is not None:
+        name = chat.removeprefix("ollama/")
+        st.conductor.talker = name
+        first = await st.conductor.first_to_load(name)
+        order = json.dumps(await rt.load_order(first) | {"then": name})
         await asyncio.to_thread(_keep_warm_order, st.settings.data_dir / WARM_ORDER, order)
+
+
+async def _no_facts() -> dict[str, Facts | None]:
+    return {}
+
+
+async def _nothing() -> None:
+    return None
+
+
+def _place(typed: str) -> Path:
+    """A path as people paste it: in quotation marks, or with %USERPROFILE% in it. Only on this PC's own drives."""
+    path = Path(os.path.expandvars(typed.strip().strip('"').strip()))
+    if not path.is_absolute() or path.drive.startswith("\\\\"):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Name the whole path on this PC, such as D:\\Models\\model.gguf",
+        )
+    return path
+
+
+def _called(model: str) -> str:
+    listed = book(model)
+    return listed.name if listed else model
+
+
+def _coming(conductor: Conductor | None) -> ComingOut | None:
+    now = conductor.news if conductor is not None else None
+    if now is None:
+        return None
+    return ComingOut(
+        name=_called(now.model),
+        work=now.work,
+        seconds=round(now.left_s),
+        percent=round(100 * now.done / now.total) if now.total else 0,
+        ready=bool(now.ready_at),
+    )
+
+
+def _too_busy(st: AppState) -> str:
+    """Why models cannot be measured now, in words for the owner. Empty when they can."""
+    if st.companion.low_power:
+        return "Another program needs the graphics card now. Try again when it is closed."
+    if st.runs.active or st.agents.active:
+        return "V.O.I.D. is still working on something. Try again when it is done."
+    if st.voice.in_use:
+        return "You are talking with V.O.I.D. Try again after that."
+    return ""
+
+
+async def _measure_picture(st: AppState, name: str, say: Callable[[str], None]) -> Measured:
+    model = st.pictures.model(name)
+    if model is None:
+        raise OptimiseError("This model cannot be measured.")
+    if isinstance(st.runtime, AssistantRuntime):
+        await st.runtime.clear_gpu()
+    try:
+        return await st.pictures.measure(model, say)
+    except EngineError as e:
+        raise OptimiseError(str(e)) from e
+
+
+async def _optimised(st: AppState) -> None:
+    """New marks can change who does what. The talking model then comes back onto the graphics card."""
+    await _settle_models(st)
+    rt = st.runtime
+    if isinstance(rt, AssistantRuntime):
+        back = st.conductor.begin if st.conductor is not None else rt.back_to_chat
+        name = st.settings.default_model.removeprefix("ollama/")
+        task = asyncio.create_task(back(name), name="back-to-talking")
+        st.warm_tasks.add(task)
+        task.add_done_callback(st.warm_tasks.discard)
 
 
 def _keep_warm_order(path: Path, order: str) -> None:
@@ -1375,6 +1609,8 @@ def _routes(app: FastAPI) -> None:
         deep = bool(body.deep) or (research is not None and research != model)
         if deep and research is None:
             research = model
+        # An answer comes before measuring.
+        await st.optimiser.cancel("Stopped, because you asked me something. What was finished is kept.")
         try:
             run, conv = await st.runs.submit(
                 conv,
@@ -3585,9 +3821,19 @@ def _routes(app: FastAPI) -> None:
         facts = await rt.know_all() if isinstance(rt, AssistantRuntime) else {}
         reachable = (await rt.health()).status != "down"
         studio = await asyncio.to_thread(st.pictures.status)
-        made = await asyncio.to_thread(suite.overview, facts if reachable else {}, studio["models"])
-        work = asdict(st.fetcher.work) if st.fetcher.work else None
-        return SuiteOut.model_validate({**made, "reachable": reachable, "work": work})
+        hears = {
+            st.settings.asr_model: "Hearing what you say",
+            st.settings.asr_low_power_model: "Hearing while a game needs the card",
+            spotter.MODEL: "Noticing that you speak",
+        }
+        made = await asyncio.to_thread(suite.overview, facts if reachable else {}, studio["models"], hears)
+        long_work = {
+            "work": st.fetcher.work,
+            "adding": st.adder.work,
+            "optimise": st.optimiser.work,
+        }
+        told = {name: asdict(work) if work else None for name, work in long_work.items()}
+        return SuiteOut.model_validate({**made, **told, "reachable": reachable})
 
     @app.get("/v1/models/suite", response_model=SuiteOut)
     async def model_suite(
@@ -3633,6 +3879,66 @@ def _routes(app: FastAPI) -> None:
     ) -> SuiteOut:
         st = _state(request)
         await st.fetcher.cancel()
+        return await _suite(st)
+
+    @app.post("/v1/models/look", response_model=LookOut)
+    async def look_at_model(
+        body: ModelPathIn, _: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))]
+    ) -> LookOut:
+        """What kind of model lies at a place on this PC. Nothing is changed."""
+        found = await asyncio.to_thread(look, _place(body.path))
+        return LookOut(
+            kind=found.kind,
+            title=found.title,
+            detail=found.detail,
+            name=found.name,
+            size=found.size,
+            others=[str(p) for p in found.others],
+        )
+
+    @app.post("/v1/models/add", response_model=SuiteOut)
+    async def add_model(
+        request: Request,
+        body: ModelPathIn,
+        p: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))],
+    ) -> SuiteOut:
+        st = _state(request)
+        found = await asyncio.to_thread(look, _place(body.path))
+        try:
+            st.adder.start(found)
+        except FetchError as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        what = f"adding {found.title}"
+        await _audit(st, p.id, Action.SETTINGS_WRITE, "models", PolicyDecisionKind.ALLOW, "ok", what)
+        return await _suite(st)
+
+    @app.post("/v1/models/optimise", response_model=SuiteOut)
+    async def optimise_models(
+        request: Request,
+        body: OptimiseIn,
+        p: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))],
+    ) -> SuiteOut:
+        """Find out how fast and how good models are on this PC, and keep what suits each best."""
+        st = _state(request)
+        able = [i.id for i in (await _suite(st)).items if i.optimise]
+        if unknown := [m for m in body.models if m not in able]:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"cannot optimise {unknown[0]}")
+        try:
+            st.optimiser.start(body.models or able)
+        except OptimiseError as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        what = f"optimising {len(body.models or able)} models"
+        await _audit(st, p.id, Action.SETTINGS_WRITE, "models", PolicyDecisionKind.ALLOW, "ok", what)
+        return await _suite(st)
+
+    @app.post("/v1/models/stop", response_model=SuiteOut)
+    async def stop_model_work(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))]
+    ) -> SuiteOut:
+        """Stop adding or optimising. What was finished stays."""
+        st = _state(request)
+        await st.adder.cancel()
+        await st.optimiser.cancel()
         return await _suite(st)
 
     @app.get("/v1/models", response_model=ModelCatalogOut)
@@ -3709,8 +4015,11 @@ def _routes(app: FastAPI) -> None:
         # Default model holds the loading screen briefly. Speech/Deep warm in the background.
         # After 20s, open anyway so a slow disk or Ollama update cannot trap the owner.
         gate = st.settings.default_model
-        blocking = gate in st.warming_models and gate not in st.ready_models
-        warming_ids = {m.removeprefix("ollama/") for m in st.warming_models}
+        conductor = st.conductor
+        standing_in = conductor is not None and conductor.answering
+        blocking = gate in st.warming_models and gate not in st.ready_models and not standing_in
+        # What comes while somebody else answers holds nothing up.
+        warming_ids = set() if standing_in else {m.removeprefix("ollama/") for m in st.warming_models}
         rt = st.runtime
         if isinstance(rt, AssistantRuntime):
             warming_ids |= {m.removeprefix("ollama/") for m in rt.loading_models}
@@ -3733,7 +4042,15 @@ def _routes(app: FastAPI) -> None:
             detail = f"Loading {shown}"
         else:
             detail = "Loading models"
-        return ReadyOut(ready=ready, chat=chat, speech=speech, warming=warming, detail=detail)
+        return ReadyOut(
+            ready=ready,
+            chat=chat,
+            speech=speech,
+            warming=warming,
+            detail=detail,
+            stand_in=_called(conductor.stand_in) if conductor is not None and standing_in else "",
+            coming=_coming(conductor),
+        )
 
     @app.websocket("/v1/events")
     async def events_ws(websocket: WebSocket, since: Annotated[int, Query(ge=0)] = 0) -> None:
@@ -3835,17 +4152,8 @@ async def _ollama_recover(st: AppState, rt: AssistantRuntime) -> None:
                 rt.look_again()
                 await _settle_models(st)
                 model = st.settings.default_model
-                if model not in st.warming_models and model not in st.ready_models:
-                    st.warming_models.add(model)
-
-                    async def _rewarm(m: str = model) -> None:
-                        try:
-                            await rt.warm_up(m)
-                            st.ready_models.add(m)
-                        finally:
-                            st.warming_models.discard(m)
-
-                    task = asyncio.create_task(_rewarm(), name=f"recover-{model}")
+                if st.conductor is not None and not {model} & (st.warming_models | st.ready_models):
+                    task = asyncio.create_task(_bring_talker(st, st.conductor), name=f"recover-{model}")
                     st.warm_tasks.add(task)
                     task.add_done_callback(st.warm_tasks.discard)
         except asyncio.CancelledError:

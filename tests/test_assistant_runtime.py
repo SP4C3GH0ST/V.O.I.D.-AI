@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ import httpx
 import pytest
 
 from void.control import access, app_search, desktop, documents, search
+from void.models.facts import Facts
 from void.personal import habits
 from void.runtime import toolbox
 from void.runtime.assistant import HARD_MAX_STEPS, AssistantRuntime, _unfinished, trim_history, with_time
@@ -26,6 +28,7 @@ from void.runtime.base import (
 )
 
 MODEL = "ollama/qwen3:8b"
+FORM = {"type": "object", "properties": {"gate": {"type": "string"}}, "required": ["gate"]}
 NOTE = {"function": {"name": "create_note", "arguments": {"filename": "n", "text": "hi"}}}
 
 
@@ -459,3 +462,47 @@ async def test_remember_that_is_kept_at_once_without_a_round_of_tools(tmp_path: 
         allowed_tools=[],
     )
     assert len(ops.kept) == 2
+
+
+async def test_a_model_that_misses_the_form_is_told_about_it_in_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Some models without a thinking mode "think" instead of filling in a form, until the question describes it."""
+    asked: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/api/chat":
+            return httpx.Response(200, json={"models": []})
+        body = json.loads(request.content)
+        assert body["format"] == FORM
+        asked.append(body["messages"][-1]["content"])
+        if "JSON schema" in asked[-1]:
+            return _reply('{"gate": "B7"}')
+        line = {"message": {"role": "assistant", "content": "", "thinking": "Let me see"}, "done": False}
+        return httpx.Response(200, text="\n".join([json.dumps(line)] * 3))
+
+    async def history(_ref: str) -> list[dict[str, Any]]:
+        return []
+
+    async def facts(_model: str) -> Facts | None:
+        return known
+
+    form = httpx.MockTransport(handle)
+    rt = AssistantRuntime("http://127.0.0.1:1", (MODEL,), tmp_path, history, transport=form)
+    known = Facts("qwen3:8b", 5_000_000_000, abilities=frozenset({"completion", "tools"}), known=True)
+    monkeypatch.setattr(rt, "facts_of", facts)
+    try:
+        assert await rt.fill(MODEL, "Which gate?", FORM) == '{"gate": "B7"}'
+        assert [("JSON schema" in a, a.startswith("Which gate?")) for a in asked] == [
+            (False, True),
+            (True, True),
+        ]
+        # From then on it is told at once.
+        assert await rt.fill(MODEL, "Which gate?", FORM) == '{"gate": "B7"}' and len(asked) == 3
+        # A model that does think is left alone: its thoughts come before the form.
+        known = replace(known, name="thinker", abilities=frozenset({"completion", "thinking"}))
+        rt._told_in_words.clear()
+        assert await rt.fill(MODEL, "Which gate?", FORM) == ""
+        assert len(asked) == 4 and "JSON schema" not in asked[-1]
+    finally:
+        await rt.aclose()

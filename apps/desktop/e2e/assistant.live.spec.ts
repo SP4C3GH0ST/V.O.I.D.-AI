@@ -10,6 +10,8 @@ const api = new TestApi(8777, "assistant");
 let desktop: Desktop;
 
 test.beforeAll(async () => {
+  // From a hard drive the model alone takes minutes.
+  test.setTimeout(10 * 60_000);
   await api.start();
   await api.warmed();
   desktop = await launchDesktop(api);

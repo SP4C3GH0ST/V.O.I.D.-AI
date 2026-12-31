@@ -43,6 +43,14 @@ export function modelName(value: unknown): string {
   return value.trim();
 }
 
+/** Where a model lies: a full path on a drive of this PC. The API checks what is there. */
+export function modelPlace(value: unknown): string {
+  if (typeof value !== "string" || value.length > 400) throw new InvalidInput("path invalid");
+  const place = value.trim().replace(/^"(.*)"$/, "$1").trim();
+  if (!/^[A-Za-z]:[\\/]/.test(place)) throw new InvalidInput("Give the full path, like E:\\models\\name.gguf");
+  return place;
+}
+
 function record(value: unknown, name: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new InvalidInput(`${name} invalid`);
   return value as Record<string, unknown>;

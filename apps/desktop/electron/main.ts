@@ -20,7 +20,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { ApiClient, CODE_EDIT_TIMEOUT_MS, EventStream, VOICE_SETUP_TIMEOUT_MS, VOICE_TURN_TIMEOUT_MS } from "./api";
 import { CHANNELS, RECENT_EVENTS, type BridgeResult, type ConnectionState, type FilePreviewOut } from "./bridge";
-import type { FileRenderOut } from "@void/contracts";
+import type { FileRenderOut, SuiteOut } from "@void/contracts";
 import { CodeFolders } from "./code";
 import { applyStaticIcon } from "./icon";
 import { shells, Terminals } from "./terminal";
@@ -32,6 +32,7 @@ import {
   codeEdit,
   editKey,
   folderChoice,
+  modelPlace,
   conversationPatch,
   copyText,
   frameReport,
@@ -355,6 +356,33 @@ function registerIpc(client: ApiClient): void {
   );
   handle(CHANNELS.modelFetch, (model) => client.request("POST", "/v1/models/fetch", { model: modelName(model) }));
   handle(CHANNELS.modelCancel, () => client.request("POST", "/v1/models/cancel"));
+  handle(CHANNELS.modelLook, (place) => client.request("POST", "/v1/models/look", { path: modelPlace(place) }));
+  handle(CHANNELS.modelAdd, (place) => client.request("POST", "/v1/models/add", { path: modelPlace(place) }));
+  handle(CHANNELS.modelOptimise, (models) => {
+    if (!Array.isArray(models) || models.length > 60) throw new Error("invalid list of models");
+    return client.request("POST", "/v1/models/optimise", { models: models.map(modelName) });
+  });
+  handle(CHANNELS.modelStop, () => client.request("POST", "/v1/models/stop"));
+  handle(CHANNELS.modelPick, async () => {
+    const options = {
+      title: "Choose a model file",
+      properties: ["openFile"] as Array<"openFile">,
+      filters: [
+        { name: "Models", extensions: ["gguf", "safetensors", "onnx", "bin"] },
+        { name: "All files", extensions: ["*"] },
+      ],
+    };
+    const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    return { ok: true, value: picked.canceled ? null : (picked.filePaths[0] ?? null) };
+  });
+  handle(CHANNELS.modelShow, async (place) => {
+    // Only what is in the list: the page cannot have any other place shown.
+    const has = await client.request<SuiteOut>("GET", "/v1/models/suite");
+    if (!has.ok) return has;
+    if (!has.value.items.some((i) => i.path === place)) return { ok: false, error: "That model is not in the list any more." };
+    shell.showItemInFolder(String(place));
+    return { ok: true, value: null };
+  });
   handle(CHANNELS.filePick, async () => {
     const options = {
       title: "Open file",

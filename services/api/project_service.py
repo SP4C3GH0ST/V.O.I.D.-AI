@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.api.events import EventWriter
+from void.awake import awake_for
 from void.control.documents import new_file
 from void.domain.models import (
     EffectStatus,
@@ -373,6 +374,7 @@ class ProjectService:
             return
         task = asyncio.create_task(self._execute(run_id, principal_id), name=f"project-run-{run_id}")
         self._tasks[run_id] = task
+        awake_for(task, "a project is running")
         task.add_done_callback(lambda _: self._tasks.pop(run_id, None))
 
     async def _keep_lease(self, run_id: UUID, work: asyncio.Task[None]) -> None:

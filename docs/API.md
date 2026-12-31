@@ -74,9 +74,13 @@ Every route except `/healthz` needs `Authorization: Bearer <per-launch token>` a
 | `POST /v1/notices/clear` | Empty the list behind the bell | The notifications in Windows stay |
 | `GET /v1/overview` | Counts for the status bar | |
 | `GET /v1/greeting` | A short opening line for a new chat | No model |
-| `GET /v1/ready`, `POST /v1/models/warm` | Whether the models are loaded; load one | |
+| `GET /v1/ready`, `POST /v1/models/warm` | Whether the models are loaded, who stands in, and which stronger model is on its way; load one | |
 | `GET` / `PUT /v1/personal/models`, `POST /v1/personal/models/search` | Where each kind of model lies on this PC | |
-| `GET /v1/models/suite` | This PC, which model does which work, the open models worth having with their licence, and a fetch in progress | Reads this PC and Ollama only |
+| `GET /v1/models/suite` | This PC, every model on it with its path and what it can do, which one does which work, the open models worth having with their licence, and work in progress | Reads this PC and Ollama only |
+| `POST /v1/models/look` | What kind of model lies at a path `{"path"}` | Owner only; whole paths on this PC's own drives; reads names and the first bytes of files, changes nothing |
+| `POST /v1/models/add` | Use the model at that path | Owner only, audited; one at a time (409); nothing is moved or deleted |
+| `POST /v1/models/optimise` | Try models out on this PC `{"models"}`, all when empty | Owner only, audited; installed models only; refused while V.O.I.D. works, stops when a message comes |
+| `POST /v1/models/stop` | Stop adding or optimising | What was finished is kept |
 | `POST /v1/models/choose` | Pick a model for one kind of work `{"role","model"}`; an empty model leaves it to V.O.I.D. | Owner only, audited; only installed models |
 | `POST /v1/models/fetch` \| `cancel` | Fetch an open model by name through Ollama, or stop | Owner only, audited; one at a time (409); the name and the room on the drive are checked first |
 | `GET /v1/pictures` | Picture and video models and the engine: what is there, what is missing, where it could live, work in progress | Reads the disk only |
