@@ -14,7 +14,12 @@ _MARKERS = {
     "kokoro": ("kokoro-v1.0.onnx", "voices-v1.0.bin"),
     "speaker": ("speaker.onnx", "embedding.onnx", "model.onnx"),
     "ollama": ("blobs", "manifests"),
-    "image": ("model.safetensors", "model.onnx", "diffusion_pytorch_model.safetensors"),
+    "image": (
+        "diffusion_models",
+        "text_encoders",
+        "model.safetensors",
+        "diffusion_pytorch_model.safetensors",
+    ),
 }
 
 
@@ -144,7 +149,7 @@ def status() -> dict[str, Any]:
             "Point each model type at the folder that holds its files. "
             "Ollama is the chat-model store. Whisper is speech recognition. "
             "Kokoro is speech output. Speaker is the voiceprint. "
-            "Image is reserved for a later image model. "
+            "Image is the model that paints pictures. "
             "Use Browse to pick a folder from File Explorer, or Search to look on this PC."
         ),
         "folders": rows,
@@ -158,5 +163,5 @@ def _hint(kind: str) -> str:
         "whisper": "The folder that contains the Whisper speech model directories.",
         "kokoro": "The folder that contains kokoro-v1.0.onnx and voices-v1.0.bin.",
         "speaker": "The folder that contains the speaker voiceprint model.",
-        "image": "Optional. Leave empty until an image model is installed.",
+        "image": "The folder that contains the picture model, with diffusion_models, text_encoders and vae in it.",
     }.get(kind, "Choose the folder that holds these model files.")

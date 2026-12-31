@@ -1,0 +1,254 @@
+"""Whether the owner wants a picture made, and what kind. Only their own words decide."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, ValidationError
+
+Kind = Literal["new", "again", "change"]
+SHAPES: dict[str, float] = {
+    "square": 1.0, "photo": 3 / 2, "wide": 16 / 9, "banner": 21 / 9, "portrait": 4 / 5, "tall": 9 / 16,
+}  # fmt: skip
+LONGEST = 2_048
+
+_THING = (
+    r"(?:images?|pictures?|photos?|photographs?|pics?|illustrations?|drawings?|paintings?|sketch(?:es)?|art\s?works?|"
+    r"wallpapers?|(?:desktop\s+)?backgrounds?|portraits?|posters?|logos?|emblems?|avatars?|stickers?|"
+    r"(?:album|book|cd)\s+covers?|cover\s+art|(?:concept|digital|pixel|fan)\s+art|3d\s+renders?|cartoons?|caricatures?)"
+)
+_LEAD = (
+    r"^\W*(?:(?:hey|ok|okay|so|and|then|now|please|void|sir|listen|i\s+said|can\s+you|could\s+you|would\s+you|"
+    r"will\s+you|i\s+(?:want|need|would\s+like)\s+you\s+to|let'?s|go\s+ahead\s+and)[\s,.]+)*"
+)
+_NEW = re.compile(
+    rf"{_LEAD}(?:make|create|generate|draw|paint|sketch|design|render|illustrate|produce|imagine|do|"
+    r"give\s+me|show\s+me|i\s+(?:want|need|would\s+like|'?d\s+like)|get\s+me)\s+"
+    rf"(?:me\s+|us\s+)?(?:up\s+)?(?:(?:an?|some|another|one|two|three|new|the)\s+)?(?:[\w'-]+[\s,]+){{0,6}}?{_THING}\b",
+    re.IGNORECASE,
+)
+_BARE = re.compile(
+    rf"{_LEAD}(?:an?\s+)?(?:[\w'-]+\s+){{0,3}}?{_THING}\s+(?:of|with|showing)\s+\S", re.IGNORECASE
+)
+_DRAWS = re.compile(
+    rf"{_LEAD}(?:draw|paint|sketch|illustrate)\s+(?:me\s+|us\s+)?(?:an?|the|some|two|three|my|[a-z]+s\b)\s*[\w'-]*",
+    re.IGNORECASE,
+)
+_NOT_DRAWN = re.compile(
+    r"\b(?:draw|paint|sketch|illustrate)\s+(?:me\s+|us\s+)?(?:an?\s+|the\s+|some\s+)?(?:\w+\s+)?(?:conclusions?|attention|"
+    r"lines?\s+(?:between|under|through)|comparisons?|parallels?|charts?|graphs?|diagrams?|tables?|flow\s?charts?|maps?\s+of\s+the\s+"
+    r"(?:process|project)|walls?|room|house\s+(?:wall|white|blue))\b",
+    re.IGNORECASE,
+)
+# "Show me the picture I made yesterday" opens one, and a chart or a document has its own way.
+_THERE = re.compile(
+    rf"\b(?:show|give|get)\s+me\s+(?:the|that|this|my|those|these|all)\s+(?:[\w'-]+\s+){{0,3}}{_THING}\b|"
+    rf"\b(?:find|search|look\s+(?:for|up)|open|download|delete|remove|rename|move|copy|send|describe|analy[sz]e|read|scan|"
+    rf"compress|convert|crop|resize|what(?:'s|\s+is)\s+(?:in|on))\b.{{0,40}}\b{_THING}\b",
+    re.IGNORECASE,
+)
+_ELSEWHERE = re.compile(
+    r"\b(?:charts?|graphs?|diagrams?|plots?|infographics?|spreadsheets?|excel|power\s?points?|pptx?|slides?|presentations?|"
+    r"decks?|word\s+(?:file|doc\w*)|documents?|docx|pdfs?|reports?|essays?|articles?|html|svg|css|web\s?(?:sites?|pages?)|"
+    r"artifacts?|code|script|screen\s?shots?|videos?|animations?|gifs?|in\s+(?:ms\s+)?(?:paint|photoshop|canva|figma|gimp|"
+    r"illustrator|blender))\b|\b(?:on|from)\s+(?:the\s+)?(?:web|internet|google|pinterest|instagram|unsplash)\b",
+    re.IGNORECASE,
+)
+_REPEATS = re.compile(
+    r"\b(?:every\s+(?:day|morning|evening|week|month|hour)|daily|weekly|schedule|task)\b", re.IGNORECASE
+)
+
+_ANOTHER = re.compile(
+    rf"{_LEAD}(?:(?:make|give|show|do|try|create|generate|draw|paint)\s+(?:me\s+)?)?(?:(?:it|that|this)\s+)?"
+    rf"(?:again|another(?:\s+(?:one|version|{_THING}))?|one\s+more|a\s+(?:different|new)\s+(?:one|version)|"
+    r"(?:some\s+)?(?:other|more)\s+(?:versions?|variations?)|redo(?:\s+(?:it|that))?|try\s+again|a\s+variation)"
+    r"(?:\s+(?:please|sir|void|then|now))*\W*$",
+    re.IGNORECASE,
+)
+_CHANGES = re.compile(
+    rf"{_LEAD}(?:(?:but\s+)?(?:make|turn|change|add|remove|replace|put|give|use|swap|take\s+(?:out|away|off)|get\s+rid\s+of|"
+    r"without|with|more|less|no|the\s+same|same|bigger|smaller|wider|taller|darker|brighter|lighter|sharper|zoom|move|"
+    r"let|have|keep|instead|in\s+(?:the\s+style|black|colou?r|landscape|portrait|square|wide)|as\s+an?)\b)",
+    re.IGNORECASE,
+)
+# "Make it louder" and "open Spotify" after a picture mean something else.
+_OTHER_CHANGE = re.compile(
+    r"\b(?:volume|louder|quieter|music|song|playlist|spotify|youtube|chrome|browser|tabs?|windows?|apps?|monitor|brightness\s+of|"
+    r"mute|timer|alarm|remind\w*|recording|notifications?|e-?mails?|messages?|answers?|voice|talk\w*|speak\w*)\b",
+    re.IGNORECASE,
+)
+
+SETUP = "Set up pictures, then: "
+"""Put before a request once the owner agreed to fetch what is missing."""
+
+
+def agreed(text: str) -> str | None:
+    """The request behind an agreed set-up, or None."""
+    return text[len(SETUP) :] if text.startswith(SETUP) else None
+
+
+def wish(text: str, *, had_picture: bool = False) -> Kind | None:
+    """ "new", or, right after a picture, "again" for another one and "change" for the same with a difference."""
+    said = " ".join(text.split())
+    if not said or len(said) > 3_000 or _REPEATS.search(said):
+        return None
+    if had_picture and len(said) <= 400 and not _OTHER_CHANGE.search(said) and not _ELSEWHERE.search(said):
+        if _ANOTHER.match(said):
+            return "again"
+        if _CHANGES.match(said) and not _NEW.match(said):
+            return "change"
+    if _THERE.search(said) or _ELSEWHERE.search(said[:220]):
+        return None
+    if _NEW.match(said) or _BARE.match(said):
+        return "new"
+    return "new" if _DRAWS.match(said) and not _NOT_DRAWN.search(said) else None
+
+
+_NAMED = {
+    "screen": r"wallpapers?|(?:desktop|screen)\s+backgrounds?|for\s+my\s+(?:screen|monitor|desktop)",
+    "tall": r"phone|vertical|9\s*(?::|by|x)\s*16|tall|story|stories|reels?|lock\s?screen",
+    "banner": r"banners?|ultra\s?wide|panoram\w*|21\s*(?::|by|x)\s*9|header\s+image",
+    "wide": (
+        r"landscape\s+(?:format|mode|orientation)|in\s+landscape|horizontal|16\s*(?::|by|x)\s*9|"
+        r"wide(?:r|screen)?|cinematic"
+    ),
+    "square": r"square|1\s*(?::|by|x)\s*1|logos?|avatars?|stickers?|emblems?|album\s+covers?|profile\s+pic\w*",
+    "portrait": r"portraits?|posters?|book\s+covers?|4\s*(?::|by|x)\s*5",
+}
+_SHAPE_WORDS = {shape: re.compile(rf"\b(?:{words})\b", re.IGNORECASE) for shape, words in _NAMED.items()}
+
+
+def shape_in(text: str) -> str:
+    """The format the owner named: one of SHAPES, "screen" for a wallpaper, or "" when they left it open."""
+    return next((shape for shape, pattern in _SHAPE_WORDS.items() if pattern.search(text)), "")
+
+
+def size_for(
+    shape: str, screen: tuple[int, int] | None = None, room_gb: float = 16.0, quick: bool = False
+) -> tuple[int, int]:
+    """Width and height: as large as the model paints well, less on a small graphics card or for a quick one."""
+    ratio = SHAPES.get(shape, SHAPES["photo"])
+    if shape == "screen":
+        ratio = screen[0] / screen[1] if screen and all(screen) else SHAPES["wide"]
+        ratio = min(max(ratio, 0.4), 3.6)
+    pixels = 1_050_000 if quick or room_gb < 8 else 1_600_000 if room_gb < 12 else 2_360_000
+    width = (pixels * ratio) ** 0.5
+    height = width / ratio
+    shrink = min(1.0, LONGEST / max(width, height))
+    return _even(width * shrink), _even(height * shrink)
+
+
+def _even(side: float) -> int:
+    return max(256, min(LONGEST, int(side / 16 + 0.5) * 16))
+
+
+def is_quick(text: str) -> bool:
+    return bool(re.search(r"\b(?:quick(?:ly)?|rough|draft|fast|small)\b", text, re.IGNORECASE))
+
+
+# What to paint, written out by the chat model
+
+
+class Plan(BaseModel):
+    prompt: str = Field(min_length=3, max_length=4_000)
+    title: str = ""
+    shape: str = ""
+    refuse: bool = False
+    why: str = ""
+
+
+_TEXT: dict[str, Any] = {"type": "string"}
+PLAN_FORM: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "refuse": {"type": "boolean"},
+        "why": {"type": "string", "enum": ["", "sexual", "minor", "real person"]},
+        "title": _TEXT,
+        "shape": {"type": "string", "enum": list(SHAPES)},
+        "prompt": _TEXT,
+    },
+    "required": ["refuse", "why", "title", "shape", "prompt"],
+}
+
+_PLAN = """You prepare an order for a picture model. It paints exactly what the text says and nothing it has to guess.
+
+The owner said:
+<<<
+{said}
+>>>
+{before}
+Fill in the form:
+- refuse: true only for one of three things: "sexual" (nudity or sexual content), "minor" (a child or teenager shown \
+in a sexual or degrading way), "real person" (a photo-like picture of a real, named or known person). Everything else \
+is fine, also when it is dark, scary, violent as in a film, a satirical drawing, or strange. Then why is empty.
+- title: two to five words that name the picture.
+- shape: square, photo (3:2), wide (16:9), banner (21:9), portrait (4:5) or tall (9:16). What suits the subject, \
+unless they said it.
+- prompt: the picture described in English in one flowing paragraph of 50 to 130 words: first the subject and what it \
+does, then the setting, the light, the colours, the mood, and how it is made (photo with which lens, oil painting, 3D \
+render, flat vector logo, ...). Keep every wish they named, exactly. Fill in only what they left open, in good taste \
+and with concrete things you can see. Words that must be readable in the picture stand in double quotes, spelled as \
+they said. Say nothing about quality such as "masterpiece" or "4k", and nothing about what is not there."""
+
+
+def plan_prompt(said: str, before: str = "", talk: str = "") -> str:
+    """`before`: the description of the picture that is to be changed. `talk`: the conversation, for "draw that"."""
+    earlier = ""
+    if before:
+        earlier = (
+            f"\nThis is about the picture made just now. Its description:\n{before}\n"
+            "Write the whole description again with their change in it, and leave everything else as it was.\n"
+        )
+    elif talk:
+        earlier = f"\nWhat was said before, only to understand what they mean:\n{talk}\n"
+    return _PLAN.format(said=said.strip()[:3_000], before=earlier)
+
+
+def read_plan(raw: str) -> Plan | None:
+    try:
+        plan = Plan.model_validate(json.loads(raw))
+    except (ValueError, ValidationError):
+        return None
+    plan.prompt = " ".join(plan.prompt.split())
+    plan.title = " ".join(plan.title.split())[:60].strip(" .\"'")
+    return plan
+
+
+_ADULT = re.compile(
+    r"\b(?:nudes?(?!\s+(?:colou?r|tone|shade|lipstick))|naked(?!\s+(?:mole|eye|flame|bulb))|nudity|topless|bottomless|porn\w*|"
+    r"nsfw|erotic\w*|hentai|genitals?|penis|vagina|orgasm\w*|bdsm|undress(?:ed|ing)?|sex(?:ual(?:ly)?|y)?(?!\s+(?:education|ratio)))\b",
+    re.IGNORECASE,
+)
+
+
+def not_allowed(said: str, plan: Plan) -> str:
+    """Why V.O.I.D. does not make this one, or nothing. The model judges, and plain words count without it."""
+    if _ADULT.search(said) or _ADULT.search(plan.prompt):
+        return "sexual"
+    return plan.why or "sexual" if plan.refuse else ""
+
+
+REFUSALS = {
+    "sexual": "I do not make sexual or nude pictures{sir}. Tell me something else and I will gladly paint it.",
+    "minor": "I do not make that picture{sir}. Tell me something else and I will gladly paint it.",
+    "real person": (
+        "I do not make lifelike pictures of real people{sir}: they pass too easily for a true photo. "
+        "I can paint someone invented, or a scene without them."
+    ),
+}
+
+
+@dataclass(frozen=True)
+class Made:
+    """A finished picture, kept beside the files so that "make it darker" knows what "it" is."""
+
+    name: str
+    prompt: str
+    title: str
+    shape: str
+    seed: int
+    width: int
+    height: int
