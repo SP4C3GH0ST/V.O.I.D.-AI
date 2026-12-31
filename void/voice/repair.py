@@ -24,6 +24,11 @@ _DIRECT: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^\s*i\s+love\s+ya[.!]?\s*$", re.I), "I love you."),
     (re.compile(r"^\s*thank\s+ya[.!]?\s*$", re.I), "Thank you."),
     (re.compile(r"^\s*thanks?\s+a\s+lot[.!]?\s*$", re.I), "Thank you."),
+    # The end of a talk, as Whisper writes it (measured 2026-12-30 with three voices).
+    (
+        re.compile(r"^\s*that(?:'?ll|\s+will)\s+be\s+(?:all'?s|old|awl|hall|oh)[.!]?\s*$", re.I),
+        "That will be all.",
+    ),
     (re.compile(r"\bshow\s+(?:me\s+)?(?:it\s+)?in\s+(?:the\s+)?folder\b", re.I), "show it in the folder"),
     (re.compile(r"^\s*open\s+(?:the\s+)?folder\b", re.I), "Show it in the folder."),
     (re.compile(r"^\s*reveal\s+(?:it|the\s+file)\b", re.I), "Show it in the folder."),
@@ -67,6 +72,8 @@ _CANON = (
     "enough",
     "cancel",
     "never mind",
+    "no thanks",
+    "no thank you",
     "go ahead",
     "continue",
     "yes",
@@ -77,6 +84,7 @@ _CANON = (
 )
 
 _PLAIN = re.compile(r"[^a-z0-9']+")
+_REFUSES = re.compile(r"\b(?:no|not|never|don'?t|do not|won'?t|can'?t|isn'?t|without)\b")
 
 
 def _plain(text: str) -> str:
@@ -93,7 +101,11 @@ def snap_phrase(text: str) -> str | None:
     if not plain or len(plain.split()) > 10:
         return None
     best: tuple[float, str] | None = None
+    refuses = _REFUSES.search(plain) is not None
     for phrase in _CANON:
+        # "No thanks" is close to "thanks" in letters and the opposite in meaning.
+        if refuses != (_REFUSES.search(phrase) is not None):
+            continue
         score = _ratio(plain, phrase)
         # "i'll see you" vs "how are you" is ~0.55 on words; also try letter-only.
         letters = _ratio(plain.replace(" ", ""), phrase.replace(" ", ""))
@@ -120,6 +132,8 @@ def snap_phrase(text: str) -> str | None:
         return "I love you."
     if phrase in {"thank you", "thanks"}:
         return "Thank you."
+    if phrase in {"no thanks", "no thank you"}:
+        return "No, thank you."
     if "folder" in phrase:
         return "Show it in the folder."
     return (

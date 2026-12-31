@@ -89,7 +89,7 @@ export function Approvals({ state }: { state: VoidState }) {
                   <td>
                     <span className={`run-chip ${a.status === "approved" ? "running" : ""}`}>{a.status}</span>
                   </td>
-                  <td>{new Date(a.expires_at).toLocaleTimeString()}</td>
+                  <td className="when">{new Date(a.expires_at).toLocaleTimeString()}</td>
                   <td>
                     {a.status === "pending" && a.id && (
                       <span className="row-actions">

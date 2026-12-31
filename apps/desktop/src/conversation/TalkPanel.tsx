@@ -23,13 +23,18 @@ interface Props {
   duplex?: boolean;
   said: string;
   reply: string;
+  /** The opening words, while they are spoken; the microphone opens after them. */
+  greeting?: string | null;
   onStart: () => void;
   onInterrupt: () => void;
   onEnd: () => void;
 }
 
 /** One-to-one voice conversation over the 3D view — cyberpunk captions + controls. */
-export function TalkPanel({ phase, blocked, said, reply, onStart, onInterrupt, onEnd }: Props) {
+export function TalkPanel({ phase, blocked, said: heard, reply: answer, greeting = null, onStart, onInterrupt, onEnd }: Props) {
+  // A new conversation does not open with the last lines of an older chat.
+  const said = greeting ? "" : heard;
+  const reply = greeting ?? answer;
   if (phase === "off") {
     return (
       <div className="talk-panel">
@@ -63,7 +68,7 @@ export function TalkPanel({ phase, blocked, said, reply, onStart, onInterrupt, o
         </span>
         <div className="talk-text" role="status">
           <strong>{TEXT[phase].title}</strong>
-          <span className="muted">{TEXT[phase].hint}</span>
+          <span className="muted">{greeting && phase === "speaking" ? "One moment, then speak freely." : TEXT[phase].hint}</span>
         </div>
         {phase !== "listening" && (
           <button type="button" className="ghost small" onClick={onInterrupt}>

@@ -13,11 +13,11 @@ from void.voice.asr import (
     wait_for_turn,
     warm_up,
 )
-from void.voice.barge import interruption, unfinished, without_echo
+from void.voice.barge import TalkingOver, answer_to, interruption, unfinished, without_echo
 from void.voice.echo import EchoPath
 from void.voice.mouth import MOUTH_FPS
 from void.voice.tts import Speaker, speak_to_wav
-from void.voice.voiceprint import MODEL_FILE, VoiceProfile, VoicesTooAlike, learn, speech_only
+from void.voice.voiceprint import MODEL_FILE, VoiceProfile, VoicesTooAlike, learn, speech_only, speech_spans
 
 __all__ = [
     "MODEL_FILE",
@@ -25,8 +25,10 @@ __all__ = [
     "EchoPath",
     "Recorder",
     "Speaker",
+    "TalkingOver",
     "VoiceProfile",
     "VoicesTooAlike",
+    "answer_to",
     "asr_available",
     "device_name",
     "interruption",
@@ -35,6 +37,7 @@ __all__ = [
     "spare_gpu",
     "speak_to_wav",
     "speech_only",
+    "speech_spans",
     "transcribe_samples",
     "transcribe_wav",
     "transcribe_words",

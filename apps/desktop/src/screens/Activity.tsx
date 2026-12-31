@@ -24,8 +24,10 @@ export function describe(e: VoidEvent): string | null {
       const n = Array.isArray(p.cancelled_runs) ? p.cancelled_runs.length : 0;
       return `Stop: ${n} run(s) cancelled`;
     }
-    default:
-      return e.type;
+    default: {
+      const words = e.type.replace(/[._]/g, " ");
+      return words.charAt(0).toUpperCase() + words.slice(1);
+    }
   }
 }
 
@@ -139,7 +141,7 @@ export function Activity({ state }: { state: VoidState }) {
               {events.map((e) => (
                 <tr key={e.seq}>
                   <td>{e.seq}</td>
-                  <td>{new Date(e.timestamp).toLocaleTimeString()}</td>
+                  <td className="when">{new Date(e.timestamp).toLocaleTimeString()}</td>
                   <td>
                     <code>{e.type}</code>
                   </td>
@@ -173,7 +175,7 @@ export function Activity({ state }: { state: VoidState }) {
             <tbody>
               {audit.map((a, i) => (
                 <tr key={a.id ?? i}>
-                  <td>{a.timestamp ? new Date(a.timestamp).toLocaleString() : "-"}</td>
+                  <td className="when">{a.timestamp ? new Date(a.timestamp).toLocaleString() : "-"}</td>
                   <td>{a.actor}</td>
                   <td>
                     <code>{a.action}</code>

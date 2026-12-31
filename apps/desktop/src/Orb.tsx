@@ -14,6 +14,8 @@ export function Orb() {
   const [reply, setReply] = useState("");
   // One chat for this orb window, so spoken turns stay in the same history.
   const chat = useRef<string | null>(null);
+  const model = useRef("auto");
+  model.current = state.caps?.default_model ?? "auto";
 
   useEffect(() => {
     document.documentElement.dataset.palette = appearance.palette;
@@ -35,7 +37,7 @@ export function Orb() {
       chat.current = id;
     }
     const r = await window.void.sendMessage(id, text, {
-      model: "ollama/gemma4:12b",
+      model: model.current,
       reasoning: false,
       spoken: true,
       deep: false,
@@ -80,6 +82,7 @@ export function Orb() {
           duplex
           said={said}
           reply={reply}
+          greeting={talk.greeting}
           onStart={() => talk.start()}
           onInterrupt={talk.interrupt}
           onEnd={() => talk.end()}

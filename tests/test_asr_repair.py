@@ -1,5 +1,7 @@
 """Whisper slip repair for greetings and short voice commands."""
 
+import pytest
+
 from void.runtime.file_intent import correct_asr
 from void.voice.repair import repair_transcript, snap_phrase
 
@@ -71,3 +73,28 @@ def test_staccato_news_request() -> None:
     out = correct_asr("Can you tell me. All the. Significant news. That has happened today.")
     assert "significant news" in out.casefold()
     assert out.count(".") <= 2
+
+
+@pytest.mark.parametrize(
+    ("heard", "meant"),
+    [
+        ("No thanks.", "No, thank you."),
+        ("no, thank you", "No, thank you."),
+        ("Don't stop.", "Don't stop."),
+        ("Never mind.", "Never mind."),
+        ("Thanks.", "Thank you."),
+        ("Stop.", "Stop"),
+        ("No.", "No"),
+        ("That will be alls.", "That will be all."),
+        ("That'll be old", "That will be all."),
+        ("That will be all right with me.", "That will be all right with me."),
+    ],
+)
+def test_a_refusal_never_turns_into_its_opposite(heard: str, meant: str) -> None:
+    assert correct_asr(heard) == meant
+
+
+def test_avoid_is_a_word_unless_void_is_spoken_to() -> None:
+    assert correct_asr("How do I avoid the traffic") == "How do I avoid the traffic"
+    assert correct_asr("Hey avoid, open Chrome").startswith("Hey VOID")
+    assert correct_asr("Avoid, what time is it").startswith("VOID, what")

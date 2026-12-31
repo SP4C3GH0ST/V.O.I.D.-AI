@@ -109,7 +109,9 @@ def listen(root: Path, audio: np.ndarray) -> Future[list[tuple[str, float, float
         main: Future[list[tuple[str, float, float]] | None] = asr._worker.submit(_main_words, clip)
         out: Future[list[tuple[str, float, float]]] = Future()
 
-        def copy(f: Future[list[tuple[str, float, float]]]) -> None:
+        def answer(f: Future[Any]) -> None:
+            if not out.set_running_or_notify_cancel():
+                return  # the reply was cut meanwhile, nobody is waiting any more
             error = f.exception()
             if error is not None:
                 out.set_exception(error)
@@ -117,15 +119,10 @@ def listen(root: Path, audio: np.ndarray) -> Future[list[tuple[str, float, float
                 out.set_result(f.result())
 
         def done(f: Future[list[tuple[str, float, float]] | None]) -> None:
-            error = f.exception()
-            if error is not None:
-                out.set_exception(error)
-                return
-            words = f.result()
-            if words is not None:
-                out.set_result(words)
-            else:  # the GPU was handed over meanwhile
-                _worker.submit(_words, root, clip).add_done_callback(copy)
+            if f.exception() is None and f.result() is None:  # the GPU was handed over meanwhile
+                _worker.submit(_words, root, clip).add_done_callback(answer)
+            else:
+                answer(f)
 
         main.add_done_callback(done)
         return out

@@ -105,6 +105,60 @@ def without_echo(text: str, said: str) -> str:
     return text[pieces[best - 1][1] :].lstrip(" .,;:!?-\u2026") if best < len(words) else ""
 
 
+def answer_to(text: str, said: str) -> str:
+    """The owner's answer to a question that named the choices: "offline" to "online, or offline?".
+
+    An answer repeats the question's words, so only the last words of `said`, heard again at the start and in the
+    same order, are an echo. The room holds the end of a sentence, never its middle.
+    """
+    pieces = [(m.group().lower(), m.end()) for m in re.finditer(r"[A-Za-z0-9']+", text)]
+    words, spoken = [w for w, _ in pieces], _plain(said)
+    for size in range(min(len(words), len(spoken), 14), 0, -1):
+        tail = spoken[-size:]
+        same = sum(_matches(w, t) for w, t in zip(words, tail, strict=False))
+        if same == size or (size >= 4 and same >= size - 1):
+            return text[pieces[size - 1][1] :].lstrip(" .,;:!?-\u2026") if size < len(words) else ""
+    return text
+
+
+class TalkingOver:
+    """Adds up how much the room sounds like an allowed person while V.O.I.D. speaks.
+
+    One look is never enough, and no single strong look is needed: a voice under a loud reply shows up as several
+    middling ones. Measured on 2026-12-30 in 134 simulated rooms (docs/PROGRESS.md, H17).
+    """
+
+    # Below this a sound is certainly V.O.I.D. itself, and what was added up starts again.
+    NOT_OWNER = -0.12
+    NEUTRAL = 0.15
+    MOST = 0.25
+    ENOUGH = 0.2
+    # One look in the measurements. Looks come at uneven moments, so each counts for the time it covers.
+    LOOK_S = 0.12
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self._sum = 0.0
+        self.noticed_s = 0.0
+        """How long ago the first of what is added up was noticed."""
+
+    def look(self, margin: float | None, own: bool | None, elapsed: float) -> bool:
+        """`margin`: how much more like an allowed person than like V.O.I.D. True once it is enough to stop for."""
+        self.noticed_s += elapsed if self._sum else 0.0
+        if margin is None:  # too little speech to judge
+            return False
+        if margin <= self.NOT_OWNER:
+            self.reset()
+            return False
+        gain = -0.05 if own is True else min(margin, self.MOST) - self.NEUTRAL
+        self._sum = max(0.0, self._sum + gain * min(1.5, elapsed / self.LOOK_S))
+        if not self._sum:
+            self.noticed_s = 0.0
+        return own is not True and self._sum >= self.ENOUGH
+
+
 def _content_echo(words: list[str], spoken: list[str]) -> bool:
     """True when a short transcript is just mangled pieces of what VOID just said."""
     if not words or len(words) > 4:
@@ -136,9 +190,19 @@ _OPEN_END = re.compile(
 )
 
 
+# "Turn it on.", "Tell me what these are.", "Do it, please.": with a full stop these are whole sentences.
+_WHOLE = re.compile(
+    r"\b(is|are|in|on|that|about|with|for|at|by|to|from|so|then|also|please|open|save|find|get|like|can|could|would|"
+    r"should|when|write|research)\.$",
+    re.IGNORECASE,
+)
+
+
 def unfinished(text: str) -> bool:
     """Whether the owner probably only stopped to think."""
-    return bool(_OPEN_END.search(text)) and not text.rstrip().endswith(("?", "!"))
+    said = text.rstrip()
+    whole = said.endswith(("?", "!")) or _WHOLE.search(said) is not None
+    return bool(_OPEN_END.search(text)) and not whole
 
 
 def interruption(heard: list[Word], said: str) -> tuple[float, bool] | None:

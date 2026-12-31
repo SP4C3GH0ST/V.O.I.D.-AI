@@ -24,6 +24,7 @@ from services.api.voice_service import VoiceError, VoiceService
 from void.control import activity, notices
 from void.domain.models import AuditRecord, Event, EventType, PolicyDecisionKind
 from void.persistence import repo
+from void.personal.profile import address
 from void.runtime.assistant import AssistantRuntime
 from void.runtime.base import AgentRuntime
 from void.settings import Settings
@@ -56,14 +57,19 @@ def agreed(answer: str | None) -> bool:
 
 
 def announcement(app: str, count: int, message: bool) -> str:
+    name = address()
+
+    def said(line: str) -> str:
+        return f"{name[0].upper()}{name[1:]}, {line}" if name else line[0].upper() + line[1:]
+
     if message:
         what = f"a message on {app}" if count == 1 else f"{count} new messages on {app}"
-        return (
-            f"Sir, you have {what}. Shall I tell you who {'it is' if count == 1 else 'the last one is'} from?"
+        return said(
+            f"you have {what}. Shall I tell you who {'it is' if count == 1 else 'the last one is'} from?"
         )
     what = f"a notification from {app}" if count == 1 else f"{count} notifications from {app}"
-    return (
-        f"Sir, there {'is' if count == 1 else 'are'} {what}. "
+    return said(
+        f"there {'is' if count == 1 else 'are'} {what}. "
         f"Shall I read {'it' if count == 1 else 'the last one'}?"
     )
 

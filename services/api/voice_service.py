@@ -27,8 +27,10 @@ from void.voice import (
     EchoPath,
     Recorder,
     Speaker,
+    TalkingOver,
     VoiceProfile,
     VoicesTooAlike,
+    answer_to,
     asr_available,
     device_name,
     interruption,
@@ -36,6 +38,7 @@ from void.voice import (
     release_gpu,
     spare_gpu,
     speech_only,
+    speech_spans,
     spotter,
     transcribe_samples,
     transcribe_words,
@@ -55,8 +58,6 @@ RATE = 16_000
 # During a reply the microphone stays open and the last moments are checked this often for the owner's voice.
 WATCH_EVERY_S = 0.04
 WATCH_WINDOW_S = 3.5
-# Clear owner voiceprint looks before cutting the reply (~160ms at WATCH_EVERY_S).
-OWNER_CUT_LOOKS = 3
 # Energy barge-in is disabled while speaking; residual echo was cutting mid-sentence.
 ENERGY_CUT_LOOKS = 40
 # Brief AEC settle only — owner STOP must work near the start of a reply.
@@ -67,18 +68,16 @@ ABANDONED_S = 10.0
 ECHO_TURN_S = 14.0
 # Someone who stopped in the middle of a sentence gets longer to finish it.
 THINKING_S = 4.8
-# After a false alarm the voice stays low for this many looks.
-DUCK_LOOKS = 8
 # Room / Bluetooth keep sounding after Windows reports silence — must exceed echo path delay.
 TAIL_S = 1.0
 # Extra beat after TAIL before the next listen, so Whisper never eats the last syllable.
 ROOM_DECAY_S = 0.45
+# How long the walls keep an echo going once its own way through the room is over.
+REVERB_S = 0.3
+# Speech that ended less than this ago is still going on.
+STILL_S = 0.15
 # The newest part of a window is what decides who is talking now.
 WHO_WINDOW_S = 1.6
-# Below this a sound is certainly V.O.I.D. itself; between here and 0 it is not certain enough to act on.
-CLEARLY_NOT_OWNER = -0.12
-# Voiceprint talk-over cut: any positive owner margin (profile threshold already applied).
-OWNER_CUT_MARGIN = 0.18
 # After a question of V.O.I.D.'s own (e.g. "Shall I read it?"), wait this long for a reply.
 ANSWER_S = 10.0
 # Keep this much of the mic buffer when starting the next turn (instant barge-in).
@@ -139,6 +138,7 @@ class VoiceService:
         echo = EchoPath()
         self._echo = echo
         self._said = ""
+        self._asked = False
         self._low_power = False
         self._speaker = Speaker(
             settings.tts_root,
@@ -245,9 +245,14 @@ class VoiceService:
 
     async def begin_reply(self) -> None:
         """Speak a reply while the model is still writing it. Silent while muted."""
+        self._asked = False
         if not self._muted:
             await asyncio.to_thread(self._speaker.begin)
             self._replying = True
+
+    def expect_answer(self) -> None:
+        """The reply ends in a question with choices. An answer repeats its words, so it is not an echo."""
+        self._asked = True
 
     def feed_reply(self, text: str) -> None:
         if self._replying:
@@ -376,6 +381,10 @@ class VoiceService:
             await self._continue_listening()
         else:
             await self.listen_start()
+            if conversation and self._speaker.silent_for < TAIL_S:
+                await self._let_the_room_settle()  # the greeting was spoken a moment ago
+        if not self._listening:
+            return "", "cancelled"  # ended while the room was settling
         cancel = self._turn = threading.Event()
         text = ""
         try:
@@ -434,7 +443,8 @@ class VoiceService:
             waits = 0
             while unfinished(text) and waits < 6 and not cancel.is_set():
                 waits += 1
-                await asyncio.to_thread(self._wait_longer, cancel)
+                if not await asyncio.to_thread(self._wait_longer, cancel):
+                    break  # that was all of it
                 audio = self._recorder.snapshot()
                 who = await self._who_speaking(audio)
                 if (who == "" and not carried) or (locked is not None and who and who != locked):
@@ -444,7 +454,7 @@ class VoiceService:
                 text = await self._transcribe(audio)
             # Barge-in is already non-echo (watcher filtered it). Echo strip only after a clean handoff.
             if not carried and time.monotonic() - began < ECHO_TURN_S:
-                text = without_echo(text, said)
+                text = answer_to(text, said) if self._asked else without_echo(text, said)
             if text:
                 return True, text
             log.info("ignored a sound that was not an allowed person speaking")
@@ -482,8 +492,32 @@ class VoiceService:
             await asyncio.sleep(min(left, 0.1))
         await asyncio.sleep(ROOM_DECAY_S)
 
-    def _wait_longer(self, cancel: threading.Event) -> None:
-        wait_for_turn(self._recorder.snapshot, cancel, end_silence_s=THINKING_S)
+    async def _let_the_room_settle(self) -> None:
+        """Wait until V.O.I.D.'s own voice has gone and drop it, but keep a quick answer given meanwhile."""
+        await self._wait_for_silence()
+        audio = self._recorder.snapshot()
+        keep = await asyncio.to_thread(self._answered_early, audio)
+        self._recorder.drop_before(len(audio) - keep)
+
+    def _answered_early(self, audio: np.ndarray) -> int:
+        """How many of the newest samples to keep: someone began to speak while the room was still settling."""
+        since = min(len(audio), int(min(self._speaker.silent_for, TAIL_S + ROOM_DECAY_S + 0.3) * RATE))
+        if since <= 0:
+            return 0
+        # Speech that goes on after V.O.I.D.'s own voice has died away is someone's answer, even a short "yes".
+        # While its way through the room is unknown, only speech that is still going on now is.
+        clear = self._echo.clear_for()
+        proof = STILL_S if clear is None else max(STILL_S, clear - REVERB_S)
+        for start, end in speech_spans(audio[-since:]):
+            if since - end < proof * RATE:
+                return min(since, since - start + int(0.1 * RATE))
+        return 0
+
+    def _wait_longer(self, cancel: threading.Event) -> bool:
+        """Give someone who is thinking time to go on. False when nothing more was said."""
+        before = len(self._recorder.snapshot())
+        wait_for_turn(self._recorder.snapshot, cancel, end_silence_s=THINKING_S, seed_heard=True)
+        return bool(speech_spans(self._recorder.snapshot()[before:]))
 
     async def _continue_listening(self) -> None:
         """The next turn of a conversation, with the microphone already open."""
@@ -501,9 +535,7 @@ class VoiceService:
             recent = audio[-int(0.35 * RATE) :] if len(audio) else audio
             talking = bool(len(recent) and voice_in(recent))
             if not talking:
-                await self._wait_for_silence()
-                # Drop room echo that landed while we waited — never feed it to Whisper.
-                self._recorder.drop_before(len(self._recorder.snapshot()))
+                await self._let_the_room_settle()
                 audio = self._recorder.snapshot()
             keep = int(KEEP_LISTEN_S * RATE)
             self._recorder.drop_before(max(0, len(audio) - keep))
@@ -523,12 +555,16 @@ class VoiceService:
     async def _watch(self) -> None:
         """Always listening during a reply. "Stop" (and the like) cuts at once; other talk-over needs the voiceprint.
 
+        The reply keeps one volume while this looks. Lowering it on a hunch made the voice go up and down, because
+        an echo or another person in the room looks like the owner for a moment (docs/PROGRESS.md, H14).
+
         A small recognizer reads the last second and a half of the ungated microphone several times a second on its
         own thread. Words V.O.I.D. itself is saying are ignored, so its echo can never stop it; an order it is not
         saying can only have come from the room.
         """
         settings = self._settings
-        idle, ducked, owner_looks, last_own = 0.0, 0, 0, 0.0
+        idle, last_own, last_look = 0.0, 0.0, 0.0
+        talking_over = TalkingOver()
         speak_started = 0.0
         was_playing = False
         spot: Future[list[tuple[str, float, float]]] | None = None
@@ -542,7 +578,7 @@ class VoiceService:
             playing = self._speaker.speaking
             if playing and not was_playing:
                 speak_started = time.monotonic()
-                owner_looks = 0
+                talking_over.reset()
             was_playing = playing
             idle = 0.0 if (self._replying or playing) else idle + WATCH_EVERY_S
             if idle > ABANDONED_S:
@@ -555,7 +591,6 @@ class VoiceService:
             age = time.monotonic() - speak_started
             in_grace = age < SPEECH_GRACE_S
             margin: float | None = None
-            owner = False
             found: tuple[float, bool] | None = None
             try:
                 # 1) The stop-word listener: collect its answer, then start the next look straight away.
@@ -596,7 +631,7 @@ class VoiceService:
                     and now - last_own >= OWN_MAP_EVERY_S
                     and not residual
                     and not in_grace
-                    and ((margin is not None and margin <= CLEARLY_NOT_OWNER) or self_hit is True)
+                    and ((margin is not None and margin <= TalkingOver.NOT_OWNER) or self_hit is True)
                 ):
                     last_own = now
                     await asyncio.to_thread(self._own.note_echo, recent)
@@ -608,35 +643,17 @@ class VoiceService:
                     hit = interruption(heard, self._speaker.aloud(12))
                     if hit is not None and hit[1] is True:
                         found = hit
+                elapsed, last_look = now - last_look, now
                 if in_grace:
-                    owner_looks = 0
-                    self._speaker.duck(False)
+                    talking_over.reset()
                     if found is None:
                         continue
-                elif self._profile is not None and voice:
-                    if margin is not None and margin <= CLEARLY_NOT_OWNER:
-                        owner_looks = 0
-                    else:
-                        owner = margin is not None and margin > OWNER_CUT_MARGIN
-                        # Residual supports talk-over; do not hard-veto when residual is low (loud speaker).
-                        if owner and self_hit is not True:
-                            owner_looks += 1
-                            if (
-                                found is None
-                                and owner_looks >= OWNER_CUT_LOOKS
-                                and (residual or owner_looks >= OWNER_CUT_LOOKS + 2)
-                            ):
-                                found = (max(0.0, len(audio) / RATE - WHO_WINDOW_S), False)
-                        else:
-                            owner_looks = 0
-                else:
-                    # No profile: stop-words above still work; no voiceprint cut.
-                    owner_looks = 0
-                # Duck as soon as someone other than V.O.I.D. is talking, so the next listen hears them.
-                talking_over = residual or (margin is not None and margin > 0 and self_hit is not True)
-                loud = owner or talking_over or (found is not None)
-                ducked = DUCK_LOOKS if loud else max(0, ducked - 1)
-                self._speaker.duck(ducked > 0)
+                elif self._profile is None:
+                    talking_over.reset()  # stop-words above still work; no voiceprint cut
+                elif voice and talking_over.look(margin, self_hit, elapsed) and found is None:
+                    # They began to speak before they were first noticed.
+                    ago = max(WHO_WINDOW_S, talking_over.noticed_s + 1.0)
+                    found = (max(0.0, len(audio) / RATE - ago), False)
             except Exception:
                 log.exception("could not listen for an interruption")
                 continue
@@ -646,7 +663,7 @@ class VoiceService:
             # Ghost barge while research is still silent (no TTS yet) — keep looking up; do not cancel.
             if not order and not self._speaker.utterance_text() and not self._speaker.aloud(30):
                 log.info("ignored barge during silent research")
-                owner_looks = 0
+                talking_over.reset()
                 continue
             await asyncio.to_thread(self._speaker.stop)
             if spot is not None:

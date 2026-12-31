@@ -29,6 +29,8 @@ _SURE = 9.0
 # What is left of an echo is much quieter than what came in. The owner's voice is not.
 # Leftover below this fraction of input while TTS is playing is treated as echo and zeroed.
 _LEFTOVER = 0.08
+# Below this the end of a sentence is only its pause.
+_SILENT = 0.01
 # After AEC, residual above this fraction of the mic input means someone else is talking (the owner).
 # Tuned near the AEC unit test (~0.30 kept for owner); 0.58 blocked real talk-over with a loud speaker.
 _OWNER_RESIDUAL = 0.28
@@ -67,6 +69,8 @@ class EchoPath:
         self._cleaner = AudioProcessor(sample_rate=RATE, echo_cancellation=True, noise_suppression=True)
         self._next: float | None = None
         self._late = 0.0
+        self._late_known = False
+        self._last_sound = 0
         self._recent: deque[tuple[np.ndarray, np.ndarray]] = deque(maxlen=_LOOK_S * RATE // BLOCK)
         self._since_look = 0
         self._loud_in = self._loud_out = 0.0
@@ -77,14 +81,19 @@ class EchoPath:
 
     def played(self, samples: np.ndarray, rate: int, at: float) -> None:
         reference = to_reference(samples, rate)
+        start = int((at - LEAD_S) * RATE)
+        loud = np.flatnonzero(np.abs(reference) > _SILENT)
         with self._lock:
-            self._played.append((int((at - LEAD_S) * RATE), reference))
+            self._played.append((start, reference))
+            if len(loud):
+                self._last_sound = max(self._last_sound, start + int(loud[-1]))
 
     def cut(self, at: float) -> None:
         """Playback was stopped: nothing registered after `at` is heard."""
         end = int((at - LEAD_S) * RATE)
         with self._lock:
             self._played = [(s, part[: max(0, end - s)]) for s, part in self._played if s < end]
+            self._last_sound = min(self._last_sound, end)
 
     def start(self) -> None:
         """The microphone was opened."""
@@ -149,9 +158,20 @@ class EchoPath:
         if np.count_nonzero(fars) < RATE // 2:
             return
         found = lateness(np.concatenate([n for n, _ in self._recent]), fars)
+        self._late_known = self._late_known or found is not None
         # The canceller follows small changes itself, and moving the reference makes it start over.
         if found is not None and abs(max(0.0, found - LEAD_S) - self._late) > 0.05:
             self._late = max(0.0, found - LEAD_S)
+
+    def clear_for(self) -> float | None:
+        """Seconds of the newest microphone sound that V.O.I.D.'s own voice can no longer be in.
+
+        None while it is not known how late the voice comes back in this room.
+        """
+        with self._lock:
+            if not self._late_known or self._next is None:
+                return None
+            return max(0.0, self._next - self._last_sound / RATE - LEAD_S - self._late)
 
     def owner_talking(self) -> bool:
         """True when the mic still has strong speech after echo removal — that is the owner, not TTS.

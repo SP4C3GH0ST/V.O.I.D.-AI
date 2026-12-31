@@ -1,12 +1,15 @@
 """Hands-free listening and what gets read aloud."""
 
 import threading
+import time
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+import services.api.voice_service as voice_service
 from void.voice.asr import TARGET_RATE, asr_available, believable, resample_to_16k, wait_for_turn
 from void.voice.barge import interruption, unfinished, without_echo
 from void.voice.echo import BLOCK, RATE, EchoPath
@@ -125,6 +128,25 @@ def test_someone_thinking_in_the_middle_of_a_sentence_is_waited_for() -> None:
     assert not unfinished("Tell me about Loki.") and not unfinished("What are you thinking of?")
 
 
+@pytest.mark.parametrize(
+    "whole",
+    ["Turn it on.", "Tell me what volcanoes are.", "Switch it off, please.", "Log in.", "Leave it open."],
+)
+def test_a_whole_sentence_is_answered_at_once(whole: str) -> None:
+    """Each of these used to wait until thirty seconds had been recorded."""
+    assert not unfinished(whole)
+    assert unfinished(whole.replace(".", "...")) and unfinished(whole.replace(".", ","))
+
+
+def test_thinking_time_ends_when_nothing_more_is_said(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(voice_service, "THINKING_S", 0.3)
+    monkeypatch.setattr(voice_service, "speech_spans", lambda _audio: [])
+    quiet = SimpleNamespace(_recorder=SimpleNamespace(snapshot=lambda: np.zeros(2 * RATE, dtype=np.float32)))
+    began = time.monotonic()
+    assert not voice_service.VoiceService._wait_longer(quiet, threading.Event())  # type: ignore[arg-type]
+    assert time.monotonic() - began < 25  # loading the speech detector takes a while on a busy PC
+
+
 def _speechlike(seconds: float, seed: int) -> np.ndarray:
     rng = np.random.default_rng(seed)
     noise = np.convolve(rng.normal(0, 1, int(seconds * RATE)), np.ones(4) / 4, "same")
@@ -151,6 +173,48 @@ def test_its_own_voice_is_removed_and_the_owner_is_kept(late: float) -> None:
 
     assert level(clean, 6, 12) < 0.05 * level(mic, 6, 12)
     assert level(clean, 13.2, 14.9) > 0.3 * level(mic, 13.2, 14.9)
+
+
+def test_it_knows_when_its_own_voice_has_left_the_room() -> None:
+    late, reply = 0.35, _speechlike(6, 1)
+    mic = np.zeros(9 * RATE, dtype=np.float32)
+    mic[int(late * RATE) : int(late * RATE) + len(reply)] += 0.5 * reply
+    path = EchoPath()
+    path.played(reply, RATE, 100.0)
+    path.played(np.zeros(RATE, dtype=np.float32), RATE, 106.0)  # the pause after a sentence is not a sound
+    assert path.clear_for() is None  # nothing has been measured yet
+    for i in range(0, len(mic) - BLOCK, BLOCK):
+        path.clean(mic[i : i + BLOCK], 100 + (i + BLOCK) / RATE)
+    clear = path.clear_for()
+    assert clear is not None and abs(clear - (9 - 6 - late)) < 0.12
+
+
+class _Settled:
+    """Just enough of the voice service to ask what was said while the room was settling."""
+
+    def __init__(self, clear: float | None, silent_for: float) -> None:
+        self._echo = SimpleNamespace(clear_for=lambda: clear)
+        self._speaker = SimpleNamespace(silent_for=silent_for)
+
+
+@pytest.mark.parametrize(
+    ("spans", "clear", "kept"),
+    [
+        ([(0.0, 0.4)], 1.1, 0.0),  # only the end of its own voice
+        ([(0.0, 0.4), (0.7, 1.1)], 1.1, 0.85),  # and then a quick "yes"
+        ([(0.7, 1.1)], None, 0.0),  # the same, in a room it has not measured: it could be a late echo
+        ([(0.7, 1.45)], None, 0.85),  # still talking now, so it is a person in any room
+        ([], 1.1, 0.0),
+    ],
+)
+def test_a_quick_answer_is_kept_and_its_own_echo_is_not(
+    monkeypatch: pytest.MonkeyPatch, spans: list[tuple[float, float]], clear: float | None, kept: float
+) -> None:
+    found = [(int(a * RATE), int(b * RATE)) for a, b in spans]
+    monkeypatch.setattr(voice_service, "speech_spans", lambda _audio: found)
+    audio = np.zeros(3 * RATE, dtype=np.float32)
+    got = voice_service.VoiceService._answered_early(_Settled(clear, 1.45), audio)  # type: ignore[arg-type]
+    assert abs(got / RATE - kept) < 0.02
 
 
 needs_asr = pytest.mark.skipif(not asr_available(), reason="faster-whisper/sounddevice not installed")

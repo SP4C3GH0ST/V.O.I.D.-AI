@@ -11,6 +11,7 @@ from void.agents.factory import KNOWN_TOOLS
 from void.control import activity, notices
 from void.control.activity import LoadWatch
 from void.control.notices import Notice, NoticeText
+from void.personal.profile import learn_address
 from void.runtime.toolbox import Toolbox
 from void.settings import Settings
 
@@ -72,6 +73,9 @@ def test_anything_else_keeps_it_private(answer: str | None) -> None:
 
 
 def test_the_announcement_names_the_app_only() -> None:
+    # A PC whose owner never said how to be addressed.
+    assert announcement("Steam", 1, False) == "There is a notification from Steam. Shall I read it?"
+    learn_address("call me sir")
     assert (
         announcement("WhatsApp", 1, True)
         == "Sir, you have a message on WhatsApp. Shall I tell you who it is from?"

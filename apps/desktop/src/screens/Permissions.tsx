@@ -152,7 +152,7 @@ export function Permissions() {
 
       <section className="card" aria-labelledby="perm-policy-h">
         <h2 id="perm-policy-h">Security policy</h2>
-        <div className="form-grid">
+        <div className="form-grid checks">
           <label className="check">
             <input
               type="checkbox"

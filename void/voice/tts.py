@@ -185,8 +185,21 @@ def pause_after(part: str) -> float:
 _SENTENCE_END = re.compile(r"[.!?:](?=\s)|\n")
 _CLAUSE_END = re.compile(r"[,;](?=\s)")
 FIRST_CLAUSE_CHARS = 8
-# How loud a reply stays while V.O.I.D. checks whether the owner is talking.
-DUCKED = 0.15
+# Every sentence is played this loud. The model speaks a short one up to 5 dB louder than a long one.
+LEVEL_DB = -14.5
+MAX_GAIN_DB = 6.0
+PEAK = 0.97
+
+
+def level(samples: np.ndarray) -> np.ndarray:
+    """The same speech at one steady loudness. Only the gain of the whole sentence changes, never its sound."""
+    voiced = samples[np.abs(samples) > 0.01]
+    if len(voiced) < 200:
+        return samples
+    now = 20 * math.log10(float(np.sqrt(np.mean(np.square(voiced, dtype=np.float64)))))
+    gain = 10 ** (max(-MAX_GAIN_DB, min(MAX_GAIN_DB, LEVEL_DB - now)) / 20)
+    gain = min(gain, PEAK / max(float(np.max(np.abs(samples))), 1e-6))
+    return np.asarray(samples * gain, dtype=np.float32)
 
 
 def split_ready(buffer: str, first: bool) -> tuple[str, str]:
@@ -221,7 +234,6 @@ class Speaker:
         echo: EchoPath | None = None,
     ) -> None:
         self._echo = echo
-        self._volume = 1.0
         self._root = root
         self._voice = voice
         self._on_start = on_start
@@ -267,10 +279,6 @@ class Speaker:
         """The whole utterance so far — used to strip post-speech room echo from the next turn."""
         return " ".join(text for text, _ in list(self._aloud))
 
-    def duck(self, quiet: bool) -> None:
-        """Speak softly, so that the owner can be heard over the reply."""
-        self._volume = DUCKED if quiet else 1.0
-
     def warm_up(self) -> None:
         if natural_voice_available(self._root):
             if self._loader is None:
@@ -289,7 +297,6 @@ class Speaker:
         self.stop()
         self._stop, self._audible, self._text = threading.Event(), threading.Event(), queue.Queue()
         self._aloud = []
-        self._volume = 1.0
         self.utterance += 1
         self.finished = False
         args = (self._text, self._stop, self._audible)
@@ -347,7 +354,6 @@ class Speaker:
         stop: threading.Event,
         *,
         due: list[float],
-        volume: list[float],
     ) -> None:
         """Play samples and keep the echo canceller locked to what the room hears."""
         step = rate // 20
@@ -356,25 +362,18 @@ class Speaker:
             if stop.is_set():
                 break
             piece = samples[at : at + step]
-            target = self._volume
-            ramp = np.linspace(volume[0], target, len(piece), dtype=np.float32)
             if self._echo is not None and reference is not None:
                 now = self._echo.clock()
                 due[0] = due[0] if due[0] > now else now + float(stream.latency)
                 first, last = (n * ECHO_RATE // rate for n in (at, at + len(piece)))
-                heard = (
-                    reference[first:last]
-                    * np.linspace(volume[0], target, last - first)[: len(reference) - first]
-                )
-                self._echo.played(heard, ECHO_RATE, due[0])
+                self._echo.played(reference[first:last], ECHO_RATE, due[0])
                 due[0] += len(piece) / rate
             elif self._echo is not None:
                 now = self._echo.clock()
                 due[0] = due[0] if due[0] > now else now + float(stream.latency)
                 self._echo.played(np.zeros(len(piece), dtype=np.float32), rate, due[0])
                 due[0] += len(piece) / rate
-            volume[0] = target
-            stream.write((piece * ramp).reshape(-1, 1))
+            stream.write(piece.reshape(-1, 1))
 
     def _play(self, parts: Iterator[str], stop: threading.Event, started: Callable[[], None]) -> None:
         import sounddevice as sd
@@ -385,7 +384,8 @@ class Speaker:
         def produce() -> None:
             try:
                 for part in parts:
-                    ready.put((*synthesize(part, self._root, self._voice), part))
+                    samples, rate = synthesize(part, self._root, self._voice)
+                    ready.put((level(samples), rate, part))
                 ready.put(None)
             except Exception as e:
                 ready.put(e)
@@ -393,7 +393,6 @@ class Speaker:
         threading.Thread(target=produce, daemon=True, name="void-tts-synth").start()
         stream: Any = None
         due = [0.0]
-        volume = [1.0]
         try:
             while not stop.is_set():
                 try:
@@ -410,7 +409,7 @@ class Speaker:
                     stream.start()
                     # Quiet lead-in so Bluetooth / device buffers do not eat the first word (~250 ms).
                     pad = np.zeros(max(1, rate // 4), dtype=np.float32)
-                    self._write_audio(stream, pad, rate, stop, due=due, volume=volume)
+                    self._write_audio(stream, pad, rate, stop, due=due)
                     started()
                 hold = pause_after(part)
                 self._aloud.append(
@@ -420,10 +419,10 @@ class Speaker:
                     at_time = time.time() + float(stream.latency)
                     sounds = phonemes(part, self._root, self._voice)
                     self._on_mouth(mouth_track(samples, rate, sounds), at_time)
-                self._write_audio(stream, samples, rate, stop, due=due, volume=volume)
+                self._write_audio(stream, samples, rate, stop, due=due)
                 if hold > 0 and not stop.is_set():
                     silence = np.zeros(max(1, int(rate * hold)), dtype=np.float32)
-                    self._write_audio(stream, silence, rate, stop, due=due, volume=volume)
+                    self._write_audio(stream, silence, rate, stop, due=due)
         finally:
             if stream is not None:
                 if stop.is_set():

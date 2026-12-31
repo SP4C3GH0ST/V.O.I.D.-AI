@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { launchDesktop, shot, TestApi } from "./harness";
+import { launchDesktop, openSteps, shot, TestApi } from "./harness";
 
 // Phase 3 gate: voice -> open an approved app -> write a file -> verify. Recorded speech stands in for the
 // microphone; recognition, model, tools, Notepad and the spoken reply are real. Run with VOID_LIVE=1.
@@ -10,7 +10,7 @@ test("the owner talks over a reply, which stops, and the conversation goes on in
   const api = new TestApi(8778, "assistant", {
     module: "tests.voice_api",
     env: {
-      VOID_TEST_SPEECH: "Tell me a long story about a lighthouse keeper.|!No, actually, tell me about volcanoes instead.|Goodbye.",
+      VOID_TEST_SPEECH: "Tell me a long story about a lighthouse keeper.|!No, actually, tell me in one sentence what volcanoes are.|Goodbye.",
       VOID_TEST_KNOWS_OWNER: "1",
     },
   });
@@ -20,8 +20,11 @@ test("the owner talks over a reply, which stops, and the conversation goes on in
     await page.getByRole("button", { name: "Start voice conversation" }).click();
     const panel = page.getByTestId("talk-panel");
     await expect(page.getByTestId("core-stage")).toHaveAttribute("data-display", "face");
+    // The greeting comes first.
+    await expect(panel).toHaveAttribute("data-phase", "listening", { timeout: 60_000 });
+    await expect(page.locator(".message.user").first()).toContainText(/lighthouse/i, { timeout: 60_000 });
     await expect(panel).toHaveAttribute("data-phase", "speaking", { timeout: 60_000 });
-    await expect(panel).toHaveAttribute("data-phase", "listening", { timeout: 20_000 });
+    await expect(panel).toHaveAttribute("data-phase", "listening", { timeout: 30_000 });
     await expect(page.locator(".message.user").nth(1)).toContainText(/volcano/i, { timeout: 30_000 });
     await expect(panel).toHaveAttribute("data-phase", "speaking", { timeout: 60_000 });
     await page.waitForTimeout(1500);
@@ -46,14 +49,15 @@ test("a spoken request is heard, done, verified and answered aloud, then V.O.I.D
   try {
     await page.getByRole("button", { name: "Start voice conversation" }).click();
     const bar = page.getByTestId("talk-panel");
-    await expect(bar).toHaveAttribute("data-phase", "listening");
+    await expect(bar).toHaveAttribute("data-phase", "listening", { timeout: 60_000 });
     await shot(page, "voice-listening");
     await expect(bar).toHaveAttribute("data-phase", "working", { timeout: 40_000 });
     await expect(page.locator(".message.user")).toContainText(/shopping list/i);
     await expect(bar).toHaveAttribute("data-phase", "speaking", { timeout: 120_000 });
     const reply = page.locator(".message.assistant").last();
+    await openSteps(reply);
     await expect(reply.locator(".step.ok").first()).toContainText("opened");
-    await expect(reply.locator(".file-card")).toContainText(".txt");
+    await expect(reply.locator(".file-chip")).toContainText(".txt");
     await shot(page, "voice-speaking");
     await expect(bar).toHaveAttribute("data-phase", "listening", { timeout: 60_000 });
     // "Goodbye" ends the conversation and releases the microphone.
@@ -80,14 +84,14 @@ test("a story asked for aloud is told as a story, from looked-up facts, and V.O.
     const panel = page.getByTestId("talk-panel");
     await expect(panel).toHaveAttribute("data-phase", "speaking", { timeout: 60_000 });
     const story = page.locator(".message.assistant").first();
+    await openSteps(story);
     await expect(story.locator(".step.ok").first()).toContainText("Wikipedia", { timeout: 60_000 });
     await expect(story).toContainText("Tony", { timeout: 60_000 });
     await shot(page, "voice-story");
     // A long story takes minutes to say. The next words come only when it is over.
     await expect(panel).toHaveCount(0, { timeout: 8 * 60_000 });
-    const said = await page.locator(".message.user").allInnerTexts();
-    expect(said).toHaveLength(2);
-    expect(said[1]).toMatch(/thank/i);
+    // A plain "Thank you." needs no answer: V.O.I.D. stays quiet and listens on, until "Goodbye."
+    await expect(page.locator(".message.user")).toHaveCount(1);
     expect((await story.innerText()).split(/\s+/).length).toBeGreaterThan(300);
   } finally {
     await app.close();

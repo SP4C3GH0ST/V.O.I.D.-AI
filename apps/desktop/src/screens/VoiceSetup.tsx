@@ -160,7 +160,7 @@ export function VoiceSetup({ state }: { state: VoidState }) {
       <div className="button-row">
         {step === "idle" ? (
           <>
-            <button type="button" disabled={!voice.can_learn || voice.muted} onClick={() => void runAll()}>
+            <button type="button" className="primary small" disabled={!voice.can_learn || voice.muted} onClick={() => void runAll()}>
               {voice.knows_owner ? "Run the full voice test again" : "Start the voice test (~2 minutes)"}
             </button>
             {voice.knows_owner && (
@@ -172,7 +172,7 @@ export function VoiceSetup({ state }: { state: VoidState }) {
         ) : (
           <>
             {reading && (
-              <button type="button" onClick={() => void window.void.voiceLearn("finish")}>
+              <button type="button" className="primary small" onClick={() => void window.void.voiceLearn("finish")}>
                 Done
               </button>
             )}
@@ -203,6 +203,7 @@ export function VoiceSetup({ state }: { state: VoidState }) {
             />
             <button
               type="button"
+              className="primary small"
               disabled={!person.trim() || voice.muted || !voice.can_learn}
               onClick={() => void runPerson()}
             >
