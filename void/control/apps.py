@@ -93,6 +93,20 @@ def installed() -> dict[str, str]:
     }
 
 
+_KNOWN: tuple[float, dict[str, str]] | None = None
+
+
+def known(max_age_s: float = 600.0) -> dict[str, str]:
+    """`installed()`, asked again only when the last answer is old. Empty where there is no Start menu to read."""
+    global _KNOWN
+    if _KNOWN is None or time.monotonic() - _KNOWN[0] > max_age_s:
+        try:
+            _KNOWN = (time.monotonic(), installed())
+        except (OSError, AttributeError, ValueError, subprocess.SubprocessError):
+            return {}
+    return _KNOWN[1]
+
+
 def words(text: str) -> set[str]:
     return set(_WORD.findall(text.lower()))
 
@@ -321,8 +335,11 @@ def open_app(
     timeout_s: float = 12.0,
     *,
     focus: bool = False,
+    again: bool = False,
 ) -> tuple[str, bool]:
     """Start the app. Returns its name, and whether a window of it was seen.
+
+    `again` starts it even when a window of it is open, for an owner who asked for a new one.
 
     Does not steal focus unless `focus` is True — so VOID does not interrupt the owner's work.
     """
@@ -363,7 +380,7 @@ def open_app(
     browser = bool(core & _BROWSER_APPS) or "chrome" in name.casefold()
     if not named and not (browser and _BROWSER_TASK.search(owner_text)):
         raise CannotOpen(f"{name} was not named in the message, so it was not opened")
-    if _already_open(name):
+    if not again and _already_open(name):
         from void.control import cursor
 
         cursor.point_at_window(name.split()[0])

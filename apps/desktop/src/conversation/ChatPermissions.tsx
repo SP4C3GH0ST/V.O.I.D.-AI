@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 const KEY = "void.chat.permissions.v1";
 
@@ -43,39 +44,48 @@ function save(next: ChatPermissions) {
   dispatchEvent(new CustomEvent("void-chat-permissions", { detail: next }));
 }
 
-/** In-chat allow + remember — not voice. Voice can talk about these; decisions stay in the UI. */
-export function ChatPermissionsBar() {
-  const [perms, setPerms] = useState(load);
+/** What chat may do without asking again: a small menu in the message box. */
+export function ChatPermissionsMenu() {
+  const perms = useChatPermissions();
   const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const panelId = useId();
 
   useEffect(() => {
-    const sync = () => setPerms(load());
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === KEY) sync();
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
     };
-    addEventListener("storage", onStorage);
-    addEventListener("void-chat-permissions", sync);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    addEventListener("mousedown", onDoc);
+    addEventListener("keydown", onKey);
     return () => {
-      removeEventListener("storage", onStorage);
-      removeEventListener("void-chat-permissions", sync);
+      removeEventListener("mousedown", onDoc);
+      removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [open]);
 
   const patch = useCallback((partial: Partial<ChatPermissions>) => {
-    setPerms((cur) => {
-      const next = { ...cur, ...partial };
-      save(next);
-      return next;
-    });
+    save({ ...load(), ...partial });
   }, []);
 
   return (
-    <div className="chat-perms" role="group" aria-label="Chat permissions">
-      <button type="button" className="ghost small chat-perms-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        Permissions
+    <div className="chat-perms" ref={root}>
+      <button
+        type="button"
+        className={open ? "icon-btn on" : "icon-btn"}
+        aria-label="Chat permissions"
+        title="What chat may do without asking"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <ShieldCheck size={16} aria-hidden />
       </button>
       {open && (
-        <div className="chat-perms-panel">
+        <div id={panelId} className="chat-perms-panel" role="group" aria-label="Chat permissions">
           <label className="check">
             <input type="checkbox" checked={perms.autoOpenFiles} onChange={(e) => patch({ autoOpenFiles: e.target.checked })} />
             Auto-open new files

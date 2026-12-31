@@ -414,8 +414,11 @@ def _document(auto: Any, window: Any) -> Any | None:
     return best
 
 
-def _elements(auto: Any, doc: Any, limit: int = 400) -> list[tuple[str, str, Any]]:
-    """Visible interactive elements in page order: (role, name, control). One cross-process query."""
+def _elements(auto: Any, doc: Any, limit: int = 400, *, text: bool = False) -> list[tuple[str, str, Any]]:
+    """Visible interactive elements in page order: (role, name, control). One cross-process query.
+
+    With `text`, plain text is listed too.
+    """
     kinds = [
         auto.ControlType.EditControl,
         auto.ControlType.ComboBoxControl,
@@ -425,6 +428,7 @@ def _elements(auto: Any, doc: Any, limit: int = 400) -> list[tuple[str, str, Any
         auto.ControlType.MenuItemControl,
         auto.ControlType.TabItemControl,
         auto.ControlType.CheckBoxControl,
+        *([auto.ControlType.TextControl] if text else []),
     ]
     from uiautomation import uiautomation as core
 
@@ -452,6 +456,7 @@ def _elements(auto: Any, doc: Any, limit: int = 400) -> list[tuple[str, str, Any
         auto.ControlType.MenuItemControl: "menu",
         auto.ControlType.TabItemControl: "tab",
         auto.ControlType.CheckBoxControl: "checkbox",
+        auto.ControlType.TextControl: "text",
     }
     for i in range(found.Length if found else 0):
         element = found.GetElement(i)
@@ -509,6 +514,46 @@ def _pick_window(auto: Any, site: str | None) -> tuple[Any, Any | None]:
                 "YouTube Music is not open in Chrome — open the YouTube Music app or music.youtube.com first"
             )
     return windows[0], None
+
+
+def open_tab_title(site: str) -> str | None:
+    """The title of a Chrome tab that shows `site`, or None. Only looks: nothing is selected or focused."""
+    words = TAB_WORDS.get(site, ()) or (site.split(".")[0],)
+    try:
+        with _uia() as auto:
+            for window in _chrome_windows(auto):
+                for tab in _chrome_tabs(auto, window):
+                    title = str(tab.Name or "")
+                    low = title.casefold()
+                    if site == "youtube.com" and "youtube music" in low:
+                        continue
+                    if any(word in low for word in words):
+                        return title
+    except Exception:
+        return None
+    return None
+
+
+def _new_tab(auto: Any, site: str, open_url: Any) -> tuple[Any, Any | None]:
+    """Open `site` in a tab of its own, and give that tab even when an older one shows the same site."""
+
+    def count() -> int:
+        return sum(len(_chrome_tabs(auto, w)) for w in _chrome_windows(auto))
+
+    before = count()
+    open_url(home_url(site))
+    words = TAB_WORDS.get(site, ()) or (site.split(".")[0],)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        time.sleep(0.8)
+        if count() <= before:
+            continue
+        for window in _chrome_windows(auto):
+            for tab in _chrome_tabs(auto, window):
+                if _selected(tab) and any(w in str(tab.Name or "").casefold() for w in words):
+                    time.sleep(1.2)
+                    return window, tab
+    raise BrowserError("the new tab did not open")
 
 
 def _foreground(window: Any) -> None:
@@ -831,8 +876,8 @@ def _searched(page: Page, query: str) -> bool:
     return in_url or bool(_matches(page, query))
 
 
-def site_search(site: str, query: str, *, open_url: Any = None) -> SearchResult:
-    """Search `site` for `query` in the owner's Chrome, in the site's own search box, reusing its tab.
+def site_search(site: str, query: str, *, open_url: Any = None, new: bool = False) -> SearchResult:
+    """Search `site` for `query` in the owner's Chrome, in the site's own search box, reusing its tab unless `new`.
 
     `open_url` opens a new tab when Chrome has no tab for the site (apps.open_website, already policy-checked).
     """
@@ -847,10 +892,14 @@ def site_search(site: str, query: str, *, open_url: Any = None) -> SearchResult:
         raise BrowserError("nothing to search for")
     with _uia() as auto:
         reused = True
-        try:
-            window, tab = _pick_window(auto, site)
-        except BrowserError:
-            window, tab = None, None
+        if new and open_url is not None:
+            window, tab = _new_tab(auto, site, open_url)
+            reused = False
+        else:
+            try:
+                window, tab = _pick_window(auto, site)
+            except BrowserError:
+                window, tab = None, None
         if tab is None and window is not None:
             # PWA / app window already on this host (YouTube Music) — no tab strip; reuse it.
             try:

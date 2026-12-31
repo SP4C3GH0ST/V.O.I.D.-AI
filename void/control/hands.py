@@ -10,6 +10,7 @@ import base64
 import contextlib
 import ctypes
 import io
+import re
 import shutil
 import tempfile
 import threading
@@ -20,16 +21,28 @@ from typing import Any
 
 from PIL import ImageGrab
 
+from void.control import controls
+from void.control.controls import Spot
+
 _LOCK = threading.Lock()
 _SESSION: Path | None = None
 _LAST: tuple[int, int, int, int, float] | None = None
 """Virtual-screen origin x, y, shot width, shot height, scale from shot pixels to screen pixels."""
 _LAST_HWND: int | None = None
+_SPOTS: list[Spot] = []
+"""The numbered controls of the last look."""
 _VOID_HIDDEN: list[int] = []
 _ORB_HIDDEN: list[int] = []
 _PREV_FG: int | None = None
 
 MAX_WIDTH = 1280
+_DESKTOP = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+_NOT_PRESSED = "\u201c{}\u201d is a payment, delete or sign-out control, so it was not pressed"
+RISKY = re.compile(
+    r"\b(pay|payment|buy|purchase|checkout|check\s*out|place\s+order|subscribe|delete|remove|sign\s*out|log\s*out|"
+    r"uninstall|format|factory\s+reset)\b",
+    re.IGNORECASE,
+)
 
 
 class HandsError(RuntimeError):
@@ -104,6 +117,7 @@ def end_session() -> None:
     """Delete every frame from this turn. Permanent delete, not the Recycle Bin."""
     global _SESSION, _LAST, _LAST_HWND
     folder, _SESSION, _LAST, _LAST_HWND = _SESSION, None, None, None
+    _SPOTS.clear()
     if folder is not None:
         shutil.rmtree(folder, ignore_errors=True)
     restore_screen()
@@ -221,17 +235,60 @@ def _print_window(hwnd: int, width: int, height: int) -> Any:
         return None
 
 
-def see(focus: str | None = None) -> tuple[str, str, int, int]:
-    """Capture the named app window when it is open, otherwise the monitor in front.
+def _front_window() -> tuple[int, tuple[int, int, int, int]] | None:
+    """The window the owner has in front, once V.O.I.D. has stepped aside. None for the bare desktop."""
+    user32 = ctypes.windll.user32
+    own = set(_void_windows()) | set(_orb_windows())
+    for _ in range(6):
+        hwnd = int(user32.GetForegroundWindow() or 0)
+        kind = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, kind, 64)
+        if hwnd and hwnd not in own and kind.value not in _DESKTOP and not user32.IsIconic(hwnd):
+            rect = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            if rect.right - rect.left >= 300 and rect.bottom - rect.top >= 200:
+                return hwnd, (rect.left, rect.top, rect.right, rect.bottom)
+        time.sleep(0.08)
+    return None
 
-    A full multi-monitor desktop shrunk to 1280px makes buttons too small to click.
-    Returns base64 JPEG, a short note, and the image width and height.
+
+def _monitor_box() -> tuple[int, int, int, int]:
+    """The monitor the pointer is on."""
+    user32 = ctypes.windll.user32
+
+    class Info(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", wintypes.RECT),
+            ("rcWork", wintypes.RECT),
+            ("dwFlags", wintypes.DWORD),
+        ]
+
+    point = wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(point))
+    user32.MonitorFromPoint.restype = ctypes.c_void_p
+    user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    info = Info(cbSize=ctypes.sizeof(Info))
+    user32.GetMonitorInfoW(user32.MonitorFromPoint(point, 2), ctypes.byref(info))
+    box = info.rcMonitor
+    return box.left, box.top, box.right, box.bottom
+
+
+def see(focus: str | None = None, *, everything: bool = False) -> tuple[str, str, int, int]:
+    """Capture the named app window when it is open, otherwise the window in front, otherwise its monitor.
+
+    A full multi-monitor desktop shrunk to 1280px makes buttons too small to click, so all of it is taken only
+    when `everything` is asked for. Returns base64 JPEG, a note with the numbered controls, and the image size.
     """
     global _LAST, _LAST_HWND
     user32 = ctypes.windll.user32
     yield_screen()
     found = _window(focus) if focus else None
+    if found is None and not everything:
+        found = _front_window()
+        focus = _title(found[0]) if found is not None else None
     _LAST_HWND = None
+    _SPOTS.clear()
     if found is not None:
         hwnd, rect = found
         _LAST_HWND = hwnd
@@ -249,10 +306,14 @@ def see(focus: str | None = None) -> tuple[str, str, int, int]:
         from void.control import cursor
 
         cursor.point_at((origin_x + right) // 2, (origin_y + bottom) // 2)
-    else:
+    elif everything:
         origin_x = user32.GetSystemMetrics(76)
         origin_y = user32.GetSystemMetrics(77)
         shot = ImageGrab.grab(all_screens=True)
+        where = "the whole desktop, all monitors"
+    else:
+        origin_x, origin_y, right, bottom = _monitor_box()
+        shot = ImageGrab.grab(bbox=(origin_x, origin_y, right, bottom), all_screens=True)
         where = "the desktop"
     scale = 1.0
     if shot.width > MAX_WIDTH:
@@ -268,7 +329,43 @@ def see(focus: str | None = None) -> tuple[str, str, int, int]:
         f"Screenshot of {where}, {shot.width}x{shot.height}. Click coordinates are pixels in THIS image, "
         f"origin top-left. Look at the image and click what the owner asked for."
     )
+    if _LAST_HWND is not None and (spots := _controls(_LAST_HWND, path, (origin_x, origin_y), scale)):
+        _SPOTS.extend(spots)
+        note += (
+            "\nOn it, numbered (screen_click_at with `control` presses one of these; use x and y for anything "
+            "else):\n" + controls.listing(spots, (origin_x, origin_y), scale)
+        )
     return base64.b64encode(raw).decode("ascii"), note, shot.width, shot.height
+
+
+def _controls(hwnd: int, picture: Path, origin: tuple[int, int], scale: float) -> list[Spot]:
+    """Numbered things to press. The picture alone still works when neither way finds any."""
+    spots: list[Spot] = []
+    with contextlib.suppress(Exception):
+        spots = controls.named(hwnd)
+    if len(spots) < controls.MIN_NAMED:
+        with contextlib.suppress(Exception):
+            spots = spots + controls.read(picture, origin, scale)
+    return spots[: controls.MAX_SHOWN]
+
+
+def _title(hwnd: int) -> str:
+    buf = ctypes.create_unicode_buffer(256)
+    ctypes.windll.user32.GetWindowTextW(hwnd, buf, 256)
+    return buf.value or "the window in front"
+
+
+def click_control(number: int) -> str:
+    """Click a numbered control from the last look. Payment, delete and sign-out ones are never pressed."""
+    if not 1 <= number <= len(_SPOTS):
+        raise HandsError(f"no control number {number} in the last screenshot; look again with screen_see")
+    spot = _SPOTS[number - 1]
+    if RISKY.search(spot.name):
+        raise HandsError(
+            f"\u201c{spot.name[:60]}\u201d is a payment, delete or sign-out control, so it was not pressed"
+        )
+    _click_screen(spot.x, spot.y)
+    return f"Clicked \u201c{spot.name[:60]}\u201d."
 
 
 def _screen_point(x: int, y: int) -> tuple[int, int]:
@@ -302,8 +399,20 @@ def _orb_windows() -> list[int]:
 
 
 def click(x: int, y: int) -> str:
-    """Move VOID's pointer to the spot and click. The owner's mouse is put back afterwards."""
+    """Click a point of the last screenshot. The owner's mouse is put back afterwards."""
     sx, sy = _screen_point(int(x), int(y))
+    near = min(_SPOTS, key=lambda s: abs(s.x - sx) + abs(s.y - sy), default=None)
+    if near is not None and abs(near.x - sx) + abs(near.y - sy) <= 24 and RISKY.search(near.name):
+        raise HandsError(
+            f"\u201c{near.name[:60]}\u201d is a payment, delete or sign-out control, so it was not pressed"
+        )
+    _click_screen(sx, sy)
+    # Coords stay in the model tool log via for_model; owner-facing text stays discreet.
+    return "Clicked the control."
+
+
+def _click_screen(sx: int, sy: int) -> None:
+    """Move VOID's pointer to the spot, click, and put the owner's mouse back."""
     from void.control import cursor
 
     cursor.point_at(sx, sy)
@@ -336,8 +445,25 @@ def click(x: int, y: int) -> str:
     finally:
         user32.SetCursorPos(saved.x, saved.y)
         # Keep the target app in front until the turn ends — restoring VOID between clicks made clicks miss it.
-    # Coords stay in the model tool log via for_model; owner-facing text stays discreet.
-    return "Clicked the control."
+
+
+def scroll(clicks: int) -> str:
+    """Scroll the last window looked at. Negative goes down."""
+    if _LAST is None:
+        raise HandsError("look at the screen first with screen_see")
+    origin_x, origin_y, width, height, scale = _LAST
+    user32 = ctypes.windll.user32
+    saved = wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(saved))
+    try:
+        user32.SetCursorPos(origin_x + round(width * scale / 2), origin_y + round(height * scale / 2))
+        time.sleep(0.05)
+        for _ in range(min(20, abs(clicks))):
+            user32.mouse_event(0x0800, 0, 0, 120 if clicks > 0 else -120, 0)
+            time.sleep(0.02)
+    finally:
+        user32.SetCursorPos(saved.x, saved.y)
+    return "Scrolled up." if clicks > 0 else "Scrolled down."
 
 
 def type_text(text: str) -> str:
@@ -372,10 +498,31 @@ def press(key: str) -> str:
         "ctrl+s": "{Ctrl}s",
         "ctrl+a": "{Ctrl}a",
         "alt+f": "{Alt}f",
+        "shift+tab": "{Shift}{Tab}",
+        "space": "{Space}",
+        "up": "{Up}",
+        "down": "{Down}",
+        "left": "{Left}",
+        "right": "{Right}",
+        "page up": "{PageUp}",
+        "page down": "{PageDown}",
+        "home": "{Home}",
+        "end": "{End}",
+        "ctrl+f": "{Ctrl}f",
+        "ctrl+l": "{Ctrl}l",
+        "ctrl+t": "{Ctrl}t",
+        "ctrl+k": "{Ctrl}k",
+        "ctrl+e": "{Ctrl}e",
+        "ctrl+c": "{Ctrl}c",
+        "ctrl+z": "{Ctrl}z",
+        "ctrl+tab": "{Ctrl}{Tab}",
+        "alt+left": "{Alt}{Left}",
+        "f5": "{F5}",
     }
-    chord = allowed.get(key.strip().lower())
+    wanted = re.sub(r"\s*\+\s*", "+", key.strip().lower()).replace("arrow", "").replace("_", " ").strip()
+    chord = allowed.get({"pageup": "page up", "pagedown": "page down"}.get(wanted, wanted))
     if chord is None:
-        raise HandsError("key must be enter, tab, escape, backspace, ctrl+n, ctrl+s, ctrl+a, or alt+f")
+        raise HandsError("key must be one of: " + ", ".join(allowed))
     import uiautomation as auto
 
     auto.SendKeys(chord)

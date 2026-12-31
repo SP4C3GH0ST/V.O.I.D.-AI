@@ -1,5 +1,7 @@
+import pytest
+
 from void.control.browser import search_url, site_for
-from void.runtime.site_intent import looks_like_title, requested_site_action
+from void.runtime.site_intent import looks_like_title, requested_site_action, tab_question, wants_new_tab
 
 
 def test_site_names_resolve() -> None:
@@ -92,3 +94,30 @@ def test_leftover_artifact_chat_is_not_a_song_title() -> None:
     assert not looks_like_title(dump)
     assert looks_like_title("Innerbloom by Rufus Du Sol")
     assert looks_like_title("Rufus Du Sol Innerbloom")
+
+
+def test_a_plain_search_on_a_named_site_leaves_the_tab_open_to_ask() -> None:
+    found = tab_question("search lofi beats on youtube")
+    assert found is not None and (found.site, found.query) == ("youtube.com", "lofi beats")
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "search lofi beats on youtube in a new tab",
+        "search lofi beats on youtube in the same tab",
+        "search lofi beats on youtube, it is already open",
+        "play lofi beats on youtube",
+        "search innerbloom on youtube music",
+        "open youtube",
+        "what is a tide pool",
+        "search for it again",
+    ],
+)
+def test_the_tab_is_not_asked_about_when_it_is_clear_or_does_not_matter(said: str) -> None:
+    assert tab_question(said) is None
+
+
+def test_a_new_tab_is_heard() -> None:
+    assert wants_new_tab("in a new tab please") and wants_new_tab("use another tab")
+    assert not wants_new_tab("what is new on youtube")

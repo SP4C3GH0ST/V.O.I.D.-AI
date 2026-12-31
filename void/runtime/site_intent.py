@@ -83,6 +83,26 @@ class SiteAction:
     play: bool
 
 
+_NEW_TAB = re.compile(r"\b(?:new|another|separate|fresh)\s+(?:tab|window)\b", re.IGNORECASE)
+_SAME_TAB = re.compile(
+    r"\b(?:same|that|this|open|current|existing)\s+(?:tab|window|one)\b|\balready\s+open\b", re.IGNORECASE
+)
+
+
+def wants_new_tab(text: str) -> bool:
+    return bool(_NEW_TAB.search(text))
+
+
+def tab_question(text: str) -> SiteAction | None:
+    """A plain search on a named site that leaves open which tab to use. Playing has its own route and just plays."""
+    if len(text) > 300 or _NEW_TAB.search(text) or _SAME_TAB.search(text) or site_for(text) is None:
+        return None
+    action = requested_site_action(text)
+    if action is None or action.play or not action.query or action.site == "music.youtube.com":
+        return None
+    return action
+
+
 def _owner_lines(history: list[Any] | None) -> list[str]:
     lines: list[str] = []
     for message in history or []:

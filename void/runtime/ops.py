@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any, TypeVar, cast
 from uuid import UUID
@@ -23,6 +24,7 @@ from void.domain.models import (
     ProjectStatus,
 )
 from void.persistence import agent_repo, memory_repo, project_repo, speech_repo
+from void.personal.profile import learn_address
 from void.projects.dag import ProjectPlanError, demo_report_plan, validate_dag
 from void.runtime.disclosure import is_pc_control_topic, with_access
 from void.voice import lexicon
@@ -30,6 +32,21 @@ from void.voice import lexicon
 log = logging.getLogger("void.ops")
 
 PRINCIPAL = "owner"
+_SMALL = {
+    "the",
+    "that",
+    "and",
+    "for",
+    "you",
+    "about",
+    "forget",
+    "delete",
+    "remove",
+    "memory",
+    "saved",
+    "please",
+    "from",
+}
 T = TypeVar("T")
 EmitMemory = Callable[[dict[str, Any]], None]
 
@@ -101,6 +118,9 @@ class ChatOps:
 
         asked_scope = "routine" if (kind or "").lower() == "routine" else (scope or "global")
         use_scope = classify_memory(content, kind=kind or "fact", scope=asked_scope, use_model=True)
+
+        # "Call me boss" is used in the next sentence already, not only when the model reads its memories.
+        learn_address(content)
 
         async def go() -> str:
             async with self._sm() as s:
@@ -200,6 +220,47 @@ class ChatOps:
         except Exception:
             log.exception("lexicon refresh failed")
             return 0
+
+    def forget(self, query: str) -> str:
+        """Remove the one memory that is meant. Several that fit are listed instead, so none is lost by a guess."""
+
+        def words(text: str) -> set[str]:
+            return {w for w in re.findall(r"[a-z0-9]{3,}", text.lower()) if w not in _SMALL}
+
+        wanted = words(query)
+
+        async def go() -> str:
+            async with self._sm() as s:
+                items = await memory_repo.list_memories(s, principal_id=PRINCIPAL, limit=500)
+                scored = sorted(
+                    ((len(wanted & words(m.content)) / max(1, len(wanted)), m) for m in items),
+                    key=lambda pair: -pair[0],
+                )
+                close = [m for score, m in scored if score >= 0.6 and score >= scored[0][0] - 0.1]
+                if not close:
+                    return "FAILED: no saved memory says that."
+                if len(close) > 1:
+                    listed = "\n".join(f"- {m.content[:160]}" for m in close[:6])
+                    return f"FAILED: several memories fit. Ask which one is meant:\n{listed}"
+                gone = close[0]
+                await memory_repo.delete_memory(s, principal_id=PRINCIPAL, memory_id=gone.id)
+                await s.commit()
+            self._notify_memory(
+                {
+                    "category": "memory",
+                    "scope": gone.scope,
+                    "action": "deleted",
+                    "label": "MEMORY UPDATED",
+                    "memory_id": str(gone.id),
+                }
+            )
+            if re.search(
+                r"\b(?:call|address)(?:ed)?\s+(?:me|them|the\s+owner|as)\b", gone.content, re.IGNORECASE
+            ):
+                learn_address("stop calling me that")
+            return f"Forgot: {gone.content[:200]}"
+
+        return self._run(go())
 
     def remember_routine(self, content: str) -> str:
         return self.remember(content, scope="routine", kind="routine")
