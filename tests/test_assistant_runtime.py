@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from datetime import datetime
@@ -464,6 +465,40 @@ async def test_remember_that_is_kept_at_once_without_a_round_of_tools(tmp_path: 
     assert len(ops.kept) == 2
 
 
+async def test_a_model_that_refuses_tools_beside_a_form_gets_the_form_alone(tmp_path: Path) -> None:
+    sent: list[bool] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/api/chat":
+            return httpx.Response(200, json={"models": []})
+        body = json.loads(request.content)
+        sent.append(bool(body.get("tools")))
+        if body.get("tools") and body.get("format"):
+            return httpx.Response(
+                400, json={"error": "Cannot use response_format or json_schema with tools."}
+            )
+        return _reply('{"gate": "B7"}')
+
+    async def history(_ref: str) -> list[dict[str, Any]]:
+        return []
+
+    form = httpx.MockTransport(handle)
+    rt = AssistantRuntime("http://127.0.0.1:1", (MODEL,), tmp_path, history, transport=form)
+    tools = [{"type": "function", "function": {"name": "look", "parameters": {}}}]
+
+    async def plan() -> str:
+        words = [{"role": "user", "content": "Which gate?"}]
+        parts = [p async for p in rt._chat(MODEL, words, tools, False, FORM)]
+        return "".join((p.get("message") or {}).get("content") or "" for p in parts)
+
+    try:
+        assert await plan() == '{"gate": "B7"}' and sent == [True, False]
+        # It is known from then on, and saves the refused try.
+        assert await plan() == '{"gate": "B7"}' and sent == [True, False, False]
+    finally:
+        await rt.aclose()
+
+
 async def test_a_model_that_misses_the_form_is_told_about_it_in_words(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -506,3 +541,41 @@ async def test_a_model_that_misses_the_form_is_told_about_it_in_words(
         assert len(asked) == 4 and "JSON schema" not in asked[-1]
     finally:
         await rt.aclose()
+
+
+async def test_whoever_asks_for_a_model_on_its_way_waits_for_the_same_load(tmp_path: Path) -> None:
+    here, posts, asked, comes = set[str](), list[str](), asyncio.Event(), asyncio.Event()
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": [{"name": n} for n in here]})
+        if request.url.path == "/api/generate":
+            posts.append(json.loads(request.content)["model"])
+            asked.set()
+            await comes.wait()
+            here.add("qwen3:8b")
+        return httpx.Response(200, json={})
+
+    async def history(_ref: str) -> list[dict[str, Any]]:
+        return []
+
+    transport = httpx.MockTransport(handle)
+    rt = AssistantRuntime("http://127.0.0.1:1", (MODEL,), tmp_path, history, transport=transport)
+    first = asyncio.create_task(rt.warm_up(MODEL))
+    await asyncio.wait_for(asked.wait(), 5)
+    # A question, and the start of the app: neither loads it a second time.
+    others = [asyncio.create_task(rt.prepare_model(MODEL)), asyncio.create_task(rt.warm_up(MODEL))]
+    await asyncio.sleep(0.02)
+    assert not any(t.done() for t in others)
+    comes.set()
+    await asyncio.wait_for(asyncio.gather(first, *others), 5)
+    assert posts == ["qwen3:8b"] and rt.loading_models == set()
+    await rt.aclose()
+
+
+async def test_the_clock_is_the_last_line_of_the_instructions(tmp_path: Path) -> None:
+    _, bodies = await _run(tmp_path, lambda n, body: _reply("Hello."))
+    system = bodies[0]["messages"][0]["content"]
+    # What stands before it is read once and not again every minute.
+    assert re.search(r"\n\nLocal clock: \d\d:\d\d \(\w+\)\.$", system) and system.count("Local clock:") == 1
+    assert f"Today is {datetime.now():%A}" in system

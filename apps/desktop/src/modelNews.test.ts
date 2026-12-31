@@ -4,7 +4,7 @@ import { about, modelNews } from "./modelNews";
 import { isPlace } from "./screens/models/AddModel";
 
 const READY: ReadyOut = { ready: true, chat: true, speech: true, warming: [], detail: "Ready", stand_in: "", coming: null };
-const coming = (more: Partial<NonNullable<ReadyOut["coming"]>>) => ({ name: "Gemma 4 12B", work: "chat", seconds: 118, percent: 10, ready: false, ...more });
+const coming = (more: Partial<NonNullable<ReadyOut["coming"]>>) => ({ name: "Gemma 4 12B", work: "chat", seconds: 118, percent: 10, ready: false, picked: false, ...more });
 
 test("the owner is told who answers now and when the better model takes over", () => {
   expect(modelNews(READY)).toBeNull();
@@ -18,6 +18,12 @@ test("the owner is told who answers now and when the better model takes over", (
   expect(modelNews({ ...READY, warming: ["gemma4:12b"], coming: coming({ work: "", seconds: 4 }) })).toContain("ready in a few seconds");
   expect(modelNews({ ...READY, coming: coming({ work: "", ready: true }) })).toBeNull();
   expect(modelNews({ ...READY, warming: ["gemma4:12b"] })).toContain("Loading gemma4:12b");
+});
+
+test("a model that was picked in the chat is not called better, only expected", () => {
+  const kimi = { name: "Kimi Linear 48B", seconds: 240, picked: true };
+  expect(modelNews({ ...READY, stand_in: "Gemma 4 12B", coming: coming(kimi) })).toBe("Gemma 4 12B answers until Kimi Linear 48B is here, in about 4 minutes.");
+  expect(modelNews({ ...READY, coming: coming({ ...kimi, ready: true }) })).toBe("Kimi Linear 48B is here and answers from now on.");
 });
 
 test("times are told roughly", () => {

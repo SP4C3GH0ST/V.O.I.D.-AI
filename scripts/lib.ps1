@@ -200,5 +200,7 @@ function Start-ModelWarmup([string]$Model = '') {
         '--max-time', '600',
         '-o', "`"$log`""
     ) | Out-Null
+    # V.O.I.D. reads a large model into the memory first. This one is on its way already, so it leaves it alone.
+    $env:VOID_WARMING = $Model
     Write-Ok "loading $Model in the background (keep 24h)"
 }

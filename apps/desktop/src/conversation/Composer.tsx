@@ -1,11 +1,19 @@
 import { ArrowUp, Brain, FileText, Gauge, Mic, Paperclip, Square, Volume2, VolumeX, X, Zap } from "lucide-react";
+import type { UsableModel } from "@void/contracts";
 import { useLayoutEffect, type KeyboardEvent, type RefObject } from "react";
-import { MAX_MESSAGE_CHARS } from "../../electron/bridge";
+import { MAX_MESSAGE_CHARS, type MakeOptions } from "../../electron/bridge";
 import { ChatPermissionsMenu } from "./ChatPermissions";
+import { MAKE_ICONS, MakeBar } from "./MakeBar";
+import { startMaking, stopMaking, type MakeKind } from "./making";
 import { ModelPick } from "./ModelPick";
 import type { Mode, ModeId } from "./modes";
 
 const ICONS: Record<ModeId, typeof Zap> = { quick: Zap, balanced: Gauge, deep: Brain };
+
+const MAKES: readonly { kind: MakeKind; label: string; title: string }[] = [
+  { kind: "picture", label: "Picture", title: "Make a picture from your words" },
+  { kind: "video", label: "Video", title: "Make a video with sound from your words" },
+];
 
 interface Props {
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -14,8 +22,12 @@ interface Props {
   mode: Mode;
   modes: readonly { id: ModeId; label: string }[];
   setMode: (id: ModeId) => void;
-  models: readonly string[];
+  models: readonly UsableModel[];
   model: string;
+  /** "Picture" or "Video" is on. */
+  make: MakeOptions | null;
+  /** False beside the code, where nothing is painted. */
+  canMake: boolean;
   setModel: (model: string) => void;
   available: boolean;
   busy: boolean;
@@ -49,6 +61,12 @@ export function Composer(p: Props) {
     }
   };
   const left = MAX_MESSAGE_CHARS - p.draft.length;
+  const make = p.make;
+  const toggle = (kind: MakeKind) => {
+    if (make?.kind === kind) stopMaking();
+    else startMaking(kind);
+    p.inputRef.current?.focus();
+  };
 
   return (
     <form
@@ -71,6 +89,7 @@ export function Composer(p: Props) {
           ))}
         </div>
       )}
+      {make && <MakeBar make={make} models={p.models} />}
       <label className="sr-only" htmlFor="composer">
         Message V.O.I.D.
       </label>
@@ -80,7 +99,7 @@ export function Composer(p: Props) {
         value={p.draft}
         onChange={(e) => p.setDraft(e.target.value)}
         onKeyDown={onKey}
-        placeholder={p.available ? "Message V.O.I.D." : "The local model is not ready yet"}
+        placeholder={!p.available ? "The local model is not ready yet" : make ? `Describe the ${make.kind} you want` : "Message V.O.I.D."}
         maxLength={MAX_MESSAGE_CHARS}
         rows={1}
       />
@@ -88,9 +107,27 @@ export function Composer(p: Props) {
         <button type="button" className="icon-btn" aria-label="Add file" title="Add a file of any format" onClick={p.onAttach}>
           <Paperclip size={16} aria-hidden />
         </button>
+        {p.canMake && MAKES.filter(({ kind }) => p.models.some((m) => m.kind === kind)).map(({ kind, label, title }) => {
+          const Icon = MAKE_ICONS[kind];
+          return (
+            <button key={kind} type="button" className={make?.kind === kind ? "make-btn on" : "make-btn"} aria-pressed={make?.kind === kind} title={title} onClick={() => toggle(kind)}>
+              <Icon size={15} aria-hidden />
+              <span>{label}</span>
+            </button>
+          );
+        })}
         <ChatPermissionsMenu />
-        <ModelPick models={p.models} value={p.model} onChange={p.setModel} />
-        <fieldset className="modes">
+        <ModelPick
+          models={p.models}
+          value={p.model}
+          onChange={(model) => {
+            stopMaking();
+            p.setModel(model);
+          }}
+          make={make}
+          onMake={p.canMake ? startMaking : undefined}
+        />
+        {!make && <fieldset className="modes">
           <legend className="sr-only">Reply mode</legend>
           {p.modes.map((m) => {
             const Icon = ICONS[m.id];
@@ -102,13 +139,15 @@ export function Composer(p: Props) {
               </label>
             );
           })}
-        </fieldset>
+        </fieldset>}
         <span className="composer-hint">
           {p.voice.listening && !p.talking
             ? "Listening… I send it when you pause."
             : left < 1000
               ? `${left} characters left`
-              : p.mode.hint}
+              : make
+                ? `Made on this PC. ${make.kind === "video" ? "A video takes some minutes." : "It appears here in the chat."}`
+                : p.mode.hint}
         </span>
         {p.voice.speaking && !p.talking && (
           <button type="button" className="icon-btn" aria-label="Stop speaking" title="Stop speaking (barge-in)" onClick={p.onStopSpeaking}>

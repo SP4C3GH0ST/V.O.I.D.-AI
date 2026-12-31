@@ -219,6 +219,10 @@ async def test_the_answer_to_that_question_is_the_order_again() -> None:
     assert yes is not None and yes.ask == "Switch the microphone"
     assert no is not None and no.reply is not None
     assert await talk._answer(offer, "what is the time?", "") is None
+    # What was set beside the message box is still set after the yes.
+    set_so = {"kind": "picture", "model": "krea2-turbo"}
+    yes = await talk._answer(offer | {"make": set_so}, "yes", "")
+    assert yes is not None and yes.make == set_so
 
 
 async def test_what_windows_does_not_show_is_not_claimed(

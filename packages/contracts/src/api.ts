@@ -954,7 +954,7 @@ export interface paths {
         put?: never;
         /**
          * Warm Model
-         * @description Load a local model into VRAM in the background (Deep cold-start from USB is otherwise minutes).
+         * @description The owner picked this model in the chat: it comes in the background while another one answers.
          */
         post: operations["warm_model_v1_models_warm_post"];
         delete?: never;
@@ -2250,6 +2250,8 @@ export interface components {
             default_model: string;
             /** Items */
             items: components["schemas"]["Capability"][];
+            /** Models */
+            models?: components["schemas"]["UsableModel"][];
             /** Privacy Mode */
             privacy_mode: string;
             /** Runtime */
@@ -2336,6 +2338,11 @@ export interface components {
             name: string;
             /** Percent */
             percent: number;
+            /**
+             * Picked
+             * @default false
+             */
+            picked: boolean;
             /** Ready */
             ready: boolean;
             /** Seconds */
@@ -2750,6 +2757,7 @@ export interface components {
              * @default false
              */
             deep: boolean;
+            make?: components["schemas"]["Wanted"] | null;
             /** Model */
             model?: string | null;
             /**
@@ -3772,6 +3780,51 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * UsableModel
+         * @description A model that the owner can choose in the chat.
+         */
+        UsableModel: {
+            /**
+             * About
+             * @default
+             */
+            about: string;
+            /**
+             * Heavy
+             * @default false
+             */
+            heavy: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "talk" | "picture" | "video";
+            /**
+             * Longest S
+             * @default 0
+             */
+            longest_s: number;
+            /** Name */
+            name: string;
+            /**
+             * Ready
+             * @default true
+             */
+            ready: boolean;
+            /**
+             * Size
+             * @default 0
+             */
+            size: number;
+            /**
+             * Usual
+             * @default false
+             */
+            usual: boolean;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -3834,6 +3887,38 @@ export interface components {
              * @default []
              */
             voices: string[];
+        };
+        /**
+         * Wanted
+         * @description A picture or a video, chosen beside the message box and not in words. What is left open is decided as usual.
+         */
+        Wanted: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "picture" | "video";
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+            /**
+             * Quick
+             * @default false
+             */
+            quick: boolean;
+            /**
+             * Seconds
+             * @default 0
+             */
+            seconds: number;
+            /**
+             * Shape
+             * @default
+             * @enum {string}
+             */
+            shape: "" | "square" | "photo" | "wide" | "banner" | "portrait" | "tall" | "screen";
         };
     };
     responses: never;

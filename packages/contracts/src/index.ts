@@ -29,6 +29,7 @@ export type CompanionOut = Schemas["CompanionOut"];
 export type Preferences = Schemas["Preferences"];
 export type NoticeTextOut = Schemas["NoticeTextOut"];
 export type OverviewOut = Schemas["OverviewOut"];
+export type UsableModel = Schemas["UsableModel"];
 export type ListenOut = Schemas["ListenOut"];
 export type TurnOut = Schemas["TurnOut"];
 export type FileOpenOut = Schemas["FileOpenOut"];

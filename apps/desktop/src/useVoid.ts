@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Capabilities, CompanionOut, Health, ReadyOut, VoiceStatusOut, VoidEvent } from "@void/contracts";
 import type { ConnectionState } from "../electron/bridge";
+import { models, usable } from "./models";
 import {
   applyEvents,
   deriveView,
@@ -65,6 +66,7 @@ export function useVoid(): VoidState {
     setApiError(h.ok ? null : h.error);
   }, []);
   const refresh = useCallback(() => load(true), [load]);
+  useEffect(() => models.set(usable(caps)), [caps]);
 
   useEffect(() => {
     let turn = 0;

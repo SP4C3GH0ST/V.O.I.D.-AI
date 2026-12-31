@@ -16,6 +16,7 @@ _KEPT = 64
 """Longer lists, such as the vocabulary, are skipped over."""
 _MOST_TABLES = 100_000
 _LOOKED_UP = "per_layer_token_embd.weight"
+_LAYER = re.compile(r"blk\.(\d{1,4})\.")
 TABLE_ON_DRIVE = 4 * 1024**3
 """From this size on llama.cpp leaves such a table on the drive."""
 _SHARD = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
@@ -113,6 +114,11 @@ def _start(file: IO[bytes]) -> tuple[int, dict[str, Any]]:
 
 def _looked_up(piece: Path) -> list[tuple[int, int]]:
     """Where in this one file a table for looking up words lies: from byte, to byte."""
+    return [(start, end) for name, start, end in _places(piece) if name == _LOOKED_UP]
+
+
+def _places(piece: Path) -> list[tuple[str, int, int]]:
+    """Where in this one file each table of weights lies: its name, from byte, to byte."""
     with piece.open("rb") as file:
         tables, said = _start(file)
         if tables > _MOST_TABLES:
@@ -130,7 +136,7 @@ def _looked_up(piece: Path) -> list[tuple[int, int]]:
     size = piece.stat().st_size
     begins.sort()
     ends = [first + at for at, _ in begins[1:]] + [size]
-    return [(first + at, end) for (at, name), end in zip(begins, ends, strict=True) if name == _LOOKED_UP]
+    return [(name, first + at, end) for (at, name), end in zip(begins, ends, strict=True)]
 
 
 def resting(path: Path) -> int:
@@ -151,6 +157,20 @@ def loaded_parts(path: Path, size: int) -> tuple[tuple[int, int], ...]:
             parts.append((at, start))
             at = end
     return tuple(p for p in (*parts, (at, size)) if p[1] > p[0])
+
+
+@lru_cache(maxsize=64)
+def first_layers(path: Path, size: int, layers: int) -> tuple[tuple[int, int], ...]:
+    """Where the first so many layers lie, with the words that the model knows, as (from byte, to byte)."""
+    parts: list[tuple[int, int]] = []
+    for name, start, end in _places(path):
+        layer = _LAYER.match(name)
+        wanted = int(layer[1]) < layers if layer else name.startswith("token_embd")
+        if wanted and parts and parts[-1][1] == start:
+            parts[-1] = (parts[-1][0], end)
+        elif wanted:
+            parts.append((start, end))
+    return tuple(parts)
 
 
 @lru_cache(maxsize=256)

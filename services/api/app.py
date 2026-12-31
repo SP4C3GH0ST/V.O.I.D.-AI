@@ -81,6 +81,7 @@ from void.domain.models import (
     SkillDefinition,
     ToolDefinition,
     ToolTestReport,
+    UsableModel,
     utcnow,
 )
 from void.models import suite
@@ -93,8 +94,9 @@ from void.models.fetch import Fetcher, FetchError
 from void.models.fetch import store as model_store
 from void.models.learned import Measured
 from void.models.optimise import OptimiseError, Optimiser
-from void.models.pc import country, this_pc
-from void.models.shelf import book, worth
+from void.models.pc import country, slow, this_pc, volume
+from void.models.shelf import book, called, names, worth
+from void.models.tune import WINDOW
 from void.persistence import agent_repo, memory_repo, project_repo, repo, speech_repo, tool_repo
 from void.persistence.db import make_engine, make_sessionmaker
 from void.personal import habits
@@ -103,6 +105,7 @@ from void.pictures.catalog import PictureModel
 from void.pictures.engine import EngineError
 from void.pictures.library import LibraryError
 from void.pictures.studio import Studio
+from void.pictures.wish import Wanted
 from void.projects import ProjectPlanError, next_weekly_run, validate_dag
 from void.runtime import greeting
 from void.runtime.assistant import AssistantRuntime
@@ -125,6 +128,10 @@ API_VERSION = "0.1.0"
 MIN_TOKEN_CHARS = 32
 MAX_VIDEO_BYTES = 120_000_000
 WARM_ORDER = "warm-model.json"
+STARTED = "VOID_WARMING"
+"""The start script names here the model that it told Ollama to load."""
+SPEECH_WAITS_S = 90.0
+"""So long speech recognition leaves a slow drive to the first language model."""
 NEWS_FRESH = timedelta(hours=12)
 OWNER = Principal(id="owner", device_id="desktop", is_owner=True)
 LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1", "[::1]"]
@@ -147,6 +154,8 @@ class MessageIn(BaseModel):
     timezone: str | None = Field(default=None, max_length=64)
     # The folder and file that are open in Code while this is asked.
     code: CodeContext | None = None
+    # "Picture" or "Video" is on beside the message box: the text describes what to make.
+    make: Wanted | None = None
 
 
 class GreetingOut(BaseModel):
@@ -714,6 +723,8 @@ class ComingOut(BaseModel):
     seconds: int
     percent: int
     ready: bool
+    picked: bool = False
+    """The owner picked it in the chat."""
 
 
 class ReadyOut(BaseModel):
@@ -1009,13 +1020,18 @@ def create_app(
         settings.workspace_dir.mkdir(parents=True, exist_ok=True)
         app.state.void = state
         warming: asyncio.Task[None] | None = None
+        speech: asyncio.Task[None] | None = None
         if preload:
-            voice.preload()
+            if conductor is not None and await asyncio.to_thread(_share_a_slow_drive, settings):
+                speech = asyncio.create_task(_speech_afterwards(state, conductor), name="speech-afterwards")
+            else:
+                voice.preload()
 
             if conductor is not None:
                 # Always boot the default model. Deep loads a second model later, in the background,
                 # and must not hold the loading screen.
                 state.boot_started_at = time.monotonic()
+                conductor.already = {os.environ[STARTED]} if os.environ.get(STARTED) else set()
                 warming = asyncio.create_task(_bring_talker(state, conductor))
         await _fail_orphaned_runs(state)
         await state.agents.fail_orphaned()
@@ -1045,6 +1061,8 @@ def create_app(
                 recover.cancel()
             if warming is not None:
                 warming.cancel()
+            if speech is not None:
+                speech.cancel()
             if conductor is not None:
                 await conductor.stop()
             if learner is not None:
@@ -1180,6 +1198,42 @@ async def _usable_models(st: AppState) -> set[str]:
     return here or set(st.settings.allowed_local_models)
 
 
+async def _models_to_choose(st: AppState) -> list[UsableModel]:
+    """What the list under the message box shows: language models, and those for pictures and videos."""
+    here = sorted(await _usable_models(st))
+    rt = st.runtime
+    facts = await rt.know_all() if isinstance(rt, AssistantRuntime) else {}
+    pc, readable = await asyncio.to_thread(this_pc), names(here)
+
+    def talks(model: str) -> UsableModel | None:
+        name = model.removeprefix("ollama/")
+        known, listed = facts.get(name), book(name)
+        if known is not None and known.known and not known.talks:
+            return None
+        return UsableModel(
+            id=model,
+            name=readable[model],
+            kind="talk",
+            about=listed.about if listed else "",
+            usual=model == st.settings.default_model,
+            heavy=known is not None and bool(pc.card_gb) and known.fits(pc, WINDOW) != "card",
+            size=known.size if known is not None else 0,
+        )
+
+    makes = await asyncio.to_thread(st.pictures.listed)
+    return [m for m in map(talks, here) if m is not None] + [UsableModel.model_validate(m) for m in makes]
+
+
+async def _speech_afterwards(st: AppState, conductor: Conductor) -> None:
+    """Speech recognition comes once a model answers. From one slow drive, two at once take many times longer."""
+    until = time.monotonic() + SPEECH_WAITS_S
+    while time.monotonic() < until and not conductor.answering:
+        if st.settings.default_model in st.ready_models or await conductor.models.loaded_on_gpu():
+            break
+        await asyncio.sleep(1.0)
+    st.voice.preload()
+
+
 async def _bring_talker(st: AppState, conductor: Conductor) -> None:
     """Load the talking model, and one that answers sooner when that takes long."""
     model = st.settings.default_model
@@ -1242,6 +1296,12 @@ async def _settle_models(st: AppState) -> None:
         await asyncio.to_thread(_keep_warm_order, st.settings.data_dir / WARM_ORDER, order)
 
 
+def _share_a_slow_drive(settings: Settings) -> bool:
+    """Speech recognition and the language models lie on the same slow drive."""
+    speech, talk = settings.asr_root, model_store()
+    return talk is not None and slow(speech) and volume(speech) == volume(talk)
+
+
 async def _no_facts() -> dict[str, Facts | None]:
     return {}
 
@@ -1261,18 +1321,14 @@ def _place(typed: str) -> Path:
     return path
 
 
-def _called(model: str) -> str:
-    listed = book(model)
-    return listed.name if listed else model
-
-
 def _coming(conductor: Conductor | None) -> ComingOut | None:
     now = conductor.news if conductor is not None else None
     if now is None:
         return None
     return ComingOut(
-        name=_called(now.model),
+        name=called(now.model),
         work=now.work,
+        picked=conductor is not None and now.model == conductor.wish,
         seconds=round(now.left_s),
         percent=round(100 * now.done / now.total) if now.total else 0,
         ready=bool(now.ready_at),
@@ -1415,6 +1471,7 @@ def _routes(app: FastAPI) -> None:
             privacy_mode=st.settings.privacy_mode,
             default_model=st.settings.default_model,
             allowed_models=sorted(await _usable_models(st)),
+            models=await _models_to_choose(st),
             items=[
                 Capability(
                     name="chat",
@@ -1622,6 +1679,7 @@ def _routes(app: FastAPI) -> None:
                 research_model=research,
                 deep=deep,
                 code=body.code,
+                wanted=body.make,
             )
         except ConversationGone:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found") from None
@@ -3967,8 +4025,12 @@ def _routes(app: FastAPI) -> None:
         body: ModelWarmIn,
         _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))],
     ) -> ModelWarmOut:
-        """Load a local model into VRAM in the background (Deep cold-start from USB is otherwise minutes)."""
+        """The owner picked this model in the chat: it comes in the background while another one answers."""
         st = _state(request)
+        if body.model in ("auto", "ollama/auto"):
+            if st.conductor is not None and not st.companion.low_power:
+                st.conductor.pick("")
+            return ModelWarmOut(model="auto", warming=False)
         name = body.model.removeprefix("ollama/")
         model = body.model if body.model.startswith("ollama/") else f"ollama/{name}"
         if model not in await _usable_models(st):
@@ -3979,6 +4041,12 @@ def _routes(app: FastAPI) -> None:
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE, "model warmup needs the assistant runtime"
             )
+
+        if st.conductor is not None:
+            here = name in await rt.loaded_on_gpu()
+            if not st.companion.low_power:
+                st.conductor.pick(name)
+            return ModelWarmOut(model=model, warming=not here and not st.companion.low_power)
 
         if model in st.ready_models:
             return ModelWarmOut(model=model, warming=False)
@@ -4023,7 +4091,7 @@ def _routes(app: FastAPI) -> None:
         rt = st.runtime
         if isinstance(rt, AssistantRuntime):
             warming_ids |= {m.removeprefix("ollama/") for m in rt.loading_models}
-        warming = sorted(warming_ids)
+        warming = sorted(called(m) for m in warming_ids)
         waited = time.monotonic() - st.boot_started_at if st.boot_started_at else 0.0
         # Soft-open quickly so an Ollama update / slow USB disk cannot trap the owner.
         soft = blocking and waited >= 8.0
@@ -4048,7 +4116,9 @@ def _routes(app: FastAPI) -> None:
             speech=speech,
             warming=warming,
             detail=detail,
-            stand_in=_called(conductor.stand_in) if conductor is not None and standing_in else "",
+            stand_in=called(conductor.stand_in)
+            if conductor is not None and standing_in and not conductor.switching
+            else "",
             coming=_coming(conductor),
         )
 

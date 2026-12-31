@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
@@ -23,6 +24,7 @@ from void.domain.models import (
     RunStatus,
 )
 from void.persistence import repo
+from void.pictures.wish import Wanted
 from void.runtime.base import (
     AgentRuntime,
     Completed,
@@ -90,6 +92,16 @@ class Said:
     """The owner's request with the choice they just made, for the model to carry out."""
     keep: dict[str, Any] = field(default_factory=dict)
     """Stored with the model's answer, so an interrupted question can be taken up again."""
+    make: dict[str, Any] | None = None
+    """What was set for the picture or video that `ask` is about."""
+
+
+_ANSWER = re.compile(
+    r"^\W*(?:yes|yeah|yep|sure|ok(?:ay)?|go\s+ahead|no|nope|cancel|never\s*mind)"
+    r"(?:\W+(?:please|sir|thanks?(?:\s+you)?|do\s+(?:it|that|so)))*\W*$",
+    re.IGNORECASE,
+)
+"""An answer to V.O.I.D.'s question, also while "Picture" is on: nobody wants a picture of the word "yes"."""
 
 
 class Conversationalist(Protocol):
@@ -147,6 +159,7 @@ class RunManager:
         research_model: str | None = None,
         deep: bool = False,
         code: CodeContext | None = None,
+        wanted: Wanted | None = None,
     ) -> tuple[Run, Conversation]:
         if len(self._tasks) >= self._max:
             raise RunCapacity
@@ -180,6 +193,7 @@ class RunManager:
                     "reasoning": True if is_deep else reasoning,
                     "spoken": spoken,
                     "deep": is_deep,
+                    **({"make": wanted.model_dump()} if wanted is not None else {}),
                     **({"guest": self._voice.guest} if spoken and self._voice and self._voice.guest else {}),
                 },
             )
@@ -197,6 +211,7 @@ class RunManager:
                 text,
                 research_model=research_model,
                 code=code,
+                wanted=wanted,
             ),
             name=f"run-{run.id}",
         )
@@ -266,17 +281,20 @@ class RunManager:
         said: str,
         research_model: str | None = None,
         code: CodeContext | None = None,
+        wanted: Wanted | None = None,
     ) -> None:
         voice = self._voice if spoken else None
         if voice is None:
-            await self._generate(run, session_ref, prompt, reasoning, None, said, research_model, code)
+            await self._generate(
+                run, session_ref, prompt, reasoning, None, said, research_model, code, wanted
+            )
             return
         self._spoken_run = run.id
         completed = False
         await voice.begin_reply()
         try:
             completed = await self._generate(
-                run, session_ref, prompt, reasoning, voice, said, research_model, code
+                run, session_ref, prompt, reasoning, voice, said, research_model, code, wanted
             )
         finally:
             if self._spoken_run == run.id:
@@ -293,6 +311,7 @@ class RunManager:
         said: str,
         research_model: str | None = None,
         code: CodeContext | None = None,
+        wanted: Wanted | None = None,
     ) -> bool:
         """Runs the model to the end. True when the reply completed."""
         buffer: list[str] = []
@@ -339,7 +358,7 @@ class RunManager:
             async with limit:
                 heard = (
                     None
-                    if self.talk is None
+                    if self.talk is None or (wanted is not None and not _ANSWER.match(said))
                     else await self.talk.hear(run.conversation_id, said, spoken=voice is not None)
                 )
                 if heard is not None and heard.reply is not None:
@@ -353,6 +372,7 @@ class RunManager:
                     return True
                 if heard is not None and heard.ask:
                     prompt, said = prompt.replace(said, heard.ask, 1), heard.ask
+                    wanted = Wanted.model_validate(heard.make) if heard.make else None
                 keep = heard.keep if heard is not None else {}
                 stream = self._runtime.stream(
                     session_ref=session_ref,
@@ -363,6 +383,7 @@ class RunManager:
                     spoken=voice is not None,
                     research_model=research_model,
                     code=code,
+                    wanted=wanted,
                     extra_instruction=None
                     if voice is None or voice.guest is None
                     else _GUEST.format(voice.guest),

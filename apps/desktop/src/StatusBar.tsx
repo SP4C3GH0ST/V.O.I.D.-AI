@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { inboxCleared, inboxItems, inboxRead, unreadCount } from "./unread";
 import { EMPTY_METER, lasted, readMeter } from "./meter";
 import { noticeSeen } from "./Notices";
+import { modelName, models } from "./models";
 import { overview } from "./overview";
 import { panel } from "./panels";
 import { useStore } from "./store";
@@ -33,6 +34,7 @@ export function StatusBar({ state, onOpenChats }: { state: VoidState; onOpenChat
   const cleared = useStore(inboxCleared);
   const seen = useStore(noticeSeen);
   const open = useStore(panel);
+  const known = useStore(models);
 
   useEffect(() => state.subscribe((e) => setMeter((m) => readMeter(m, e, fallback))), [fallback, state.subscribe]);
 
@@ -49,7 +51,7 @@ export function StatusBar({ state, onOpenChats }: { state: VoidState; onOpenChat
   const tasks = all.runs.filter((r) => LIVE.has(r.status)).length;
   const waiting = all.runs.filter((r) => r.status === "waiting_approval").length;
   const out = meter.completionTokens ?? (meter.written > 0 ? Math.ceil(meter.written) : null);
-  const model = (meter.model || savedModel(fallback)).replace(/^ollama\//, "");
+  const model = modelName(meter.model || savedModel(fallback), known);
   const mode = meter.mode || (saved("void.mode.v1") ?? "balanced");
 
   return (

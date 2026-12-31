@@ -212,7 +212,7 @@ class Companion:
             while True:
                 await asyncio.sleep(POWER_EVERY_S)
                 try:
-                    app, percent = await asyncio.to_thread(lambda: activity.others(meter.read()))
+                    app, percent = await asyncio.to_thread(lambda: activity.others(meter.read(), meter.held))
                     game = activity.shell_state() == activity.FULL_SCREEN_GAME
                     self._watch.update(app, percent, game, time.monotonic())
                     await self._apply_power()

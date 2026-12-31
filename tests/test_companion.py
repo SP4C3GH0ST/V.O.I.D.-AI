@@ -284,3 +284,24 @@ def test_the_picture_engine_is_not_taken_for_a_game(
     monkeypatch.setattr(activity, "get_settings", lambda: Settings(data_dir=tmp_path))
     monkeypatch.setattr("psutil.Process", Process)
     assert activity.others({-5: 90.0}) == ((None, 0.0) if own else ("tank.exe", 90.0))
+
+
+def test_a_moving_wallpaper_is_not_taken_for_a_game(monkeypatch: pytest.MonkeyPatch) -> None:
+    names = {-5: "webview.exe", -6: "tank.exe"}
+
+    class Process:
+        def __init__(self, pid: int) -> None:
+            self.pid = pid
+
+        def name(self) -> str:
+            return names[self.pid]
+
+        def exe(self) -> str:
+            return f"C:/Games/{names[self.pid]}"
+
+    monkeypatch.setattr("psutil.Process", Process)
+    used = {-5: 60.0, -6: 40.0}
+    assert activity.others(used, {-5: 330e6}) == (None, 0.0)
+    assert activity.others(used, {-5: 330e6, -6: 3e9}) == ("tank.exe", 40.0)
+    # Where Windows does not tell who holds the memory, the busiest one counts as before.
+    assert activity.others(used, None) == ("webview.exe", 60.0)

@@ -2,11 +2,15 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Preferences } from "@void/contracts";
 import type { ShellInfo } from "../../electron/bridge";
 import { latestFrames, onFrames, type FrameSnapshot } from "../core/frames";
+import { modelName, models } from "../models";
 import { PALETTE_LABELS, PALETTES, usePrefersReducedMotion, type Appearance } from "../settings";
+import { useStore } from "../store";
 import type { VoidState } from "../useVoid";
 import { Library } from "./models/Library";
 import { Unavailable } from "./Unavailable";
 import { VoiceSetup } from "./VoiceSetup";
+
+const ROWS = { talk: "Language models", picture: "Picture models", video: "Video models" } as const;
 
 function Row({ k, children }: { k: string; children: ReactNode }) {
   return (
@@ -34,6 +38,7 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
     void window.void.shellInfo().then((r) => r.ok && setInfo(r.value));
   }, []);
   const caps = state.caps;
+  const known = useStore(models);
   const companion = state.companion;
   const prefer = (patch: Partial<Preferences>) => {
     if (companion) void window.void.setCompanion({ ...companion.preferences, ...patch }).then(() => state.refresh());
@@ -128,15 +133,19 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
               {caps.runtime}
               {caps.runtime_is_fixture ? " (fixture: no model is called)" : ""}
             </Row>
-            <Row k="Default model">{caps.default_model}</Row>
-            <Row k="Allowed models">{caps.allowed_models.join(", ")}</Row>
+            <Row k="Default model">{modelName(caps.default_model, known)}</Row>
+            {(["talk", "picture", "video"] as const).map((kind) => (
+              <Row key={kind} k={ROWS[kind]}>
+                {known.filter((m) => m.kind === kind && m.ready).map((m) => m.name).join(", ") || "None yet. Fetch one under Models"}
+              </Row>
+            ))}
             <Row k="Privacy mode">{caps.privacy_mode}: models run only on this PC through local Ollama</Row>
           </dl>
         ) : (
           <p className="muted">Unavailable while the API is unreachable.</p>
         )}
         <p className="hint">
-          The list under the message box picks a model for one chat. Auto takes the one set under Models for what you ask. Spoken
+          The list under the message box picks a model for the chat, for pictures and for videos. Auto takes the one set under Models for what you ask. Spoken
           conversations stay on the model for talking, so they do not wait for a second one to load. Remote access is not on yet.
         </p>
       </section>
@@ -154,7 +163,7 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
               </select>
               <span className="hint under">
                 {companion.low_power ? `On now${companion.because ? `, for ${companion.because}` : ""}. ` : "Off now. "}
-                {companion.low_power_model.replace("ollama/", "")} answers, then leaves the GPU; speech recognition runs on the processor.
+                {modelName(companion.low_power_model, known)} answers, then leaves the GPU; speech recognition runs on the processor.
               </span>
               <label className="check">
                 <input type="checkbox" checked={companion.preferences.announce} onChange={(e) => prefer({ announce: e.target.checked })} />

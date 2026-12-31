@@ -676,6 +676,13 @@
             "title": "Items",
             "type": "array"
           },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/UsableModel"
+            },
+            "title": "Models",
+            "type": "array"
+          },
           "privacy_mode": {
             "title": "Privacy Mode",
             "type": "string"
@@ -909,6 +916,11 @@
           "percent": {
             "title": "Percent",
             "type": "integer"
+          },
+          "picked": {
+            "default": false,
+            "title": "Picked",
+            "type": "boolean"
           },
           "ready": {
             "title": "Ready",
@@ -1983,6 +1995,16 @@
             "default": false,
             "title": "Deep",
             "type": "boolean"
+          },
+          "make": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Wanted"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model": {
             "anyOf": [
@@ -4543,6 +4565,66 @@
         "title": "TurnOut",
         "type": "object"
       },
+      "UsableModel": {
+        "additionalProperties": false,
+        "description": "A model that the owner can choose in the chat.",
+        "properties": {
+          "about": {
+            "default": "",
+            "title": "About",
+            "type": "string"
+          },
+          "heavy": {
+            "default": false,
+            "title": "Heavy",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "talk",
+              "picture",
+              "video"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "longest_s": {
+            "default": 0.0,
+            "title": "Longest S",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ready": {
+            "default": true,
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "size": {
+            "default": 0,
+            "title": "Size",
+            "type": "integer"
+          },
+          "usual": {
+            "default": false,
+            "title": "Usual",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "title": "UsableModel",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -4708,6 +4790,58 @@
           "can_learn"
         ],
         "title": "VoiceStatusOut",
+        "type": "object"
+      },
+      "Wanted": {
+        "additionalProperties": false,
+        "description": "A picture or a video, chosen beside the message box and not in words. What is left open is decided as usual.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "picture",
+              "video"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Model",
+            "type": "string"
+          },
+          "quick": {
+            "default": false,
+            "title": "Quick",
+            "type": "boolean"
+          },
+          "seconds": {
+            "default": 0.0,
+            "maximum": 30.0,
+            "minimum": 0.0,
+            "title": "Seconds",
+            "type": "number"
+          },
+          "shape": {
+            "default": "",
+            "enum": [
+              "",
+              "square",
+              "photo",
+              "wide",
+              "banner",
+              "portrait",
+              "tall",
+              "screen"
+            ],
+            "title": "Shape",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "Wanted",
         "type": "object"
       }
     }
@@ -7014,7 +7148,7 @@
     },
     "/v1/models/warm": {
       "post": {
-        "description": "Load a local model into VRAM in the background (Deep cold-start from USB is otherwise minutes).",
+        "description": "The owner picked this model in the chat: it comes in the background while another one answers.",
         "operationId": "warm_model_v1_models_warm_post",
         "requestBody": {
           "content": {

@@ -136,10 +136,12 @@ Echo removal alone failed in the owner's room: his microphone stands beside a lo
 | `exam.py`, `optimise.py`, `learned.py` | Tasks with one right answer; trying models out with them; what came of it on this PC |
 | `conductor.py` | Who answers now, which model is on its way, and when it takes over |
 
-The assistant asks `for_role` for the best model. The conductor then says whether that one can answer now, or who stands in until it can. It decides differently from before only when a wait is longer than 25 seconds or when "Optimise" was run.
+The assistant asks `for_role` for the best model. The conductor then says whether that one can answer now, or who stands in until it can. It decides differently from before only when a wait is longer than 25 seconds or when "Optimise" was run. A model that the owner picked goes the same way: it is on its way at once, and another one answers meanwhile.
+
+The conductor also hands out the drive. One model at a time is read, because a turning disc that serves two is many times slower at both, and what somebody waits for comes first. A model larger than the graphics card is worked on by the processor as well, from Windows' file cache. While the rest is loaded, Windows throws some of that part out again. What is missing is read back in one go before the first answer, because an answer that fetches it piece by piece takes minutes, and from the end to the start, because Windows throws out first what was read first.
 
 ## Pictures and videos
 
 `void/pictures` keeps a catalogue of models with fixed addresses, sizes and checksums, finds their parts on the drives (models share parts), and drives the engine: a separate program that is started for one order and ended after it. Before it starts, the chat model leaves the graphics card, and the engine is told how much of the card is really free, less 0.75 GB. Left to itself it takes what Windows needs too, and a picture of half a minute then took eight.
 
-The chat model turns the owner's words into a description of the picture or film. A change goes to a model that edits pictures when there is one. A film comes back as WebM and is turned into MP4 with even loudness (`reel.py`); the file is opened again before V.O.I.D. says that it is done.
+What was asked for is one value (`wish.py`, `Wanted`): the kind, the model, the shape, the length and the quality. The buttons in the chat send it, and the words of the message fill in what was left open. The chat model turns the owner's words into a description of the picture or film. A change goes to a model that edits pictures when there is one. A film comes back as WebM and is turned into MP4 with even loudness (`reel.py`); the file is opened again before V.O.I.D. says that it is done.

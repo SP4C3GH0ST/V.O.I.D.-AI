@@ -157,7 +157,9 @@ class Dialogue:
         if kind == OFFER:
             if _NO.match(said):
                 return _say(f"Very good{f', {address}' if address else ''}.")
-            return Said(ask=str(state.get("ask") or "")) if _YES.match(said) else None
+            if not _YES.match(said):
+                return None
+            return Said(ask=str(state.get("ask") or ""), make=state.get("make"))
         if kind == NOTICE and self.notices is not None:
             if _NO.match(said):
                 return _say(f"Very good{f', {address}' if address else ''}.")

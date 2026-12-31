@@ -36,11 +36,13 @@ from void.pictures.wish import (
     How,
     Made,
     Plan,
+    Wanted,
     edit_prompt,
     film_frames,
     film_prompt,
     film_size,
     is_quick,
+    longest_film,
     not_allowed,
     plan_prompt,
     read_plan,
@@ -121,9 +123,11 @@ class Studio:
         found = library.find(model)
         return found is not None and found.complete
 
-    def pick(self, kind: Kind) -> PictureModel | None:
-        """Who makes this: the owner's pick, else the best one here, else the one to fetch. None: nobody may."""
+    def pick(self, kind: Kind, wanted: str = "") -> PictureModel | None:
+        """Who makes this: `wanted`, the owner's pick, the best one here, else the one to fetch. None: nobody may."""
         may = [m for m in self.catalogue if m.kind == kind and pc.country() not in m.barred]
+        if asked_for := next((m for m in may if m.id == wanted), None):
+            return asked_for
         picked = next((m for m in may if m.id == load_choices().get(kind)), None)
         if picked is not None and self.complete(picked):
             return picked
@@ -144,6 +148,28 @@ class Studio:
     def ready(self, kind: Kind) -> bool:
         model = self.pick(kind)
         return self.engine.build is not None and model is not None and not self.missing(model)
+
+    def listed(self) -> list[dict[str, Any]]:
+        """The models for the list under the message box: those that are here, and those that can be fetched."""
+        if self.engine.build is None:
+            return []
+        usual = {m.id for m in (self.pick("picture"), self.pick("video")) if m is not None}
+        room = pc.this_pc().card_gb
+        return [
+            {
+                "id": m.id,
+                "name": m.name,
+                "kind": m.kind,
+                "about": m.about,
+                "ready": not self.missing(m),
+                "usual": m.id in usual,
+                "heavy": m.card_gb > room,
+                "size": m.size,
+                "longest_s": longest_film(room or 8.0) if m.kind == "video" else 0.0,
+            }
+            for m in self.catalogue
+            if pc.country() not in m.barred
+        ]
 
     def status(self) -> dict[str, Any]:
         build = self.engine.build
@@ -371,7 +397,7 @@ def _keep(workspace: Path, key: str, made: Made) -> None:
     path.write_text(json.dumps(asdict(made), ensure_ascii=False), encoding="utf-8")
 
 
-def offer(missing: Missing, studio: Studio, text: str, sir: str) -> Completed:
+def offer(missing: Missing, studio: Studio, text: str, sir: str, wanted: Wanted | None = None) -> Completed:
     """What has to be fetched first, and from where. Nothing is fetched without a yes."""
     needs: list[str] = []
     build, model = studio.engine.build, missing.model
@@ -387,7 +413,9 @@ def offer(missing: Missing, studio: Studio, text: str, sir: str) -> Completed:
         f"I can make that{sir}. For the first {model.kind} I need to fetch {' and '.join(needs)}.{terms} "
         "It then runs on this PC only. Shall I?"
     )
-    state = {"kind": "offer", "ask": SETUP + text}
+    state: dict[str, Any] = {"kind": "offer", "ask": SETUP + text}
+    if wanted is not None:
+        state["make"] = wanted.model_dump()
     return Completed(said, extra={"dialogue": state, "options": ["Yes", "No"]})
 
 
@@ -416,10 +444,12 @@ async def make(
     before: Made | None = None,
     address: str = "",
     spoken: bool = False,
+    wanted: Wanted | None = None,
 ) -> AsyncIterator[Chunk]:
     """From the owner's words to a picture or video in the chat. `room` frees the graphics card for the engine."""
     sir = f", {address}" if address else ""
-    model = await asyncio.to_thread(studio.pick, kind)
+    wanted = settings_for(kind, how, wanted, before)
+    model = await asyncio.to_thread(studio.pick, kind, wanted.model)
     if model is None:
         yield Delta(said := f"There is no {kind} model I may use here{sir}.")
         yield Completed(said)
@@ -431,7 +461,7 @@ async def make(
         if m.get("role") in ("user", "assistant")
     )
     planned = _film if kind == "video" else _paint
-    order = await planned(how, text, model, studio, ask, workspace, before, talk)
+    order = await planned(how, text, model, studio, ask, workspace, before, talk, wanted)
     if isinstance(order, str):
         words = REFUSALS.get(order, "The model gave me no usable description{sir}. Please ask me again.")
         yield Delta(said := words.format(sir=sir, thing=kind, things=f"{kind}s"))
@@ -489,7 +519,10 @@ async def make(
         yield Completed(opening + said)
         return
     width, height = (clip.width, clip.height) if clip is not None else (job.width, job.height)
-    made = Made(path.name, order.plan, order.title, order.shape, job.seed, width, height, kind, order.seconds)
+    made = Made(
+        path.name, order.plan, order.title, order.shape, job.seed, width, height, kind, order.seconds,
+        wanted.model, wanted.quick,
+    )  # fmt: skip
     await asyncio.to_thread(_keep, workspace, key, made)
     shown_as = {"name": path.name, "path": path.relative_to(workspace).as_posix(), "location": str(path)}
     detail = {"file": shown_as, kind: True, "width": width, "height": height, "output": order.plan}
@@ -501,6 +534,15 @@ async def make(
     yield Delta(said := f"Here is **{order.title}**{sir}, {length}{width} by {height} pixels.")
     options = [] if spoken else await asyncio.to_thread(_next, kind, studio)
     yield Completed(opening + said, extra={"options": options} if options else {})
+
+
+def settings_for(kind: Kind, how: How, wanted: Wanted | None, before: Made | None) -> Wanted:
+    """What the owner set for this one. Another one, or the same with a change, keeps what was set for the last."""
+    if wanted is not None and wanted.kind == kind:
+        return wanted
+    if before is not None and before.kind == kind and how in ("again", "change"):
+        return Wanted(kind=kind, model=before.model, quick=before.quick)
+    return Wanted(kind=kind)
 
 
 def _label(step: Step, verb: str, loading: str, kind: Kind) -> str:
@@ -549,12 +591,17 @@ async def _paint(
     workspace: Path,
     before: Made | None,
     talk: str,
+    wanted: Wanted,
 ) -> _Order | str:
+    quick = wanted.quick or is_quick(text)
     if how == "again" and before is not None:
-        job = Job(model, before.prompt, *await _size(before.shape, text), _seed())
-        return _Order(job, before.prompt, before.title, before.shape)
+        shape = wanted.shape or before.shape
+        job = Job(model, before.prompt, *await _size(shape, quick), _seed())
+        return _Order(job, before.prompt, before.title, shape)
     changed = before if how == "change" else None
-    named = shape_in(text)
+    # A format that is still set from the last picture is no wish for another one.
+    chosen = "" if changed is not None and wanted.shape == changed.shape else wanted.shape
+    named = chosen or shape_in(text)
     if changed is not None and not named:
         editor = await asyncio.to_thread(studio.editor)
         source = await asyncio.to_thread(_bytes, workspace / FOLDERS["picture"] / changed.name)
@@ -573,12 +620,12 @@ async def _paint(
     shape = named or (changed.shape if changed else plan.shape)
     # The same start keeps what was not to change recognisable.
     seed, title = (changed.seed, changed.title) if changed else (_seed(), plan.title or "Picture")
-    return _Order(Job(model, plan.prompt, *await _size(shape, text), seed), plan.prompt, title, shape)
+    return _Order(Job(model, plan.prompt, *await _size(shape, quick), seed), plan.prompt, title, shape)
 
 
-async def _size(shape: str, text: str) -> tuple[int, int]:
+async def _size(shape: str, quick: bool) -> tuple[int, int]:
     room = await asyncio.to_thread(pc.graphics_memory_gb)
-    return size_for(shape, await asyncio.to_thread(library.screen), room or 8.0, is_quick(text))
+    return size_for(shape, await asyncio.to_thread(library.screen), room or 8.0, quick)
 
 
 async def _film(
@@ -590,9 +637,11 @@ async def _film(
     workspace: Path,
     before: Made | None,
     talk: str,
+    wanted: Wanted,
 ) -> _Order | str:
     room = await asyncio.to_thread(pc.graphics_memory_gb) or 8.0
-    seconds = seconds_in(text) or (before.seconds if before is not None and how != "new" else 0.0)
+    kept_s = before.seconds if before is not None and how != "new" else 0.0
+    seconds = wanted.seconds or seconds_in(text) or kept_s
     frames = film_frames(seconds, model.fps, room)
     lasts = frames / model.fps
     source = b""
@@ -610,9 +659,9 @@ async def _film(
     if isinstance(plan, str):
         return plan
     kept = before if how in ("again", "change") else None
-    shape = shape_in(text) or (kept.shape if kept else plan.shape)
+    shape = wanted.shape or shape_in(text) or (kept.shape if kept else plan.shape)
     first = (before.width, before.height) if source and before is not None else (0, 0)
-    width, height = film_size(shape, room, is_quick(text), first, frames)
+    width, height = film_size(shape, room, wanted.quick or is_quick(text), first, frames)
     seed = kept.seed if kept and how == "change" else _seed()
     title = kept.title if kept else plan.title or (before.title if before else "Video")
     job = Job(model, plan.prompt, width, height, seed, source, frames)

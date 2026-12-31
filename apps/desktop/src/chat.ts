@@ -1,4 +1,5 @@
 import type { RunStatus, VoidEvent } from "@void/contracts";
+import type { MakeOptions } from "../electron/bridge";
 
 export type MessageStatus = RunStatus | "streaming";
 
@@ -46,6 +47,8 @@ export interface ChatMessage {
   model?: string;
   reasoning?: boolean;
   deep?: boolean;
+  /** Asked for with "Picture" or "Video" on: what was set, so that asking again makes it the same way. */
+  make?: MakeOptions;
   startedAt?: number;
   endedAt?: number;
   steps?: ToolStep[];
@@ -151,7 +154,8 @@ export function foldMessages(events: ReadonlyMap<number, VoidEvent> | undefined)
     const runId = e.run_id ?? null;
     switch (e.type) {
       case "conversation.user_submitted": {
-        messages.push({ key: e.id, role: "user", text: String(p.text ?? ""), runId });
+        const make = typeof p.make === "object" && p.make !== null ? { make: p.make as MakeOptions } : {};
+        messages.push({ key: e.id, role: "user", text: String(p.text ?? ""), runId, ...make });
         if (runId) {
           const reply: ChatMessage = {
             key: `reply-${runId}`,
@@ -163,6 +167,7 @@ export function foldMessages(events: ReadonlyMap<number, VoidEvent> | undefined)
             ...(typeof p.model === "string" ? { model: p.model } : {}),
             ...(typeof p.reasoning === "boolean" ? { reasoning: p.reasoning } : {}),
             ...(p.deep === true ? { deep: true } : {}),
+            ...make,
           };
           assistant.set(runId, reply);
           messages.push(reply);

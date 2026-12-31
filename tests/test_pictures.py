@@ -10,6 +10,7 @@ import shutil
 import sys
 import zipfile
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -497,6 +498,65 @@ async def test_a_picture_lands_in_the_chat_and_can_be_changed(
     assert len(prompts) == asked and len(list((workspace / "images").glob("*.png"))) == 3
 
 
+@pytest.mark.parametrize(
+    ("said", "kind", "had", "means"),
+    [
+        ("a red fox in the snow", "picture", "", ("picture", "new")),
+        ("what the weather feels like in Oslo", "picture", "", ("picture", "new")),
+        ("make it darker", "picture", "picture", ("picture", "change")),
+        ("Another one", "picture", "picture", ("picture", "again")),
+        ("Make it move", "picture", "picture", ("video", "move")),
+        ("waves at dusk", "video", "", ("video", "new")),
+        ("Another one", "video", "video", ("video", "again")),
+        ("a red fox in the snow", "video", "picture", ("video", "new")),
+    ],
+)
+def test_with_the_button_on_any_words_describe_it(said: str, kind: Any, had: str, means: Any) -> None:
+    found = wish.settled(said, kind, had_picture=had == "picture", had_video=had == "video")
+    assert found == means
+
+
+async def test_what_is_set_beside_the_message_box_counts(filming: dict[str, Any], painter: _StandIn) -> None:
+    other = replace(SMALL, id="other", name="Other")
+    filming["studio"].catalogue += (other,)
+    sizes: list[tuple[Any, ...]] = []
+
+    def size(shape: str, *more: Any) -> tuple[int, int]:
+        sizes.append((shape, more[-1]))
+        return (64, 64)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(studio, "size_for", size)
+        ask, _ = _asks(FOX)
+        wanted = wish.Wanted(kind="picture", model="other", shape="tall", quick=True)
+        seen = await _all(make("new", "a fox", ask=ask, history=[], wanted=wanted, **filming))
+        started = next(e for e in seen if isinstance(e, ToolStarted))
+        assert started.label == "Painting with Other" and sizes == [("tall", True)]
+        said = [{"role": "assistant", "content": "**Red Fox**"}]
+        before = studio.last(filming["workspace"], "c", said)
+        assert before is not None and (before.model, before.quick) == ("other", True)
+        # Another one is made the same way, also with the button off.
+        seen = await _all(make("again", "another one", ask=ask, history=[], before=before, **filming))
+        assert next(e for e in seen if isinstance(e, ToolStarted)).label == "Painting with Other"
+        assert sizes[-1] == ("tall", True)
+        # The format that is still set is no wish to paint it all again.
+        seen = await _all(
+            make("change", "make it night", ask=ask, history=[], before=before, wanted=wanted, **filming)
+        )
+        assert len(sizes) == 3 or next(e for e in seen if isinstance(e, ToolStarted)).label.endswith("Editor")
+
+
+def test_the_list_in_the_chat_names_what_can_be_made(shelf: Path, painter: _StandIn) -> None:
+    _fill(shelf / "comfy")
+    listed = _studio(shelf, painter, REEL).listed()
+    assert [(m["id"], m["kind"], m["ready"], m["usual"]) for m in listed] == [
+        ("small", "picture", True, True),
+        ("reel", "video", False, True),
+    ]
+    painter.build = None
+    assert _studio(shelf, painter, REEL).listed() == []
+
+
 async def test_a_failed_picture_is_told_and_leaves_nothing(shelf: Path, painter: _StandIn) -> None:
     _fill(shelf / "comfy")
     ask, _ = _asks(FOX | {"prompt": "fail please"})
@@ -626,8 +686,8 @@ async def test_the_chat_asks_first_then_paints_and_gives_the_card_back(
     painting = _studio(shelf, painter)
     rt.bind_pictures(painting)
 
-    async def turn(text: str) -> list[Chunk]:
-        return [c async for c in rt.stream(session_ref="s", model="ollama/m:1", text=text)]
+    async def turn(text: str, **more: Any) -> list[Chunk]:
+        return [c async for c in rt.stream(session_ref="s", model="ollama/m:1", text=text, **more)]
 
     try:
         (painter.home / "ready.json").rename(painter.home / "later")
@@ -641,6 +701,13 @@ async def test_the_chat_asks_first_then_paints_and_gives_the_card_back(
         assert said[-1][0] in ("/api/chat", "/api/generate") and said[-1][1] != 0
         seen = await turn("what is a fox?")
         assert not [c for c in seen if isinstance(c, ToolStarted) and c.tool == "make_picture"]
+        # The same words, with "Picture" on beside the message box.
+        seen = await turn("what is a fox?", wanted=wish.Wanted(kind="picture"))
+        assert next(c for c in seen if isinstance(c, ToolFinished) and c.tool == "make_picture").verified
+        # An offer keeps what was set, for the "yes" that follows.
+        (painter.home / "ready.json").rename(painter.home / "later")
+        offer = (await turn("a fox", wanted=wish.Wanted(kind="picture", shape="tall")))[-1]
+        assert isinstance(offer, Completed) and offer.extra["dialogue"]["make"]["shape"] == "tall"
     finally:
         await rt.aclose()
 

@@ -11,6 +11,7 @@ import { Composer } from "../conversation/Composer";
 import { CopyButton } from "../conversation/CopyButton";
 import { sortConversations, titleOf } from "../conversation/groups";
 import { MessageView } from "../conversation/Message";
+import { making, startMaking, type MakeKind } from "../conversation/making";
 import { useMode } from "../conversation/modes";
 import { RenameField, Sidebar } from "../conversation/Sidebar";
 import { TalkPanel } from "../conversation/TalkPanel";
@@ -19,6 +20,7 @@ import { useGreeting } from "../conversation/useGreeting";
 import { useTalk } from "../conversation/useTalk";
 import { BrainPanel } from "../core/BrainPanel";
 import type { MenuCommand } from "../menuBus";
+import { models as modelList } from "../models";
 import { overview, reloadOverview } from "../overview";
 import { usePaneWidth } from "../paneWidth";
 import { useStore } from "../store";
@@ -27,7 +29,7 @@ import { Ide } from "../code/Ide";
 import { beside, code, workbench as workbenchStore } from "../code/state";
 import * as bench from "../code/workbench";
 import { MAX_MESSAGE_CHARS, MAX_TITLE_CHARS } from "../../electron/bridge";
-import type { FilePreviewOut } from "../../electron/bridge";
+import type { FilePreviewOut, MakeOptions } from "../../electron/bridge";
 import type { Appearance } from "../settings";
 import type { VoidState } from "../useVoid";
 
@@ -60,13 +62,15 @@ const OFFICE = /\.(xlsx|docx|pptx)$/i;
 
 /** The one way into a new task from here: V.O.I.D. asks for the rest, one question at a time. */
 const SCHEDULE = "Schedule a task";
-const STARTERS = [
+const STARTERS: readonly { title: string; text: string; make?: MakeKind }[] = [
+  { title: "Make a picture", text: "A lighthouse on a cliff in a storm at night, waves breaking below, warm light in the window", make: "picture" },
+  { title: "Make a video", text: "Slow waves roll onto a quiet beach at sunset while the camera glides along the shore", make: "video" },
   { title: "Write a document", text: "Write a one-page Word document that explains how solar panels work." },
   { title: "Today's news", text: "What are the most important technology news stories today?" },
   { title: "PC briefing", text: "List my open windows and notifications, then say what needs attention and what can wait." },
   { title: "Compare two options", text: "Compare two options I name. Use public sources, list the sources, and finish with a short brief of which fits better and why." },
   { title: "Make a spreadsheet", text: "Make a spreadsheet for a monthly budget with income, rent, food, savings, and what is left over. Open it when it is ready." },
-] as const;
+];
 
 export function Home({ state, appearance, setAppearance, visible, request, onOpenProjects }: {
   state: VoidState;
@@ -91,7 +95,9 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
   /** The chat whose history is here: files that show up after that were made just now. */
   const [settled, setSettled] = useState<string | null>(null);
   const [positions] = useState(() => new Map<string, number>());
-  const [mode, setMode, modes, answerModel, setAnswerModel, installedModels] = useMode(
+  const known = useStore(modelList);
+  const make = useStore(making);
+  const [mode, setMode, modes, answerModel, setAnswerModel] = useMode(
     state.caps?.allowed_models ?? NO_MODELS,
     state.caps?.default_model ?? "ollama/gemma4:12b",
   );
@@ -203,7 +209,7 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
   const current = conversations.find((c) => c.id === selected);
 
   const submit = useCallback(
-    async (text: string, spoken = false): Promise<string | null> => {
+    async (text: string, spoken = false, wanted: MakeOptions | null = null): Promise<string | null> => {
       const files = spoken ? [] : attachmentsRef.current;
       const outgoing = spoken ? text.trim() : withAttachments(text, files);
       if (!outgoing || sending.current) return null;
@@ -233,6 +239,7 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
           deep: mode.id === "deep",
           researchModel: mode.researchModel ?? (mode.id === "deep" ? mode.model : null),
           code: workbenchStore.get() === "code" ? await bench.context() : null,
+          make: wanted,
         });
         if (!r.ok) {
           setNotice(r.error);
@@ -264,8 +271,11 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
     void submit(request.text);
   }, [request, select, submit]);
 
-  const lastUser = messages.findLast((m) => m.role === "user")?.text;
-  const askAgain = useMemo(() => (lastUser ? () => void submit(lastUser) : undefined), [lastUser, submit]);
+  const lastAsk = messages.findLast((m) => m.role === "user");
+  const lastUser = lastAsk?.text;
+  const lastMake = useRef(lastAsk?.make);
+  lastMake.current = lastAsk?.make;
+  const askAgain = useMemo(() => (lastUser ? () => void submit(lastUser, false, lastMake.current ?? null) : undefined), [lastUser, submit]);
   const lastReply = messages.findLast((m) => m.role === "assistant")?.key;
   const answer = useCallback((text: string) => void submit(text), [submit]);
   const toTasks = useRef(onOpenProjects);
@@ -520,7 +530,9 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
             mode={mode}
             modes={modes}
             setMode={setMode}
-            models={installedModels}
+            models={known}
+            make={workbench === "chat" ? make : null}
+            canMake={workbench === "chat"}
             model={answerModel}
             setModel={setAnswerModel}
             available={chatAvailable}
@@ -530,7 +542,7 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
             onAttach={() => void attachFiles()}
             onDetach={(path) => setAttachments((cur) => cur.filter((f) => f.path !== path))}
             onSend={() => {
-              if (!runId) void submit(input.current?.value ?? "");
+              if (!runId) void submit(input.current?.value ?? "", false, workbench === "chat" ? make : null);
             }}
             onStop={() => void stop(runId)}
             voice={
@@ -597,8 +609,17 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
                   <strong>{SCHEDULE}</strong>
                   <span>I ask for the topic, the depth and the days, one question at a time. Answer here or by voice.</span>
                 </button>
-                {STARTERS.map((s) => (
-                  <button key={s.title} type="button" className="starter" onClick={() => reuse(s.text)}>
+                {STARTERS.filter((s) => !s.make || known.some((m) => m.kind === s.make)).map((s) => (
+                  <button
+                    key={s.title}
+                    type="button"
+                    className="starter"
+                    onClick={() => {
+                      if (s.make) startMaking(s.make);
+                      else making.set(null);
+                      reuse(s.text);
+                    }}
+                  >
                     <strong>{s.title}</strong>
                     <span>{s.text}</span>
                   </button>

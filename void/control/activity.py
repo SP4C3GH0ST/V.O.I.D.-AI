@@ -38,6 +38,9 @@ _PDH_MORE_DATA = 0x800007D2
 _MIC_KEY = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
 FULL_SCREEN_GAME = 3
 PRESENTING = 4
+WORTH_THE_CARD = 700 * 1024**2
+"""A game or a renderer holds more of the graphics card's memory than this. A moving wallpaper or a web page draws just
+as busily, but it needs hardly any, so a model beside it stays where it is."""
 
 
 class _Value(ctypes.Structure):
@@ -53,33 +56,49 @@ class GpuMeter:
 
     def __init__(self) -> None:
         self._pdh = ctypes.WinDLL("pdh")
-        self._query, self._counter = ctypes.c_void_p(), ctypes.c_void_p()
-        path = "\\GPU Engine(*)\\Utilization Percentage"
-        self._ok = (
-            self._pdh.PdhOpenQueryW(None, None, ctypes.byref(self._query)) == 0
-            and self._pdh.PdhAddEnglishCounterW(self._query, path, None, ctypes.byref(self._counter)) == 0
+        self._query, self._counter, self._memory = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+        self._ok = self._pdh.PdhOpenQueryW(None, None, ctypes.byref(self._query)) == 0 and self._add(
+            "\\GPU Engine(*)\\Utilization Percentage", self._counter
         )
+        self._weighs = self._ok and self._add("\\GPU Process Memory(*)\\Dedicated Usage", self._memory)
+        self.held: dict[int, float] | None = None
+        """Bytes of the graphics card's own memory per process, at the last reading. None: Windows does not tell."""
         if self._ok:
             self._pdh.PdhCollectQueryData(self._query)
 
+    def _add(self, path: str, counter: ctypes.c_void_p) -> bool:
+        return bool(self._pdh.PdhAddEnglishCounterW(self._query, path, None, ctypes.byref(counter)) == 0)
+
     def read(self) -> dict[int, float]:
+        self.held = None
         if not self._ok or self._pdh.PdhCollectQueryData(self._query) != 0:
             return {}
+        used: dict[int, float] = {}
+        for pid, percent in self._each(self._counter):
+            # A process is as busy as its busiest engine: drawing, video or compute.
+            used[pid] = max(used.get(pid, 0.0), percent)
+        if self._weighs:
+            held: dict[int, float] = {}
+            for pid, size in self._each(self._memory):
+                held[pid] = held.get(pid, 0.0) + size
+            self.held = held or None
+        return used
+
+    def _each(self, counter: ctypes.c_void_p) -> list[tuple[int, float]]:
         size, count = ctypes.c_ulong(0), ctypes.c_ulong(0)
         ask = self._pdh.PdhGetFormattedCounterArrayW
-        args = (self._counter, _PDH_FMT_DOUBLE, ctypes.byref(size), ctypes.byref(count))
+        args = (counter, _PDH_FMT_DOUBLE, ctypes.byref(size), ctypes.byref(count))
         if ask(*args, None) & 0xFFFFFFFF != _PDH_MORE_DATA:
-            return {}
+            return []
         buffer = ctypes.create_string_buffer(size.value)
         if ask(*args, buffer) != 0:
-            return {}
-        used: dict[int, float] = {}
-        for item in ctypes.cast(buffer, ctypes.POINTER(_Item * count.value)).contents:
-            found = _PID.search(item.name or "")
-            if found and item.value.status == 0:
-                # A process is as busy as its busiest engine: drawing, video or compute.
-                used[int(found[1])] = max(used.get(int(found[1]), 0.0), item.value.value)
-        return used
+            return []
+        items = ctypes.cast(buffer, ctypes.POINTER(_Item * count.value)).contents
+        return [
+            (int(found[1]), item.value.value)
+            for item in items
+            if item.value.status == 0 and (found := _PID.search(item.name or ""))
+        ]
 
     def close(self) -> None:
         if self._ok:
@@ -97,11 +116,13 @@ def _is_own(process: psutil.Process) -> bool:
         return False
 
 
-def others(used: dict[int, float]) -> tuple[str | None, float]:
-    """The app, other than V.O.I.D., that uses the GPU most."""
+def others(used: dict[int, float], held: dict[int, float] | None = None) -> tuple[str | None, float]:
+    """The app, other than V.O.I.D., that uses the GPU most. With `held`, only one that needs the card's memory too."""
     for pid, percent in sorted(used.items(), key=lambda kv: -kv[1]):
         if percent < 1:
             break
+        if held is not None and held.get(pid, 0.0) < WORTH_THE_CARD:
+            continue
         try:
             process = psutil.Process(pid)
             if not _is_own(process):

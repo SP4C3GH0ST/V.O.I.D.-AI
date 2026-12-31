@@ -163,6 +163,17 @@ export interface FrameReport {
   gpu: string;
 }
 
+/** "Picture" or "Video" is on beside the message box: the text describes what to make. Empty or 0: left open. */
+export interface MakeOptions {
+  kind: "picture" | "video";
+  model: string;
+  shape: Shape;
+  seconds: number;
+  quick: boolean;
+}
+export const SHAPES = ["", "square", "photo", "wide", "banner", "portrait", "tall", "screen"] as const;
+export type Shape = (typeof SHAPES)[number];
+
 export interface SendOptions {
   model: string;
   reasoning: boolean;
@@ -174,6 +185,7 @@ export interface SendOptions {
   researchModel?: string | null;
   /** Code mode: what is open in the editor. */
   code?: CodeContext | null;
+  make?: MakeOptions | null;
 }
 
 export interface ToolRequest {

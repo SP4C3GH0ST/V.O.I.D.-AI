@@ -335,6 +335,27 @@ async def test_health_and_capabilities_label_fixture(api: Api) -> None:
     assert items["voice"]["available"] is True
 
 
+async def test_models_are_named_and_a_picture_is_asked_for_with_its_settings(api: Api) -> None:
+    caps = (await api.http.get("/v1/capabilities")).json()
+    listed = {m["id"]: m for m in caps["models"]}
+    talks = [m for m in caps["models"] if m["kind"] == "talk"]
+    assert [m["id"] for m in talks] == caps["allowed_models"]
+    assert not any(m["name"].startswith(("ollama/", "hf.co/")) for m in caps["models"])
+    assert listed["krea2-turbo"]["kind"] == "picture" and listed["krea2-turbo"]["name"] == "Krea 2 Turbo"
+
+    conv = await _new_conversation(api)
+    ws = await _ws(api, since=(await api.http.get("/v1/events/head")).json()["seq"])
+    make = {"kind": "picture", "model": "krea2-turbo", "shape": "wide", "seconds": 0, "quick": True}
+    run_id = (await _send(api, conv, "a green hill", make=make)).json()["run"]["id"]
+    seen = await _read_until(ws, run_id)
+    asked = next(e for e in seen if e["type"] == "conversation.user_submitted")
+    assert asked["payload"]["make"] == make
+    assert any(e["type"] == "tool.started" and e["payload"]["tool"] == "make_picture" for e in seen)
+    await ws.close()
+    for wrong in ({"kind": "song"}, {"kind": "video", "seconds": 900}, {"kind": "picture", "path": "C:/x"}):
+        assert (await _send(api, conv, "a green hill", make=wrong)).status_code == 422
+
+
 async def test_requires_token_and_audits_denial(api: Api) -> None:
     async with httpx.AsyncClient(base_url=api.base, trust_env=False) as anon:
         for method, path in [("GET", "/v1/health"), ("POST", "/v1/conversations"), ("GET", "/v1/events")]:

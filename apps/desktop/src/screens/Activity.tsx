@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { AuditRecord, VoidEvent } from "@void/contracts";
+import { modelName } from "../models";
 import type { VoidState } from "../useVoid";
 
 const MAX_ROWS = 300;
@@ -11,7 +12,7 @@ export function describe(e: VoidEvent): string | null {
   const p = e.payload as Record<string, unknown>;
   switch (e.type) {
     case "conversation.user_submitted":
-      return `Message submitted (${String(p.text ?? "").length} chars, ${String(p.model ?? "")})`;
+      return `Message submitted (${String(p.text ?? "").length} chars, ${modelName(String(p.model ?? ""))})`;
     case "model.stream.delta":
       return null;
     case "model.stream.completed":

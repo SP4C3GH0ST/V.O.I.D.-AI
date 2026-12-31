@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from void.domain.models import ComponentHealth
+from void.pictures.wish import Wanted
 from void.runtime.base import (
     Chunk,
     Completed,
@@ -55,6 +56,7 @@ class FixtureRuntime:
         spoken: bool = False,
         research_model: str | None = None,
         code: CodeContext | None = None,
+        wanted: Wanted | None = None,
     ) -> AsyncIterator[Chunk]:
         if model != "auto" and model not in self._allowed:
             raise ModelNotAllowed(f"model {model!r} is not allowed in local_only mode")
@@ -62,11 +64,11 @@ class FixtureRuntime:
             async for chunk in self._steps():
                 yield chunk
             return
-        if (owner_text or text).lower().startswith(SHOW_PICTURE):
+        if (owner_text or text).lower().startswith(SHOW_PICTURE) or (wanted and wanted.kind == "picture"):
             async for chunk in self._picture():
                 yield chunk
             return
-        if (owner_text or text).lower().startswith(SHOW_VIDEO):
+        if (owner_text or text).lower().startswith(SHOW_VIDEO) or wanted:
             async for chunk in self._video():
                 yield chunk
             return

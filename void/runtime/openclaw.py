@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from void.domain.models import ComponentHealth
+from void.pictures.wish import Wanted
 from void.runtime.base import Chunk, Completed, Delta, ModelNotAllowed, RuntimeError_, RuntimeUnavailable
 from void.runtime.coding import CodeContext
 from void.runtime.openclaw_config import QUICK_PROVIDER
@@ -81,7 +82,10 @@ class OpenClawRuntime:
         spoken: bool = False,
         research_model: str | None = None,
         code: CodeContext | None = None,
+        wanted: Wanted | None = None,
     ) -> AsyncIterator[Chunk]:
+        if wanted is not None:
+            raise RuntimeError_("pictures and videos are made by the local assistant, not by OpenClaw")
         if allowed_tools is not None or extra_instruction is not None or max_steps is not None:
             raise RuntimeError_(
                 "restricted agent runs are not supported by the OpenClaw runtime; use the local assistant"

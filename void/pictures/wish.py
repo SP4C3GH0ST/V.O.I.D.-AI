@@ -7,17 +7,31 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 How = Literal["new", "again", "change", "move"]
 """A new one, another one, the same with a difference, or a finished picture that starts to move."""
 SHAPES: dict[str, float] = {
     "square": 1.0, "photo": 3 / 2, "wide": 16 / 9, "banner": 21 / 9, "portrait": 4 / 5, "tall": 9 / 16,
 }  # fmt: skip
+Shape = Literal["", "square", "photo", "wide", "banner", "portrait", "tall", "screen"]
+"""One of SHAPES, "screen" for a wallpaper, or "" when the subject decides."""
 LONGEST = 2_048
 FILM_SMALL, FILM_LARGE = 864 * 480, 1_152 * 640
 FILM_WORK = 864 * 480 * 243
 """Points of a whole video that a 16 GB card films in some five minutes: a longer one is made smaller."""
+
+
+class Wanted(BaseModel):
+    """A picture or a video, chosen beside the message box and not in words. What is left open is decided as usual."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["picture", "video"]
+    model: str = Field(default="", max_length=64)
+    shape: Shape = ""
+    seconds: float = Field(default=0.0, ge=0, le=30)
+    quick: bool = False
+
 
 _THING = (
     r"(?:images?|pictures?|photos?|photographs?|pics?|illustrations?|drawings?|paintings?|sketch(?:es)?|art\s?works?|"
@@ -163,6 +177,16 @@ def film(text: str, *, had_picture: bool = False, had_video: bool = False) -> Ho
     return "new" if _FILM_NEW.match(said) or _FILM_BARE.match(said) else None
 
 
+def settled(
+    text: str, kind: Literal["picture", "video"], *, had_picture: bool = False, had_video: bool = False
+) -> tuple[Literal["picture", "video"], How]:
+    """What the words mean while "Picture" or "Video" is on: something new, unless they are about the last one."""
+    moves = film(text, had_picture=had_picture, had_video=had_video)
+    if kind == "video" or moves == "move":
+        return "video", moves or "new"
+    return "picture", wish(text, had_picture=had_picture) or "new"
+
+
 _FILM_AGAIN = re.compile(
     rf"{_LEAD}(?:make|give|show|do|create|generate)?\s*(?:me\s+)?(?:another|one\s+more)\s+{_FILM}\W*$",
     re.IGNORECASE,
@@ -239,10 +263,13 @@ def film_size(
     return max(256, int(width / 32 + 0.5) * 32), max(256, int(pixels / width / 32 + 0.5) * 32)
 
 
+def longest_film(room_gb: float) -> float:
+    return 10.0 if room_gb >= 15 else 5.2
+
+
 def film_frames(seconds: float, fps: int, room_gb: float = 16.0) -> int:
     """The model counts in blocks of 17 pictures and five more."""
-    longest = 10.0 if room_gb >= 15 else 5.2
-    wanted = min(max(seconds or 5.0, 1.0), longest) * fps
+    wanted = min(max(seconds or 5.0, 1.0), longest_film(room_gb)) * fps
     return max(1, round((wanted - 5) / 17)) * 17 + 5
 
 
@@ -435,3 +462,6 @@ class Made:
     height: int
     kind: str = "picture"
     seconds: float = 0.0
+    model: str = ""
+    """The model the owner had chosen for it. Empty: the usual one."""
+    quick: bool = False

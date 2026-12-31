@@ -17,11 +17,13 @@ export function modelNews(ready: ReadyOut | null): string | null {
   const work = coming ? WORK[coming.work] : undefined;
   if (coming && !coming.ready) {
     const when = about(coming.seconds);
+    if (standIn && coming.picked) return `${standIn} answers until ${coming.name} is here, in ${when}.`;
     if (standIn && coming.work === "chat") return `${standIn} gives quick answers for now. ${coming.name} answers better and takes over in ${when}.`;
     if (work) return `${coming.name} is better at ${work}. It is on its way and ready in ${when}.`;
     return `Loading ${coming.name}, ready in ${when}\u2026 other services stay available.`;
   }
   if (warming.length > 0) return `Loading ${warming.join(", ")}\u2026 other services stay available.`;
+  if (coming?.ready && coming.picked) return `${coming.name} is here and answers from now on.`;
   if (coming?.ready && coming.work === "chat") return `${coming.name} is here. Better answers from now on.`;
   if (coming?.ready && work) return `${coming.name} is ready for ${work}. Ask again to have it made with it.`;
   return null;

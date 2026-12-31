@@ -13,7 +13,7 @@ from void.models import fetch, gguf
 from void.models.facts import Facts
 from void.models.learned import Measured, worth_showing
 from void.models.pc import Pc, slow
-from void.models.shelf import ROLES, book
+from void.models.shelf import ROLES, book, spoken
 from void.models.tune import WINDOW
 from void.personal.models import folder_for
 
@@ -127,7 +127,7 @@ def language(
             Item(
                 id=name,
                 kind="talk" if talks else "search",
-                name=listed.name if listed else _spoken(name),
+                name=listed.name if listed else spoken(name),
                 path=str(files[0]) if files else str(store or ""),
                 size=known.size if known else 0,
                 used_for=tuple(ROLES[role] for role in ROLES if used.get(role) == name),
@@ -140,13 +140,6 @@ def language(
             )
         )
     return items
-
-
-def _spoken(name: str) -> str:
-    """`hf.co/maker/Some-Model-GGUF:Q4_K_M` as a person would say it."""
-    base, _, tag = name.partition(":")
-    short = re.sub(r"[-_]?gguf$", "", base.rsplit("/", 1)[-1], flags=re.IGNORECASE)
-    return f"{short} ({tag})" if tag and tag != "latest" else short
 
 
 def _bytes_in(folder: Path) -> int:

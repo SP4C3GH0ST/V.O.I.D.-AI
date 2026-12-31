@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 import pytest
 
-from void.models import choice, learned
+from void.models import choice, gguf, learned
 from void.models import conductor as conducting
 from void.models.conductor import PATIENCE_S, Conductor
 from void.models.facts import Facts
@@ -105,6 +105,18 @@ async def test_a_small_model_answers_until_the_large_one_is_here(ollama: _Ollama
     assert conductor.news is not None and conductor.news.ready_at and conductor.news.left_s == 0
 
 
+async def test_nobody_is_said_to_answer_during_the_change(ollama: _Ollama) -> None:
+    conductor, seen = _conductor(ollama), list[bool]()
+
+    async def back_to_chat(model: str) -> None:
+        seen.append(conductor.switching)
+        ollama.loaded = {model}
+
+    ollama.back_to_chat = back_to_chat  # type: ignore[method-assign]
+    await conductor.begin("gemma4:12b")
+    assert seen == [True] and not conductor.switching
+
+
 async def test_a_question_in_the_first_moment_goes_to_the_quick_one_too(ollama: _Ollama) -> None:
     conductor = _conductor(ollama)
     going = asyncio.create_task(conductor.begin("gemma4:12b"))
@@ -134,6 +146,111 @@ async def test_after_a_picture_the_talker_comes_back_or_the_one_that_was_picked(
     conductor.chose("gpt-oss:20b", by_owner=True)
     await conductor.back_from_work("gpt-oss:20b")
     assert ollama.did == ["load gpt-oss:20b"]
+
+
+async def test_a_picked_model_comes_while_another_one_answers(ollama: _Ollama) -> None:
+    conductor = _conductor(ollama)
+    ollama.loaded.add("gemma4:12b")
+    ollama.goes_on.clear()
+    conductor.pick("gpt-oss:20b")
+    await asyncio.wait_for(ollama.reads.wait(), 3)
+    assert conductor.home == "gpt-oss:20b" and await conductor.now("gpt-oss:20b") == "gemma4:12b"
+    # Picking the same one again changes nothing.
+    conductor.pick("gpt-oss:20b")
+    ollama.goes_on.set()
+    assert conductor._home is not None
+    await conductor._home
+    assert ollama.did == ["read gpt-oss:20b", "load gpt-oss:20b"]
+    # What is said aloud is answered by the one on the card, and it stays there until another is picked.
+    assert await conductor.now("gemma4:12b") == "gpt-oss:20b"
+    conductor.pick("")
+    await conductor._home
+    assert ollama.loaded == {"gemma4:12b"} and conductor.home == "gemma4:12b"
+
+
+async def test_another_pick_ends_the_way_of_the_first_one(ollama: _Ollama) -> None:
+    conductor = _conductor(ollama)
+    ollama.loaded.add("gemma4:e2b")
+    ollama.goes_on.clear()
+    conductor.go_home()
+    await asyncio.wait_for(ollama.reads.wait(), 3)
+    conductor.pick("gpt-oss:20b")
+    ollama.goes_on.set()
+    assert conductor._home is not None
+    await conductor._home
+    # The first one is not brought for its own sake. It lies in the memory by now, so it answers meanwhile.
+    assert ollama.did[1:] == ["load gemma4:12b", "read gpt-oss:20b", "load gpt-oss:20b"]
+    assert ollama.loaded == {"gpt-oss:20b"}
+
+
+def test_what_is_missing_is_read_from_the_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(conducting, "_LOOK_EVERY", 40)
+    file = Path("large")
+    parts = list(conducting._last_first([(file, 0, 100), (file, 200, 210)]))
+    assert parts == [(file, 60, 100), (file, 20, 60), (file, 0, 20), (file, 200, 210)]
+
+
+async def test_a_very_large_model_is_here_when_its_other_part_is_back_in_memory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    going, reads = asyncio.Event(), list[str]()
+
+    async def settle(self: Conductor, name: str) -> None:
+        reads.append(name)
+        await going.wait()
+
+    monkeypatch.setattr(Conductor, "settle", settle)
+    monkeypatch.setattr(conducting, "slow", lambda _: True)
+    (tmp_path / "file").write_bytes(bytes(90_000))
+    models = _Ollama({}, known={**ALL, "large": replace(_facts("large", 22.7), layers=27)})
+    conductor = Conductor(models, lambda: HERE, lambda n: [tmp_path / "file"], busy=lambda: False)
+    # One that fits on the card is here at once.
+    conductor.coming = conducting.Coming("gemma4:12b", "chat", 100, 1.0, 9.0)
+    await asyncio.wait_for(conductor.loaded("gemma4:12b"), 3)
+    assert conductor.coming.ready_at
+    coming = conductor.coming = conducting.Coming("large", "chat", 100, 1.0, 9.0)
+    here = asyncio.create_task(conductor.loaded("large"))
+    await asyncio.sleep(0.05)
+    assert not here.done() and not coming.ready_at and conductor._first == ["large"]
+    going.set()
+    await asyncio.wait_for(here, 3)
+    assert coming.ready_at and reads == ["gemma4:12b", "large"] and not conductor._first
+    await conductor.stop()
+
+
+async def test_nothing_is_loaded_for_a_pick_while_a_game_needs_the_card(ollama: _Ollama) -> None:
+    conductor = _conductor(ollama)
+    conductor.resting = lambda: True
+    conductor.pick("gpt-oss:20b")
+    assert conductor.home == "gpt-oss:20b" and conductor._home is None and not ollama.did
+
+
+async def test_a_model_nobody_wants_any_more_is_not_read_to_its_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a").write_bytes(b"x" * 50_000)
+    monkeypatch.setattr(conducting, "free_memory", lambda: conducting.SPARE_MEMORY + 1_000_000)
+    conductor = Conductor(_Ollama({}), lambda: HERE, lambda n: [tmp_path / n], busy=lambda: False)
+    conductor.resting, conductor._main = lambda: True, "a"
+    going = asyncio.create_task(conductor._read("a", "chat"))
+    await asyncio.sleep(0.05)
+    assert not going.done() and conductor.coming is not None
+    conductor._main = "b"
+    await asyncio.wait_for(going, 3)
+    assert conductor.coming is None
+
+
+async def test_the_drive_brings_one_model_at_a_time(ollama: _Ollama) -> None:
+    conductor = _conductor(ollama)
+    with conductor.first("a"), conductor.first("b"):
+        assert [conductor._gives_way(n) for n in "abc"] == [False, True, True]
+    assert not conductor._gives_way("c")
+    # What the start script told Ollama to load is on its way already.
+    conductor.already = {"gemma4:e2b"}
+    await conductor.near("gemma4:e2b")
+    assert not ollama.did
+    await conductor.near("gemma4:e2b")
+    assert ollama.did == ["read gemma4:e2b"]
 
 
 async def test_the_large_one_never_takes_over_in_the_middle_of_an_answer(ollama: _Ollama) -> None:
@@ -297,6 +414,43 @@ async def test_reading_ahead_says_how_far_it_is_and_learns_the_drive(
     assert conducting._seconds([tmp_path / "a", tmp_path / "gone"], False) < 5
 
 
+async def test_the_layers_are_looked_at_again_after_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    file, read = Path("big"), list[tuple[list[tuple[Path, int, int]], int]]()
+    found = [[(file, 0, 10), (file, 40, 50)], [(file, 10, 40)]]
+
+    async def from_the_file(self: Conductor, name: str) -> Any:
+        return found
+
+    async def read_back(self: Conductor, name: str, parts: Any, most: int) -> bool:
+        read.append((list(parts), most))
+        return True
+
+    monkeypatch.setattr(Conductor, "_from_the_file", from_the_file)
+    monkeypatch.setattr(Conductor, "_read_back", read_back)
+    monkeypatch.setattr(conducting, "slow", lambda _: True)
+    monkeypatch.setattr(conducting, "give_memory_back", lambda: None)
+    monkeypatch.setattr(conducting, "free_memory", lambda: conducting.LEFT_FREE + 100)
+    conductor = _conductor(_Ollama({}, "big"))
+    await conductor.settle("big")
+    # The table gets the room that the layers leave.
+    assert read == [(found[0], 100), (found[1], 80), (found[0], 100)]
+    read.clear()
+    found[1] = []
+    await conductor.settle("big")
+    assert read == [(found[0], 100)]
+
+
+def test_a_table_counts_as_part_of_the_way_only_on_a_slow_drive(monkeypatch: pytest.MonkeyPatch) -> None:
+    disc = [True]
+    monkeypatch.setattr(conducting, "slow", lambda _: disc[0])
+    monkeypatch.setattr(conducting, "needed", lambda _: ((0, 10), (30, 40)))
+    monkeypatch.setattr(conducting, "left_there", lambda _: ((10, 30),))
+    file = Path("big")
+    assert conducting._to_read([file]) == [(file, 0, 10), (file, 30, 40), (file, 10, 30)]
+    disc[0] = False
+    assert conducting._to_read([file]) == [(file, 0, 10), (file, 30, 40)]
+
+
 async def test_a_table_is_kept_near_only_on_a_slow_drive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -332,7 +486,7 @@ async def test_a_table_is_kept_near_only_on_a_slow_drive(
 
     async def loaded() -> int:
         read.clear()
-        conductor.loaded("big")
+        await conductor.loaded("big")
         assert conductor._table is not None
         await conductor._table
         return sum(read)
@@ -342,11 +496,12 @@ async def test_a_table_is_kept_near_only_on_a_slow_drive(
     drive[0] = True
     assert await loaded() == 9_000_000
     # Not more than there is room for, and not for a model that has left again.
-    monkeypatch.setattr(conducting, "free_memory", lambda: conducting.SPARE_MEMORY + 4_000_000)
+    monkeypatch.setattr(conducting, "free_memory", lambda: conducting.LEFT_FREE + 4_000_000)
     assert await loaded() == conducting._PIECE
     models.loaded.clear()
     assert await loaded() == 0
-    # A model that takes most of the memory only passed through it on its way to the card.
+    # A model that takes most of the memory only passed through it on its way to the card. The first of its layers stay.
+    monkeypatch.setattr(gguf, "first_layers", lambda _, size, layers: ((0, size * layers // 20),))
     monkeypatch.setattr(conducting, "left_there", lambda _: ())
     given_back.clear()
     models.loaded.add("big")
@@ -355,7 +510,7 @@ async def test_a_table_is_kept_near_only_on_a_slow_drive(
         # What the processor works on is brought back in one go.
         assert (await loaded() > 0) == (times == 1) and len(given_back) == times
     on_card = models.known["big"].layers_on_card(HERE, 12_288)
-    monkeypatch.setattr(conducting, "free_memory", lambda: conducting.SPARE_MEMORY + 90_000_000)
+    monkeypatch.setattr(conducting, "free_memory", lambda: conducting.LEFT_FREE + 90_000_000)
     assert 0 < on_card < 19 and await loaded() == 20_000_000 * (20 - on_card) // 20
 
 
@@ -411,6 +566,7 @@ async def test_a_chat_is_answered_by_whoever_can_and_a_named_model_by_itself(
         loaded.add("gemma4:12b")
         assert await ask("auto") == "gemma4:12b"
     finally:
+        await conductor.stop()
         await rt.aclose()
 
 

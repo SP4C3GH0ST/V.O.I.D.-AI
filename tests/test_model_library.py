@@ -108,6 +108,23 @@ def test_a_very_large_table_of_words_needs_no_memory(tmp_path: Path, monkeypatch
     assert gguf.resting(_model(tmp_path / "b.gguf", {**tables, "per_layer_token_embd.weight": 900})) == 0
 
 
+def test_the_first_layers_are_found_where_the_file_says(tmp_path: Path) -> None:
+    tables = {
+        "token_embd.weight": 64,
+        "per_layer_token_embd.weight": 512,
+        "blk.0.a.weight": 96,
+        "blk.0.b.weight": 32,
+    }
+    file = _model(
+        tmp_path / "a.gguf", {**tables, "blk.1.a.weight": 64, "blk.10.a.weight": 32, "output.weight": 64}
+    )
+    size = file.stat().st_size
+    first = -(-(size - 864) // 32) * 32
+    # The words, then two layers. The tenth is not among them, although its name begins like the first one's.
+    assert gguf.first_layers(file, size, 2) == ((first, first + 64), (first + 576, first + 768))
+    assert gguf.first_layers(file, size, 0) == ((first, first + 64),)
+
+
 # What lies at a place
 
 

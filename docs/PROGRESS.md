@@ -6,8 +6,8 @@
 
 Not a numbered phase. Follows H14–H18, after the owner had used them.
 
-**Checks on the owner's PC (31 Dec 2026):** 1,027 unit tests passed and 1 was skipped, 88 with a database, 79 for the
-interface and 54 in the real desktop window; `ruff`, `mypy` and the TypeScript checks are clean, and the API types are up
+**Checks on the owner's PC (31 Dec 2026):** 1,052 unit tests passed and 1 was skipped, 89 with a database, 80 for the
+interface and 55 in the real desktop window; `ruff`, `mypy` and the TypeScript checks are clean, and the API types are up
 to date. With the real models: a conversation by voice from greeting to goodbye, talking over a reply, a story of five
 minutes, a spreadsheet and a question about the news all passed. `npm audit` reports nothing. `pip-audit` reports one
 known issue in Pillow 13.0.0 (CVE-2026-137940), for which no fix is released yet; see [`SECURITY.md`](SECURITY.md).
@@ -192,6 +192,33 @@ the speaker down or using headphones helps.
   The affected packages are replaced by fixed versions, and that copy of npm is left out: it only installs plugins, and
   V.O.I.D. allows none. OpenClaw itself is unchanged, and its 19 live tests pass. It is an option and not used by default.
 - `npm audit` now reports nothing in every folder with Node packages, not only in the main one.
+
+### H32 Pictures in sight, models by name, calmer loading (Phases 3 and 4)
+
+- "Picture" and "Video" are buttons under the message box, with format, length and quality, and as two of the ideas on
+  the start page. Before, only the words "make a picture of …" led there, and nothing said so.
+- One list for every model: chat, pictures and videos, each with its name, what it is good at, and whether it is larger
+  than the graphics card or has to be fetched first. Models from Hugging Face no longer show their address, here and in
+  the status bar, the messages, Settings and Activity.
+- "Another one" and "make it darker" keep the model and the quality that were set for the last picture.
+- A picked model comes in the background while another one answers. Before, nobody answered until it was loaded, and the
+  usual model was read from the same drive at the same time: Kimi Linear took 460 seconds that way.
+- One model at a time comes from a drive, what somebody waits for first. What the start script loads is not read a
+  second time, and speech recognition waits for the first model when both lie on the same slow drive.
+- A large model no longer meets speech recognition or the last model on the graphics card, where it failed to load.
+- A moving wallpaper is no longer taken for a game. It had thrown out a model two seconds after it was loaded.
+- Models that refuse tools together with a form, such as Kimi Linear, are asked again without the tools. Before, the
+  first question after loading ended with an error.
+- What a model looks up in its file at every word is read before the first answer instead of during it: the table of
+  Qwen 4, and the part of Kimi Linear that Windows throws out of the memory while the rest is loaded. From the hard disk
+  the first word took more than eight minutes for the one and three for the other. The model's file says where its
+  layers lie.
+- While one model leaves the graphics card and the next one comes, the line at the top no longer says that the first
+  one answers.
+- One load of a model at a time: a question for a model on its way waits for that load and does not start a second one.
+- The clock moved from the top of the instructions to their end. A model keeps what it has read up to the first word
+  that changed, so it had read all of the instructions again every minute. The first word of the usual model now comes
+  after 0.4 seconds instead of 1.7 (eight questions, a minute apart).
 
 **Added third-party parts:** DTLN-aec echo model (MIT, `void/voice/models/LICENSE.txt`), Monaco editor, xterm.js and
 node-pty (MIT), DOMPurify (MPL-2.0 or Apache-2.0), python-pptx (MIT), pypdfium2 (BSD-3-Clause or Apache-2.0), Pygments

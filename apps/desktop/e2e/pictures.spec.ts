@@ -103,6 +103,63 @@ test("a video plays in the reply, in its own player", async () => {
   await pane.getByRole("button", { name: "Close the artifact" }).click();
 });
 
+test("a picture and a video each have a button beside the message box, with their own models and options", async () => {
+  const { page } = main;
+  await page.locator("body").press("Control+n");
+  const starter = page.getByRole("button", { name: /^Make a picture/ });
+  await expect(starter).toBeVisible();
+  await shot(page, "make-start");
+  await page.getByRole("button", { name: "Picture", exact: true }).click();
+  const options = page.getByRole("group", { name: "Picture options" });
+  await expect(options).toContainText("Z-Image Turbo");
+  await expect(page.getByRole("group", { name: "Reply mode" })).toHaveCount(0);
+  await options.getByText("Wide", { exact: true }).click();
+  await options.getByText("Draft", { exact: true }).click();
+
+  // One list for every model, with names a person can read.
+  const pick = page.getByRole("button", { name: "Model", exact: true });
+  await pick.click();
+  const list = page.getByRole("listbox", { name: "Models" });
+  await expect(list.getByRole("group", { name: "Pictures" }).getByRole("option")).toHaveCount(3);
+  await expect(list.getByRole("option", { name: /^Gemma 4 12B/ })).toBeVisible();
+  await expect(list).not.toContainText("ollama/");
+  await expect(list).toBeInViewport({ ratio: 1 });
+  await shot(page, "make-models");
+  await list.getByRole("option", { name: /^Krea 2 Turbo/ }).click();
+  await expect(options).toContainText("Krea 2 Turbo");
+  await expect(pick).toHaveText("Krea 2 Turbo");
+  const box = page.locator("#composer");
+  await expect(box).toHaveAttribute("placeholder", "Describe the picture you want");
+  await box.fill("a green hill under a wide sky");
+  await shot(page, "make-picture");
+  await box.press("Enter");
+  const reply = page.locator(".message.assistant").last();
+  await expect(reply.getByRole("img", { name: "A green hill under a wide sky" })).toBeVisible();
+  await expect(reply.locator(".message-meta")).toContainText("Picture");
+  const sent = await page.evaluate(async () => {
+    const all = await window.void.recentEvents();
+    return all.ok ? all.value.findLast((e) => e.type === "conversation.user_submitted")?.payload : null;
+  });
+  expect(sent).toMatchObject({ make: { kind: "picture", model: "krea2-turbo", shape: "wide", quick: true } });
+
+  // The video button takes over where this PC may make videos. Going back to the chat leaves the picture settings alone.
+  const video = page.getByRole("button", { name: "Video", exact: true });
+  if (await video.count()) {
+    await video.click();
+    const film = page.getByRole("group", { name: "Video options" });
+    await film.getByText("5 s", { exact: true }).click();
+    await expect(film.getByRole("radio", { name: "5 s" })).toBeChecked();
+    await shot(page, "make-video");
+    await page.getByRole("button", { name: "Back to chat, without videos" }).click();
+  } else await page.getByRole("button", { name: "Back to chat, without pictures" }).click();
+  await expect(page.getByRole("group", { name: "Reply mode" })).toBeVisible();
+  await expect(pick).toHaveText("Auto");
+  await page.getByRole("button", { name: "Picture", exact: true }).click();
+  await expect(options.getByRole("radio", { name: "Wide" })).toBeChecked();
+  await page.getByRole("button", { name: "Picture", exact: true }).click();
+  await expect(options).toHaveCount(0);
+});
+
 test("Settings says what each picture and video model is and needs before anything is fetched", async () => {
   const { page } = main;
   await page.getByRole("button", { name: "Settings", exact: true }).click();

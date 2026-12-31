@@ -37,7 +37,7 @@ export const MessageView = memo(
     if (m.role === "user") return <UserMessage message={m} onReuse={onReuse} />;
     const active = m.status === "queued" || m.status === "running" || m.status === "streaming";
     const seconds = m.startedAt && m.endedAt ? (m.endedAt - m.startedAt) / 1000 : null;
-    const meta = [modeLabel(m.model, m.reasoning, m.deep), seconds === null ? null : `${seconds.toFixed(1)} s`].filter(Boolean);
+    const meta = [modeLabel(m.model, m.reasoning, m.deep, m.make?.kind), seconds === null ? null : `${seconds.toFixed(1)} s`].filter(Boolean);
     return (
       <article className={`message assistant ${active ? "streaming" : ""}`} aria-label="V.O.I.D.">
         <span className="avatar" aria-hidden />

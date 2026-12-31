@@ -177,12 +177,32 @@ class Capability(Strict):
     version: str | None = None
 
 
+class UsableModel(Strict):
+    """A model that the owner can choose in the chat."""
+
+    id: str
+    name: str
+    """What the owner reads instead of the id."""
+    kind: Literal["talk", "picture", "video"]
+    about: str = ""
+    ready: bool = True
+    """False: it has to be fetched first."""
+    usual: bool = False
+    """V.O.I.D. takes this one when nothing is chosen."""
+    heavy: bool = False
+    """Larger than the graphics card: it loads and works more slowly."""
+    size: int = 0
+    longest_s: float = 0.0
+    """The longest video it makes here, in seconds."""
+
+
 class Capabilities(Strict):
     runtime: str
     runtime_is_fixture: bool
     privacy_mode: str
     default_model: str
     allowed_models: list[str]
+    models: list[UsableModel] = Field(default_factory=list)
     items: list[Capability]
 
 

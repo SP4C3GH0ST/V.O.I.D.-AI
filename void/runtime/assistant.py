@@ -10,7 +10,9 @@ import asyncio
 import json
 import logging
 import re
+from collections import defaultdict
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -27,7 +29,7 @@ from void.models.conductor import Conductor
 from void.models.facts import Facts, read_facts
 from void.models.forms import may_miss, spelled_out
 from void.models.pc import this_pc, too_little_memory
-from void.models.shelf import best
+from void.models.shelf import best, called
 from void.models.tune import WINDOW as CONTEXT_TOKENS
 from void.models.tune import Tune, tune
 from void.personal import habits
@@ -146,7 +148,7 @@ HistoryLoader = Callable[[str], Awaitable[list[Message]]]
 RULES = """\
 # Working
 
-Today is {today}. Local clock: {clock} ({period}). Use that clock for morning / afternoon / evening /
+Today is {today}. The local clock is at the end of these instructions. Use it for morning / afternoon / evening /
 night — never guess from training data. Do not mention the clock unless the owner asks about time or it
 matters to the answer. Your training data is older than today, so treat what you remember about
 versions, prices, news, office holders and recent events as out of date: use web_search or news_search first.
@@ -275,11 +277,7 @@ def _day_period(now: datetime) -> str:
 
 
 def system_prompt(now: datetime) -> str:
-    rules = RULES.format(
-        today=now.strftime("%A %d %B %Y"),
-        clock=now.strftime("%H:%M"),
-        period=_day_period(now),
-    )
+    rules = RULES.format(today=now.strftime("%A %d %B %Y"))
     overlay = ""
     try:
         from void.personal.profile import prompt_overlay
@@ -291,6 +289,13 @@ def system_prompt(now: datetime) -> str:
     if overlay:
         parts.append(overlay)
     return "\n".join(parts)
+
+
+def clock_line(now: datetime) -> str:
+    """The last line of the instructions. A model remembers what it has read up to the first word that changed: with
+    the clock at the top it read all of the instructions again every minute, two seconds before each answer.
+    """
+    return f"\n\nLocal clock: {now:%H:%M} ({_day_period(now)})."
 
 
 def with_time(text: str, now: datetime) -> str:
@@ -574,8 +579,12 @@ class AssistantRuntime:
         self._preparing: asyncio.Task[None] | None = None
         self.loading_models: set[str] = set()
         self._loaded_models: set[str] = set()
+        self._loads: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        """One load of a model at a time. Whoever wants the same one waits for it."""
         self._told_in_words: set[str] = set()
         """Models that keep to a form only when it is described in the question as well."""
+        self._form_alone: set[str] = set()
+        """Models that refuse a form together with tools."""
         self._installed_cache: tuple[float, frozenset[str]] | None = None
         self._sizes: dict[str, int] = {}
         self._facts: dict[str, Facts | None] = {}
@@ -762,6 +771,7 @@ class AssistantRuntime:
             self._preparing = None
         if not on:
             if self.conductor is not None and next_model.removeprefix("ollama/") == self.conductor.talker:
+                # Also when the owner had picked another one: that one comes back.
                 self.conductor.go_home()
             else:
                 await self.warm_up(next_model)
@@ -799,11 +809,25 @@ class AssistantRuntime:
 
         Uses the same num_ctx as chat — warming at 512 then chatting at 32k forced a full reload every time.
         """
-        import time as _time
-
         name = model.removeprefix("ollama/")
         if f"ollama/{name}" not in {*self._allowed, *await self.installed_ids()}:
             return
+        if await self._on_its_way(name) and name in await self.loaded_on_gpu():
+            return
+        async with self._loads[name]:
+            await self._load(model)
+
+    async def _on_its_way(self, name: str) -> bool:
+        """Wait for a load of this model that has begun already. False when there was none."""
+        if name not in self._loads or not self._loads[name].locked():
+            return False
+        async with self._loads[name]:
+            return True
+
+    async def _load(self, model: str) -> None:
+        import time as _time
+
+        name = model.removeprefix("ollama/")
         began = _time.monotonic()
         order = await self.load_order(model)
         self.loading_models.add(name)
@@ -813,18 +837,19 @@ class AssistantRuntime:
         try:
             for attempt in range(2):
                 try:
-                    if self.conductor is not None:
-                        await self.conductor.near(name)
                     # Match chat context so the first message does not reallocate KV / reload weights.
-                    done = await self._client.post(
-                        "/api/generate",
-                        json=order,
-                        timeout=600.0,
-                    )
+                    with self.conductor.first(name) if self.conductor is not None else nullcontext():
+                        if self.conductor is not None:
+                            await self.conductor.near(name)
+                        done = await self._client.post(
+                            "/api/generate",
+                            json=order,
+                            timeout=600.0,
+                        )
                     done.raise_for_status()
                     self._loaded_models.add(name)
                     if self.conductor is not None:
-                        self.conductor.loaded(name)
+                        await self.conductor.loaded(name)
                     log.info(
                         "model %s loaded (ctx=%s) in %.1fs",
                         name,
@@ -863,6 +888,7 @@ class AssistantRuntime:
         and spent the run clock before any text arrived.
         """
         name = model.removeprefix("ollama/")
+        await self._on_its_way(name)
         try:
             response = await self._client.get("/api/ps", timeout=3.0)
             response.raise_for_status()
@@ -908,7 +934,7 @@ class AssistantRuntime:
         if name not in await self.loaded_on_gpu():
             facts = (await self.know_all()).get(name)
             why = too_little_memory(facts.needs_gb(CONTEXT_TOKENS)) if facts is not None else ""
-            raise RuntimeUnavailable(f"{name} did not load. {why}".strip())
+            raise RuntimeUnavailable(f"{called(name)} did not load. {why}".strip())
         return True
 
     async def stream(self, **turn: Any) -> AsyncIterator[Chunk]:
@@ -943,6 +969,7 @@ class AssistantRuntime:
         spoken: bool = False,
         research_model: str | None = None,
         code: CodeContext | None = None,
+        wanted: wishes.Wanted | None = None,
     ) -> AsyncIterator[Chunk]:
         from void.runtime import deliver
         from void.runtime.file_intent import requested_file_tools
@@ -953,7 +980,7 @@ class AssistantRuntime:
         in_app: list[ToolResult] = []
         order: orders.Order | None = None
         pressed: list[ToolResult] = []
-        if allowed_tools is None:
+        if allowed_tools is None and wanted is None:
             from void.runtime.intent import forbids_opening as keep_shut
 
             order = await asyncio.to_thread(orders.on_this_pc, asked_early)
@@ -977,26 +1004,35 @@ class AssistantRuntime:
             if settled:
                 return
         by_owner, work = not is_auto(model) and not spoken, "chat"
-        if is_auto(model):
+        if wanted is None:
             papers = not spoken and code is None and deliver.order(asked_early) is not None
             coding_turn = code is not None or (wants_code_model(asked_early) and not spoken and not papers)
             work = "code" if coding_turn else "documents" if papers else "chat"
+        if is_auto(model):
             model = await self.model_for(work, spoken=spoken, loaded_first=True)
+        if by_owner and not await self.allows(model):
+            raise ModelNotAllowed(f"model {model!r} is not installed locally")
         if self.conductor is not None:
-            if not by_owner and work == "chat":
-                model = f"ollama/{await self.conductor.now(model.removeprefix('ollama/'))}"
-            self.conductor.chose(model.removeprefix("ollama/"), by_owner)
+            meant = model.removeprefix("ollama/")
+            if not spoken and allowed_tools is None and not self._low_power:
+                self.conductor.pick(meant if by_owner else "")
+            if work == "chat" and (allowed_tools is None or not by_owner):
+                model = f"ollama/{await self.conductor.now(meant)}"
+            # Until the picked one is here another answers, and then V.O.I.D. chose.
+            answers = model.removeprefix("ollama/")
+            self.conductor.chose(answers, by_owner and answers == meant)
         if not await self.allows(model):
             raise ModelNotAllowed(f"model {model!r} is not installed locally")
         # A picked model stays picked. Auto already chose the coder for a webpage or code ask.
-        loading = model.removeprefix("ollama/") not in await self.loaded_on_gpu()
+        name = model.removeprefix("ollama/")
+        loading = name in self.loading_models or name not in await self.loaded_on_gpu()
         call_id = uuid4().hex
-        label = f"Loading {model.removeprefix('ollama/')}"
+        label = f"Loading {called(model)}"
         if loading:
             yield ToolStarted(call_id, "load_model", label)
         loaded_now = await self.prepare_model(model)
         if loading:
-            ready = loaded_now or model.removeprefix("ollama/") in await self.loaded_on_gpu()
+            ready = loaded_now or name in await self.loaded_on_gpu()
             yield ToolFinished(call_id, "load_model", label, ready, {})
         # Prefer a separate lookup model; same model still plans research when Deep is on.
         lookup = research_model if research_model else None
@@ -1024,7 +1060,7 @@ class AssistantRuntime:
 
         history = await self._load_history(session_ref)
         acted = in_app or pressed
-        if code is not None and not acted:
+        if code is not None and not acted and wanted is None:
             # An app, a site or a setting stays an order to the PC, also when it is given beside the editor.
             elsewhere = requested_app_name(asked) or requested_site_action(asked, history)
             if not (elsewhere or requested_pc_tools(asked) or is_local_pc_work(asked)):
@@ -1033,7 +1069,7 @@ class AssistantRuntime:
                 return
         noted = ""
         ours = allowed_tools is None and extra_instruction is None and not acted
-        if ours and self._ops is not None and learning.is_a_note(asked):
+        if ours and wanted is None and self._ops is not None and learning.is_a_note(asked):
             # Remembering needs one short form and no tools: seconds instead of a whole round of work.
             async for note in self._note_down(model, asked, history):
                 if isinstance(note, str):
@@ -1045,7 +1081,8 @@ class AssistantRuntime:
         if ours and self._studio is not None:
             painted = False
             # Closed together with this turn: "stop" ends the engine too.
-            async with reading(self._picture(model, asked, history, f"chat-{session_ref}", spoken)) as events:
+            making = self._picture(model, asked, history, f"chat-{session_ref}", spoken, wanted)
+            async with reading(making) as events:
                 async for event in events:
                     painted = painted or isinstance(event, Completed)
                     yield event
@@ -1216,6 +1253,7 @@ class AssistantRuntime:
                 system += "\n\n# Remembered about the owner (newest first)\n" + "\n".join(recalled)
         if document:
             system += "\n\n# The document you made in this conversation\n" + document
+        system += clock_line(datetime.now())
         user_text = with_time(text, datetime.now())
         if needed_files:
             tools = ", ".join(f"`{t}`" for t in needed_files)
@@ -2190,26 +2228,41 @@ class AssistantRuntime:
         yield Completed(text, extra=extra)
 
     async def _picture(
-        self, model: str, asked: str, history: list[Message], key: str, spoken: bool
+        self,
+        model: str,
+        asked: str,
+        history: list[Message],
+        key: str,
+        spoken: bool,
+        wanted: wishes.Wanted | None = None,
     ) -> AsyncIterator[Chunk]:
         """A picture or a video, when that is what they want. Ends without `Completed` when it is not."""
         studio = self._studio
-        if studio is None or studio.engine.build is None:
-            return
         name = address()
         sir = f", {name}" if name else ""
+        if studio is None or studio.engine.build is None:
+            if wanted is not None:
+                yield Delta(said := f"I cannot make {wanted.kind}s on this kind of computer{sir}.")
+                yield Completed(said)
+            return
         rest = wishes.agreed(asked)
         text = asked if rest is None else rest
         before = await asyncio.to_thread(paintings.last, self._workspace, key, history)
         filmed = before is not None and before.kind == "video"
         painted = before is not None and not filmed
         kind: PictureKind = "video"
-        how = wishes.film(text, had_picture=painted, had_video=filmed)
-        if how is None:
-            kind, how = "picture", wishes.wish(text, had_picture=painted)
+        how: wishes.How | None
+        if wanted is not None:
+            kind, how = wishes.settled(text, wanted.kind, had_picture=painted, had_video=filmed)
+        else:
+            how = wishes.film(text, had_picture=painted, had_video=filmed)
+            if how is None:
+                kind, how = "picture", wishes.wish(text, had_picture=painted)
         if how is None:
             return
-        maker = await asyncio.to_thread(studio.pick, kind)
+        maker = await asyncio.to_thread(
+            studio.pick, kind, paintings.settings_for(kind, how, wanted, before).model
+        )
         if maker is None:
             said = (
                 f"I cannot make videos here{sir}: the licence of the video model I know leaves this country out. "
@@ -2220,7 +2273,7 @@ class AssistantRuntime:
             return
         missing = await asyncio.to_thread(studio.missing, maker)
         if missing and rest is None:
-            offer = paintings.offer(missing, studio, text, sir)
+            offer = paintings.offer(missing, studio, text, sir, wanted)
             yield Delta(offer.text)
             yield offer
             return
@@ -2269,6 +2322,7 @@ class AssistantRuntime:
             before=before,
             address=name,
             spoken=spoken,
+            wanted=wanted,
         )
         try:
             async with reading(painting) as events:
@@ -2296,7 +2350,8 @@ class AssistantRuntime:
         for other in await self.loaded_on_gpu() - {model.removeprefix("ollama/")}:
             await self.let_go(other)
         if self._gpu_room is not None:
-            await self._gpu_room(False)
+            # Beside a large model there is no room for speech recognition on the card.
+            await self._gpu_room((await self.tuned(model)).large)
         await self.warm_up(model)
 
     async def let_go(self, name: str) -> None:
@@ -2859,6 +2914,8 @@ class AssistantRuntime:
         finished = False
         last_err: Exception | None = None
         name = model.removeprefix("ollama/")
+        if schema is not None and name in self._form_alone:
+            body["tools"] = []
         watched = schema if schema is not None and may_miss(facts) else None
         if watched is not None and name in self._told_in_words:
             body["messages"], watched = spelled_out(messages, watched), None
@@ -2877,6 +2934,11 @@ class AssistantRuntime:
                             await response.aread()
                             # gemma4 returns 500 when a tool call is truncated or not JSON
                             # ("expected '{' in tool call") after the context window fills.
+                            if response.status_code == 400 and schema is not None and body["tools"]:
+                                # Some chat templates take tools or a form, but not both.
+                                self._form_alone.add(name)
+                                body["tools"] = []
+                                continue
                             if response.status_code == 500 and attempt == 0:
                                 log.info("Ollama HTTP 500; retrying once without tools on a shorter prompt")
                                 body["tools"] = []

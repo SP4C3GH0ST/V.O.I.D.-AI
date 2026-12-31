@@ -6,6 +6,7 @@ too: they are judged by what they say about themselves.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
@@ -159,6 +160,28 @@ def advice(pc: Pc) -> dict[str, str]:
 def book(model: str) -> Book | None:
     name = _plain(model)
     return next((b for b in SHELF if b.id == name), None)
+
+
+def called(model: str) -> str:
+    """What the owner reads instead of `ollama/hf.co/maker/Some-Model-GGUF:Q4_K_M`."""
+    if model in ("", "auto"):
+        return model
+    listed = book(model)
+    return listed.name if listed else spoken(_plain(model))
+
+
+def names(models: Iterable[str]) -> dict[str, str]:
+    """A readable name for each model. Two sizes of the same one also show which."""
+    found = {m: called(m) for m in models}
+    twice = {n for n in found.values() if list(found.values()).count(n) > 1}
+    return {m: f"{n} ({_plain(m).rpartition(':')[2]})" if n in twice else n for m, n in found.items()}
+
+
+def spoken(name: str) -> str:
+    """`hf.co/maker/Some-Model-GGUF:Q4_K_M` as a person would say it."""
+    base, _, tag = name.partition(":")
+    short = re.sub(r"[-_]?gguf$", "", base.rsplit("/", 1)[-1], flags=re.IGNORECASE)
+    return f"{short} ({tag})" if tag and tag != "latest" else short
 
 
 def known(names: Iterable[str]) -> list[Book]:

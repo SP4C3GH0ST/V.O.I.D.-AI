@@ -275,6 +275,7 @@ function registerIpc(client: ApiClient): void {
           ...(opts.deep === true ? { deep: true } : {}),
           ...(opts.code ? { code: opts.code } : {}),
           ...(opts.researchModel ? { research_model: opts.researchModel } : {}),
+          ...(opts.make ? { make: opts.make } : {}),
         };
       })(),
     }),
@@ -411,9 +412,6 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.modelsWarm, (model) => {
     const name = typeof model === "string" && model.length <= 128 ? model : "";
     if (!name) throw new InvalidInput("model invalid");
-    if (name === "auto" || name === "ollama/auto") {
-      return Promise.resolve({ ok: true as const, value: { model: "auto", warming: false } });
-    }
     return client.request("POST", "/v1/models/warm", { model: name });
   });
   handle(CHANNELS.ready, () => client.request("GET", "/v1/ready"));

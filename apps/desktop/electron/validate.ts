@@ -6,10 +6,12 @@ import {
   MAX_SPEAK_CHARS,
   MAX_TITLE_CHARS,
   MAX_TOOL_ARGS_CHARS,
+  SHAPES,
   type CodeContext,
   type CodeEditIn,
   type EditKey,
   type FrameReport,
+  type MakeOptions,
   type SendOptions,
   type ToolExecuteRequest,
   type ToolRequest,
@@ -57,6 +59,15 @@ function record(value: unknown, name: string): Record<string, unknown> {
 }
 
 /** The API decides which models are allowed; this only guarantees the shape. */
+function makeOptions(value: unknown): MakeOptions {
+  const v = record(value, "picture options");
+  if (v.kind !== "picture" && v.kind !== "video") throw new InvalidInput("picture options invalid");
+  const shape = SHAPES.find((s) => s === v.shape);
+  if (typeof v.model !== "string" || v.model.length > 64 || shape === undefined) throw new InvalidInput("picture options invalid");
+  if (typeof v.seconds !== "number" || !(v.seconds >= 0 && v.seconds <= 30)) throw new InvalidInput("video length invalid");
+  return { kind: v.kind, model: v.model, shape, seconds: v.seconds, quick: bool(v.quick, "quick") };
+}
+
 export function sendOptions(value: unknown): SendOptions {
   const v = record(value, "send options");
   if (typeof v.model !== "string" || v.model.length > 128) throw new InvalidInput("model invalid");
@@ -67,6 +78,7 @@ export function sendOptions(value: unknown): SendOptions {
     spoken: bool(v.spoken, "spoken"),
     ...(typeof v.deep === "boolean" ? { deep: v.deep } : {}),
     ...(v.code !== undefined && v.code !== null ? { code: codeContext(v.code) } : {}),
+    ...(v.make !== undefined && v.make !== null ? { make: makeOptions(v.make) } : {}),
     ...(typeof research === "string" && research.length > 0 && research.length <= 128
       ? { researchModel: research }
       : {}),

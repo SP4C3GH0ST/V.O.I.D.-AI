@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SendOptions } from "../../electron/bridge";
+import { modelName } from "../models";
 
 export type ModeId = "quick" | "balanced" | "deep";
 
@@ -11,17 +12,15 @@ export interface Mode extends Omit<SendOptions, "spoken"> {
   researchModel: string | null;
 }
 
-function short(model: string): string {
-  return model.replace(/^ollama\//, "");
-}
-
 export function modeLabel(
   model: string | undefined,
   reasoning: boolean | undefined,
   deep?: boolean,
+  make?: "picture" | "video",
 ): string | null {
+  if (make) return make === "video" ? "Video" : "Picture";
   if (!model) return null;
-  const name = short(model);
+  const name = modelName(model);
   if (deep) return `Deep · ${name}`;
   if (reasoning === false) return `Quick · ${name}`;
   if (reasoning === true) return `Balanced · ${name}`;
@@ -54,10 +53,10 @@ export function useMode(
 
   const hint =
     id === "quick"
-      ? `Answers straight away (${short(answer)})`
+      ? `Answers straight away (${modelName(answer)})`
       : id === "balanced"
-        ? `Thinks, then answers (${short(answer)})`
-        : `Looks it up, then answers (${short(answer)})`;
+        ? `Thinks, then answers (${modelName(answer)})`
+        : `Looks it up, then answers (${modelName(answer)})`;
 
   const mode: Mode = {
     id,
@@ -76,8 +75,16 @@ export function useMode(
     if (!models.includes(next)) return;
     localStorage.setItem(MODEL_KEY, next);
     setPicked(next);
-    // Background only. Never blocks the loading screen, and never becomes the boot model.
-    if (next !== "auto") void window.void.warmModel(next);
+    // Background only: another model answers meanwhile. "auto" brings the usual one back.
+    brought.current = next;
+    void window.void.warmModel(next);
   };
+  // A model picked last time is on its way before the first question, instead of the usual one.
+  const brought = useRef("auto");
+  useEffect(() => {
+    if (answer === brought.current || installed.length === 0) return;
+    brought.current = answer;
+    void window.void.warmModel(answer);
+  }, [answer, installed.length]);
   return [mode, choose, CHOICES, answer, chooseModel, models];
 }

@@ -37,6 +37,12 @@ function count(...values: unknown[]): number | null {
   return null;
 }
 
+/** "picture" or "video", when one was asked for with its button. */
+function made(value: unknown): string | null {
+  const kind = typeof value === "object" && value !== null ? (value as { kind?: unknown }).kind : null;
+  return kind === "picture" || kind === "video" ? kind : null;
+}
+
 export function readMeter(m: Meter, e: VoidEvent, fallbackModel: string): Meter {
   const p = e.payload as Record<string, unknown>;
   const at = Date.parse(e.timestamp) || Date.now();
@@ -45,7 +51,7 @@ export function readMeter(m: Meter, e: VoidEvent, fallbackModel: string): Meter 
       ...EMPTY_METER,
       run: e.run_id ?? null,
       model: typeof p.model === "string" ? p.model : fallbackModel,
-      mode: p.deep === true ? "deep" : p.reasoning === false ? "quick" : "balanced",
+      mode: made(p.make) ?? (p.deep === true ? "deep" : p.reasoning === false ? "quick" : "balanced"),
       phase: "queued",
       startedAt: at,
     };
