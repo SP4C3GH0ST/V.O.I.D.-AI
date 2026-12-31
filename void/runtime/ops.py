@@ -17,13 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from void.agents import propose_trio
 from void.domain.models import (
     AgentStatus,
+    MemoryItem,
     MemoryKind,
-    MemoryPrivacy,
     NodeKind,
     ProjectNodeSpec,
     ProjectStatus,
 )
 from void.persistence import agent_repo, memory_repo, project_repo, speech_repo
+from void.personal import habits
 from void.personal.profile import learn_address
 from void.projects.dag import ProjectPlanError, demo_report_plan, validate_dag
 from void.runtime.disclosure import is_pc_control_topic, with_access
@@ -32,6 +33,8 @@ from void.voice import lexicon
 log = logging.getLogger("void.ops")
 
 PRINCIPAL = "owner"
+MEMORY_CHARS = 5_000
+"""What goes into every turn. With more than this, wishes come first, then what fits the question, then the newest."""
 _SMALL = {
     "the",
     "that",
@@ -67,6 +70,36 @@ def memory_category(*, scope: str, kind: str, source: str = "") -> str:
     if src == "agent" or sc.startswith("agent") or "agentic" in sc:
         return "agentic"
     return "memory"
+
+
+LEARNED = "learned"
+"""The source of what V.O.I.D. picked up by itself, as the Memory page shows it."""
+
+
+def memory_label(category: str, *, learned: bool = False) -> str:
+    what = "" if category == "memory" else f"{category.upper()} "
+    return f"{what}MEMORY {'LEARNED' if learned else 'UPDATED'}"
+
+
+def fitting(items: list[MemoryItem], query: str, room: int = MEMORY_CHARS) -> list[MemoryItem]:
+    """The memories for one turn, in their own order: all of them while they fit, else the ones that matter most."""
+    items = [m for m in items if m.content.strip()]
+    if sum(len(m.content) + 4 for m in items) <= room:
+        return items
+    asked = {w for w in re.findall(r"[^\W_]{3,}", query.casefold()) if w not in _SMALL}
+
+    def weight(at: int) -> tuple[bool, int, int]:
+        item = items[at]
+        words = set(re.findall(r"[^\W_]{3,}", item.content.casefold()))
+        standing = item.kind is MemoryKind.PREFERENCE or item.scope in {"persona", "safety"}
+        return not (standing or asked & words), -len(asked & words), at
+
+    kept: set[int] = set()
+    for at in sorted(range(len(items)), key=weight):
+        if (room := room - len(items[at].content) - 4) < 0:
+            break
+        kept.add(at)
+    return [m for at, m in enumerate(items) if at in kept]
 
 
 class ChatOps:
@@ -105,7 +138,17 @@ class ChatOps:
             return asyncio.run_coroutine_threadsafe(work, loop).result(timeout=120)
         return asyncio.run(work)
 
-    def remember(self, content: str, *, scope: str = "global", kind: str = "fact") -> str:
+    def remember(
+        self,
+        content: str,
+        *,
+        scope: str = "global",
+        kind: str = "fact",
+        folder: str = "",
+        source: str = "chat",
+        replaces: UUID | None = None,
+    ) -> str:
+        """Keep a fact. `folder`: where it belongs, when that is known already; else its own words decide."""
         kinds = {
             "fact": MemoryKind.FACT,
             "preference": MemoryKind.PREFERENCE,
@@ -117,35 +160,41 @@ class ChatOps:
         from void.personal.classify import classify_memory
 
         asked_scope = "routine" if (kind or "").lower() == "routine" else (scope or "global")
-        use_scope = classify_memory(content, kind=kind or "fact", scope=asked_scope, use_model=True)
+        use_scope = classify_memory(
+            content, kind=kind or "fact", scope=folder or asked_scope, use_model=not folder
+        )
 
-        # "Call me boss" is used in the next sentence already, not only when the model reads its memories.
-        learn_address(content)
+        if source == "chat":
+            # "Call me boss" is used in the next sentence already, not only when the model reads its memories.
+            learn_address(content)
+            habits.learn_window(content)
 
         async def go() -> str:
             async with self._sm() as s:
                 try:
-                    item = await memory_repo.create_memory(
+                    item, what = await memory_repo.save_memory(
                         s,
                         principal_id=PRINCIPAL,
                         content=content,
                         scope=use_scope,
                         kind=mem_kind,
-                        source="chat",
-                        privacy=MemoryPrivacy.PRIVATE,
+                        source=source,
+                        replaces=replaces,
                     )
                     await s.commit()
+                    if what == "known":
+                        return f"Already remembered ({item.scope}): {item.content[:200]}"
                     label = "routine" if use_scope == "routine" else item.scope
-                    cat = memory_category(scope=use_scope, kind=kind or "fact", source="chat")
+                    cat = memory_category(scope=use_scope, kind=kind or "fact", source=source)
                     self._notify_memory(
                         {
-                            "action": "created",
+                            "action": what,
                             "category": cat,
-                            "label": f"{cat.upper()} MEMORY UPDATED",
+                            "label": memory_label(cat, learned=source == LEARNED),
                             "memory_id": str(item.id),
                             "scope": item.scope,
                             "kind": item.kind.value if hasattr(item.kind, "value") else str(item.kind),
-                            "source": "chat",
+                            "source": source,
                             "preview": item.content[:120],
                         }
                     )
@@ -258,6 +307,7 @@ class ChatOps:
                 r"\b(?:call|address)(?:ed)?\s+(?:me|them|the\s+owner|as)\b", gone.content, re.IGNORECASE
             ):
                 learn_address("stop calling me that")
+            habits.unlearn_window(gone.content)
             return f"Forgot: {gone.content[:200]}"
 
         return self._run(go())
@@ -286,15 +336,14 @@ class ChatOps:
         return self._run(go())
 
     def relevant_memories(self, query: str, *, limit: int = 6) -> list[str]:
-        """Standing memories for every turn, grouped later by folder. Query is kept for callers."""
+        """Standing memories for every turn, grouped by folder."""
 
         async def go() -> list[str]:
             async with self._sm() as s:
-                items = await memory_repo.list_memories(s, principal_id=PRINCIPAL, limit=200)
+                items = await memory_repo.list_memories(s, principal_id=PRINCIPAL, limit=500)
             grouped: dict[str, list[str]] = {}
-            for item in items:
-                if item.content.strip():
-                    grouped.setdefault(item.scope or "notes", []).append(item.content.strip())
+            for item in fitting(items, query):
+                grouped.setdefault(item.scope or "notes", []).append(item.content.strip())
             lines: list[str] = []
             for folder, rows in grouped.items():
                 lines.append(f"[{folder}]")

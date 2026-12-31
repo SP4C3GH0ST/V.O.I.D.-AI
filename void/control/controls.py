@@ -6,6 +6,7 @@ screenshot is read instead. Either way the model gets numbers to press, so it do
 
 from __future__ import annotations
 
+import ctypes
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,8 @@ MIN_NAMED = 6
 
 # The parts of every window. The model is not offered them, so it cannot close what the owner works in.
 _FRAME = re.compile(r"^(?:minimi[sz]e|maximi[sz]e|restore|close)\b|^system$", re.IGNORECASE)
+# Older toolkits report a button that stays down as text: "Pause Button not pressed".
+TOGGLE = re.compile(r"\bbutton\b.*\bpressed\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -38,7 +41,11 @@ def named(hwnd: int, limit: int = MAX_SHOWN) -> list[Spot]:
         if window is None:
             return []
         out: list[Spot] = []
-        for role, name, control in browser._elements(auto, window, 300):
+        for role, name, control in browser._elements(auto, window, 500, text=True):
+            if role == "text":
+                if not TOGGLE.search(name):
+                    continue
+                role = "button"
             if _FRAME.match(name):
                 continue
             spot = _place(role, name, control)
@@ -51,6 +58,9 @@ def named(hwnd: int, limit: int = MAX_SHOWN) -> list[Spot]:
 
 def _place(role: str, name: str, control: Any) -> Spot | None:
     try:
+        own = int(getattr(control, "NativeWindowHandle", 0) or 0)
+        if own and not ctypes.windll.user32.IsWindowVisible(own):
+            return None  # A closed dialog that the app keeps for later.
         rect = control.BoundingRectangle
         width, height = rect.right - rect.left, rect.bottom - rect.top
     except Exception:

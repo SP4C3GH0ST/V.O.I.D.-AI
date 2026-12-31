@@ -7,7 +7,10 @@ import re
 _ASSESS = re.compile(
     r"\b(pc\s+spec|system\s+spec|hardware|peripherals?|inventory|full\s+assessment|"
     r"detailed\s+assessment|every\s+pc\s+spec|what('?s| is)\s+on\s+this\s+(pc|computer|machine)|"
-    r"specs?\b|cpu\b|gpu\b|ram\b|memory\b|motherboard|monitors?|usb\s+devices?|"
+    r"specs?\b|cpu\b|gpu\b|ram\b|motherboard|monitors?|usb\s+devices?|"
+    # V.O.I.D. has a memory too: "remember this in your memory" is not about the hardware.
+    r"(?:how\s+much|total|free|installed|available|pc|computer|system|gigabytes?\s+of|gb\s+of)\s+memory|"
+    r"memory\s+(?:sticks?|modules?|usage|speed|size)|"
     r"attached\s+to\s+(it|this)|everything\s+attached)\b",
     re.IGNORECASE,
 )
@@ -68,7 +71,11 @@ def is_peripheral_ask(text: str) -> bool:
 
 def requested_pc_tools(owner_text: str) -> list[str]:
     """PC tools this turn must call before answering (order preserved)."""
+    from void.runtime.intent import wants_memory_write
+
     out: list[str] = []
+    # "Remember that you should use open windows" is something to keep, not something to look up.
+    keep = wants_memory_write(owner_text) and not _FULL.search(owner_text)
     if _REVERT.search(owner_text) and (
         _BRIGHT.search(owner_text)
         or _MIC.search(owner_text)
@@ -85,13 +92,13 @@ def requested_pc_tools(owner_text: str) -> list[str]:
         out.append("set_microphone")
     elif _MIC.search(owner_text):
         out.append("read_peripherals")
-    assess = is_pc_assessment(owner_text)
+    assess = is_pc_assessment(owner_text) and not keep
     full = bool(_FULL.search(owner_text))
-    if full or _WINDOWS.search(owner_text):
+    if full or (_WINDOWS.search(owner_text) and not keep):
         out.append("list_windows")
     if full or _NOTICES.search(owner_text):
         out.append("check_notifications")
-    if full or _RUNNING.search(owner_text):
+    if full or (_RUNNING.search(owner_text) and not keep):
         out.append("running_apps")
     if assess:
         out.append("pc_inventory")

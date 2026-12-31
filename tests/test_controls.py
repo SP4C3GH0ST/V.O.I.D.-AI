@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from void.control import app_search, browser, controls
+from void.control import app_search, browser, controls, target
 from void.control.controls import Spot
 
 
@@ -54,13 +54,17 @@ def test_controls_are_numbered_with_their_place_on_the_screenshot(monkeypatch: p
         # A page or a file about the app is not the app.
         ("Spotify", "Spotify - Web Player - Google Chrome", "chrome.exe", 0),
         ("Discord", "how discord works.docx", "winword.exe", 0),
+        ("Spotify", "Some page - Work - Microsoft\u200b Edge", "msedge.exe", 0),
         ("Google Chrome", "New Tab - Google Chrome", "chrome.exe", 3),
+        ("Microsoft Edge", "New tab - Profile 1 - Microsoft\u200b Edge", "msedge.exe", 3),
+        # A web app has its own window and starts the title with its name.
+        ("YouTube Music", "YouTube Music - Some song", "chrome.exe", 3),
     ],
 )
 def test_a_window_belongs_to_the_app_or_only_mentions_it(
     app: str, title: str, process: str, rank: int
 ) -> None:
-    assert app_search._rank(app, title, process) == rank
+    assert target.rank(app, title, process) == rank
 
 
 def _item(role: str, name: str, **props: str) -> browser.Item:

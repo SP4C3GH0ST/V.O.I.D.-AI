@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
-from void.control import browser
+from void.control import browser, target
 from void.control.desktop import DesktopError
 
 # Search links documented by their makers. They open the app's own results page.
@@ -35,7 +35,6 @@ _OTHER_USE = re.compile(
     r"\b(?:message|reply|comment|chat|e-?mail|user\s*name|log\s?in|sign\s?in|phone|pin|code|amount|card)\b",
     re.IGNORECASE,
 )
-_BROWSERS = {"chrome", "msedge", "firefox", "brave", "opera"}
 # Parts of the window frame, never a result.
 _FRAME = re.compile(
     r"^(?:minimi[sz]e|maximi[sz]e|restore|close|back|forward|menu|more|home|library|settings|search|clear|submit|"
@@ -44,8 +43,6 @@ _FRAME = re.compile(
     re.IGNORECASE,
 )
 _WAIT_S = 9.0
-# The taskbar and the desktop belong to explorer.exe, like File Explorer's windows do.
-_SHELL = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"}
 
 
 @dataclass
@@ -73,39 +70,12 @@ class _Shown:
 
 def open_titles(app: str) -> list[str]:
     """Titles of the windows this app has open now, the most likely one first."""
-    with browser._uia() as auto:
-        return [str(w.Name) for w in _windows(auto, app)]
-
-
-def _rank(name: str, title: str, process: str) -> int:
-    """How surely a window belongs to the app. 0 when it only mentions it, like a web page or a file about it."""
-    hint = re.sub(r"[^a-z0-9]", "", name.casefold())
-    shown = re.sub(r"[^a-z0-9]", "", title.casefold())
-    proc = re.sub(r"[^a-z0-9]", "", process.casefold().removesuffix(".exe"))
-    if proc in _BROWSERS and not any(b in hint or hint in b for b in _BROWSERS):
-        return 0
-    if shown == hint:
-        return 4
-    if len(hint) >= 4 and len(proc) >= 4 and (hint in proc or proc in hint):
-        return 3
-    if process.casefold() in ("applicationframehost.exe", "explorer.exe") and hint in shown:
-        return 2
-    return 1 if re.search(rf"(?:-|\u2014|\|)\s*{re.escape(name)}\s*$", title, re.IGNORECASE) else 0
+    return [w.title for w in target.windows_of(app)]
 
 
 def _windows(auto: Any, app: str) -> list[Any]:
-    from void.control.windows import _process_image_name
-
-    found = []
-    for window in auto.GetRootControl().GetChildren():
-        title = window.Name or ""
-        if not title or "V.O.I.D" in title or window.ClassName in _SHELL:
-            continue
-        rank = _rank(app, title, _process_image_name(window.ProcessId))
-        if rank:
-            found.append((rank, window))
-    found.sort(key=lambda pair: -pair[0])
-    return [w for _rank_, w in found]
+    """The app's windows as UI Automation sees them, the one to work in first."""
+    return [w for found in target.windows_of(app) if (w := auto.ControlFromHandle(found.hwnd)) is not None]
 
 
 def _look(auto: Any, window: Any) -> _Shown:

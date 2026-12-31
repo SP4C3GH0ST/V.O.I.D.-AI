@@ -107,6 +107,11 @@ def known(max_age_s: float = 600.0) -> dict[str, str]:
     return _KNOWN[1]
 
 
+def remembered() -> list[str]:
+    """The installed apps as last read. Asks nothing, so it is empty until something else has asked."""
+    return list(_KNOWN[1]) if _KNOWN else []
+
+
 def words(text: str) -> set[str]:
     return set(_WORD.findall(text.lower()))
 
@@ -292,47 +297,61 @@ def play_query(owner_text: str) -> str:
     return q or "nature documentary"
 
 
+_STARTED: dict[str, float] = {}
+"""When V.O.I.D. last started an app. It may need a while to show its window, and must not be started twice."""
+START_S = 25.0
+
+
 def _windows() -> set[tuple[str, str]]:
     return {(str(w["title"]), str(w["process"])) for w in list_visible_windows()}
 
 
 def _already_open(name: str) -> bool:
-    """True when a window of this app is already visible, so VOID must not launch it again."""
-    core = words(name) - _FILLER or words(name)
-    proc_bits = {w for w in core if len(w) >= 3}
-    for title, proc in _windows():
-        if core <= words(title):
-            return True
-        proc_l = proc.casefold().removesuffix(".exe")
-        if proc_bits and any(bit in proc_l or bit in title.casefold() for bit in proc_bits):
-            return True
-    return False
+    """True when a window of this app is already there, so VOID must not launch it again."""
+    from void.control import target
+
+    return bool(target.windows_of(name))
+
+
+def _coming_up(name: str) -> bool:
+    """True while an app that was started a moment ago has not shown its window yet."""
+    from void.control import target
+
+    return time.monotonic() - _STARTED.get(name, -START_S) < START_S or target.just_started(name)
 
 
 def _seen(before: set[tuple[str, str]], name: str, timeout_s: float) -> bool:
-    """A window that is new, or one that already belonged to the app."""
-    core = words(name) - _FILLER or words(name)
-    # Steam → steam / steamwebhelper; Chrome → chrome.
-    proc_bits = {w for w in core if len(w) >= 3}
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        now = _windows()
-        if now - before:
+    """A window of the app came up and is ready to work in. The splash of a long start does not count yet.
+
+    Some apps give their window another name. A window of a program that had none before is taken for it, but only
+    after the app had time to show one of its own: another app may open a window just then.
+    """
+    from void.control import target
+
+    began = time.monotonic()
+    had = {process for _title, process in before}
+    while (spent := time.monotonic() - began) < timeout_s:
+        if target.windows_of(name):
+            return target.settled(name, max(1.0, timeout_s - spent)) is not None
+        if spent > 4.0 and any(process not in had for _title, process in _windows()):
             return True
-        for title, proc in now:
-            if core <= words(title):
-                return True
-            proc_l = proc.casefold().removesuffix(".exe")
-            if proc_bits and any(bit in proc_l or bit in title.casefold() for bit in proc_bits):
-                return True
-        time.sleep(0.3)
+        time.sleep(0.25)
     return False
+
+
+def _to_front(name: str) -> None:
+    from void.control import target
+    from void.control.windows import _bring_hwnd_forward
+
+    with contextlib.suppress(Exception):
+        if found := target.windows_of(name):
+            _bring_hwnd_forward(found[0].hwnd)
 
 
 def open_app(
     wanted: str,
     owner_text: str,
-    timeout_s: float = 12.0,
+    timeout_s: float = START_S,
     *,
     focus: bool = False,
     again: bool = False,
@@ -343,8 +362,6 @@ def open_app(
 
     Does not steal focus unless `focus` is True — so VOID does not interrupt the owner's work.
     """
-    from void.control.windows import focus_process, focus_window
-
     apps = installed()
     name = match(wanted, list(apps))
     core = words(name) - _FILLER or words(name)
@@ -380,48 +397,24 @@ def open_app(
     browser = bool(core & _BROWSER_APPS) or "chrome" in name.casefold()
     if not named and not (browser and _BROWSER_TASK.search(owner_text)):
         raise CannotOpen(f"{name} was not named in the message, so it was not opened")
-    if not again and _already_open(name):
-        from void.control import cursor
+    from void.control import cursor
 
+    if not again and _already_open(name):
         cursor.point_at_window(name.split()[0])
         if focus:
-            try:
-                focus_window(name.split()[0])
-            except Exception:
-                with contextlib.suppress(Exception):
-                    focus_window(name)
+            _to_front(name)
         return name, True
     before = _windows()
-    _shell_open(f"shell:AppsFolder\\{apps[name]}")
+    if again or not _coming_up(name):
+        _STARTED[name] = time.monotonic()
+        _shell_open(f"shell:AppsFolder\\{apps[name]}")
     seen = _seen(before, name, timeout_s)
     if seen:
-        from void.control import cursor
-
+        _STARTED.pop(name, None)
         cursor.point_at_window(name.split()[0])
-    if seen and focus:
-        # Only when the owner asked to bring it forward.
-        proc_guesses = {
-            "steam": ("steam.exe", "steamwebhelper.exe"),
-            "google chrome": ("chrome.exe",),
-            "chrome": ("chrome.exe",),
-            "spotify": ("spotify.exe",),
-            "discord": ("discord.exe",),
-            "notepad": ("notepad.exe",),
-        }.get(name.casefold(), ())
-        focused = False
-        for proc in proc_guesses:
-            try:
-                focus_process(proc)
-                focused = True
-                break
-            except Exception:  # noqa: S112
-                continue
-        if not focused:
-            try:
-                focus_window(name.split()[0])
-            except Exception:
-                with contextlib.suppress(Exception):
-                    focus_window(name)
+        if focus:
+            # Only when the owner asked to bring it forward.
+            _to_front(name)
     return name, seen
 
 

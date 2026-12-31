@@ -51,3 +51,44 @@ def test_a_broken_file_does_not_stop_anything(tmp_path: Path) -> None:
     assert habits.route_for("Spotify") is None
     habits.note_route("Spotify", "field")
     assert habits.route_for("spotify") == "field"
+
+
+@pytest.mark.parametrize(
+    ("said", "rule"),
+    [
+        (
+            "Remember that I like that if you use the existing open tabs instead of opening new tabs for any task. "
+            "Use them only unless and until I ask you to open a particular new tab or new window for something.",
+            "here",
+        ),
+        ("never open new windows", "here"),
+        ("I prefer the tabs that are already open", "here"),
+        ("don't ever open new tabs unless I ask", "here"),
+        ("Always open a new tab", "new"),
+        ("from now on open everything in a new window", "new"),
+        ("always ask me which window to use", "ask"),
+        ("always use the open one", "here"),
+        ("always use the same one", None),
+        # One request, one app, or something else altogether is no rule.
+        ("open google in a new tab", None),
+        ("Listen. I want you to use the open window.", None),
+        ("don't open a new tab", None),
+        ("always open a new tab for YouTube", None),
+        ("remember to buy new windows for the house", None),
+        ("remember that the current window is broken", None),
+    ],
+)
+def test_a_wish_about_windows_becomes_a_rule(said: str, rule: str | None) -> None:
+    assert habits.window_rule(said) == rule
+
+
+def test_the_newest_rule_counts_everywhere_and_goes_with_its_memory() -> None:
+    habits.note_window("Spotify", "new", always=True)
+    assert habits.learn_window("never open new windows") == "here"
+    assert habits.preferred_window("Spotify") == "here" and habits.preferred_window("youtube.com") == "here"
+    habits.note_window("Spotify", "new", always=True)
+    assert habits.preferred_window("Spotify") == "new" and habits.preferred_window("Steam") == "here"
+    habits.unlearn_window("The owner likes tea")
+    assert habits.preferred_window("Steam") == "here"
+    habits.unlearn_window("Never open new windows")
+    assert habits.preferred_window("Steam") is None

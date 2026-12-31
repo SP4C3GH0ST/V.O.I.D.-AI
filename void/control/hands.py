@@ -21,7 +21,7 @@ from typing import Any
 
 from PIL import ImageGrab
 
-from void.control import controls
+from void.control import controls, sound, target
 from void.control.controls import Spot
 
 _LOCK = threading.Lock()
@@ -31,6 +31,11 @@ _LAST: tuple[int, int, int, int, float] | None = None
 _LAST_HWND: int | None = None
 _SPOTS: list[Spot] = []
 """The numbered controls of the last look."""
+_SHOWN: Any = None
+"""The last look as a small grey picture, to tell what an action changed."""
+_IDLE: dict[tuple[int, str], int] = {}
+"""How often in a row a control was pressed without any change in its window."""
+_LAST_PRESS: tuple[int, str] | None = None
 _VOID_HIDDEN: list[int] = []
 _ORB_HIDDEN: list[int] = []
 _PREV_FG: int | None = None
@@ -115,8 +120,10 @@ def restore_screen() -> None:
 
 def end_session() -> None:
     """Delete every frame from this turn. Permanent delete, not the Recycle Bin."""
-    global _SESSION, _LAST, _LAST_HWND
+    global _SESSION, _LAST, _LAST_HWND, _SHOWN, _LAST_PRESS
     folder, _SESSION, _LAST, _LAST_HWND = _SESSION, None, None, None
+    _SHOWN = _LAST_PRESS = None
+    _IDLE.clear()
     _SPOTS.clear()
     if folder is not None:
         shutil.rmtree(folder, ignore_errors=True)
@@ -124,6 +131,99 @@ def end_session() -> None:
     from void.control import cursor
 
     cursor.hide()
+
+
+def _named(name: str) -> target.Window | None:
+    """The window of the app with this name, else the largest one with these words in its title."""
+    found = target.windows_of(name)
+    if found and found[0].minimised:
+        ctypes.windll.user32.ShowWindow(found[0].hwnd, 9)
+        time.sleep(0.3)
+        found = target.windows_of(name)
+    if found and found[0].area >= 200 * 120:
+        return found[0]
+    titled = _window(name)
+    return target.read(titled[0]) if titled else None
+
+
+def _picture(window: target.Window) -> tuple[Any, tuple[int, int, int, int]] | None:
+    """The window with its dialogs and open menus, and the place of that picture on the desktop.
+
+    To Windows a dialog is a window of its own, so a picture of the app alone would miss what blocks it.
+    """
+    from PIL import Image
+
+    layers = [window, *target.on_top_of(window)]
+    box = (
+        min(w.box[0] for w in layers),
+        min(w.box[1] for w in layers),
+        max(w.box[2] for w in layers),
+        max(w.box[3] for w in layers),
+    )
+    whole = None
+    for layer in layers:
+        shot = _print_window(layer.hwnd, layer.box[2] - layer.box[0], layer.box[3] - layer.box[1])
+        if shot is None:
+            if layer is window:
+                return None
+            continue
+        if layer is window and _one_colour(shot):
+            # Some programs draw past Windows. Those can only be seen while they are in front.
+            return None
+        if whole is None:
+            whole = Image.new("RGB", (box[2] - box[0], box[3] - box[1]))
+        whole.paste(shot, (layer.box[0] - box[0], layer.box[1] - box[1]))
+    return (whole, box) if whole is not None else None
+
+
+def _one_colour(shot: Any) -> bool:
+    low, high = shot.convert("L").resize((64, 64)).getextrema()
+    return bool(high - low <= 2)
+
+
+def _small(shot: Any) -> Any:
+    return shot.convert("L").resize((320, 200))
+
+
+def differs(one: Any, other: Any) -> bool:
+    """More than a blinking text cursor is different."""
+    from PIL import ImageChops
+
+    if one is None or other is None or one.size != other.size:
+        return True
+    box = ImageChops.difference(one, other).point(lambda v: 255 if v > 14 else 0).getbbox()
+    return box is not None and box[2] - box[0] > 2
+
+
+def picture_of(hwnd: int) -> Any:
+    """The window as a small grey picture, or None when it cannot be read."""
+    shot = _print_window(hwnd, *_size(target.read(hwnd)))
+    return _small(shot) if shot is not None else None
+
+
+def _going_on(window: target.Window) -> list[str]:
+    """What a still picture does not tell: whether something in the app runs, records or plays."""
+    facts = []
+    began, before = time.monotonic(), picture_of(window.hwnd)
+    mine = [u for u in sound.recording(0.4) if window.is_of(u.pid, u.process)]
+    if mine:
+        use = mine[0]
+        facts.append(f"the app is recording from \u201c{use.device}\u201d at this moment")
+        if use.silent:
+            usual = sound.microphone()
+            other = (
+                f", while the microphone of this PC is \u201c{usual}\u201d"
+                if usual and usual != use.device
+                else ""
+            )
+            facts.append(f"no sound at all comes from \u201c{use.device}\u201d{other}")
+    if any(window.is_of(u.pid, u.process) for u in sound.playing()):
+        facts.append("sound is playing from the app")
+    time.sleep(max(0.0, 0.4 - (time.monotonic() - began)))
+    now = picture_of(window.hwnd)
+    if before is not None and now is not None and differs(before, now):
+        facts.append("something in it moves by itself (a timer, a level meter, a video or the like)")
+    return facts
 
 
 def _window(title_part: str) -> tuple[int, tuple[int, int, int, int]] | None:
@@ -274,35 +374,41 @@ def _monitor_box() -> tuple[int, int, int, int]:
     return box.left, box.top, box.right, box.bottom
 
 
-def see(focus: str | None = None, *, everything: bool = False) -> tuple[str, str, int, int]:
+def see(
+    focus: str | None = None, *, everything: bool = False, hwnd: int | None = None
+) -> tuple[str, str, int, int]:
     """Capture the named app window when it is open, otherwise the window in front, otherwise its monitor.
 
     A full multi-monitor desktop shrunk to 1280px makes buttons too small to click, so all of it is taken only
     when `everything` is asked for. Returns base64 JPEG, a note with the numbered controls, and the image size.
     """
-    global _LAST, _LAST_HWND
+    global _LAST, _LAST_HWND, _SHOWN
     user32 = ctypes.windll.user32
     yield_screen()
-    found = _window(focus) if focus else None
-    if found is None and not everything:
-        found = _front_window()
-        focus = _title(found[0]) if found is not None else None
+    window = target.read(hwnd) if hwnd else _named(focus) if focus else None
+    missing = f"\u201c{focus}\u201d has no open window. " if focus and window is None else ""
+    if window is None and not everything:
+        front = _front_window()
+        window = target.read(front[0]) if front is not None else None
     _LAST_HWND = None
     _SPOTS.clear()
-    if found is not None:
-        hwnd, rect = found
-        _LAST_HWND = hwnd
-        origin_x, origin_y, right, bottom = rect
+    facts: list[str] = []
+    if window is not None:
+        _LAST_HWND = window.hwnd
+        where = focus if focus and not missing else window.title or "the window in front"
         try:
-            shot = _print_window(hwnd, right - origin_x, bottom - origin_y)
+            taken = _picture(window)
         except Exception:
-            shot = None
-        if shot is None or shot.width < 8 or shot.height < 8:
+            taken = None
+        if taken is None:
+            _to_front(window.hwnd)
             try:
-                shot = ImageGrab.grab(bbox=rect, all_screens=True)
+                taken = ImageGrab.grab(bbox=window.box, all_screens=True), window.box
             except Exception as e:
-                raise HandsError(f"could not capture the {focus} window") from e
-        where = focus
+                raise HandsError(f"could not capture the {where} window") from e
+        shot, (origin_x, origin_y, right, bottom) = taken
+        with contextlib.suppress(Exception):
+            facts = _going_on(window)
         from void.control import cursor
 
         cursor.point_at((origin_x + right) // 2, (origin_y + bottom) // 2)
@@ -315,34 +421,89 @@ def see(focus: str | None = None, *, everything: bool = False) -> tuple[str, str
         origin_x, origin_y, right, bottom = _monitor_box()
         shot = ImageGrab.grab(bbox=(origin_x, origin_y, right, bottom), all_screens=True)
         where = "the desktop"
+    _SHOWN = _small(shot)
     scale = 1.0
     if shot.width > MAX_WIDTH:
         scale = shot.width / MAX_WIDTH
         shot = shot.resize((MAX_WIDTH, max(1, round(shot.height / scale))))
     buf = io.BytesIO()
-    shot.convert("RGB").save(buf, format="JPEG", quality=70)
+    shot.convert("RGB").save(buf, format="JPEG", quality=80)
     raw = buf.getvalue()
     path = _session() / f"frame-{int(time.time() * 1000)}.jpg"
     path.write_bytes(raw)
     _LAST = (origin_x, origin_y, shot.width, shot.height, scale)
-    note = (
-        f"Screenshot of {where}, {shot.width}x{shot.height}. Click coordinates are pixels in THIS image, "
-        f"origin top-left. Look at the image and click what the owner asked for."
+    note = f"{missing}Screenshot of {where}, {shot.width}x{shot.height}."
+    if facts:
+        note += " Windows reports: " + "; ".join(facts) + "."
+    note += (
+        " Click coordinates are pixels in THIS image, origin top-left. Look at the image and click what the owner "
+        "asked for."
     )
     if _LAST_HWND is not None and (spots := _controls(_LAST_HWND, path, (origin_x, origin_y), scale)):
         _SPOTS.extend(spots)
         note += (
-            "\nOn it, numbered (screen_click_at with `control` presses one of these; use x and y for anything "
+            f"{LISTED} (screen_click_at with `control` presses one of these; use x and y for anything "
             "else):\n" + controls.listing(spots, (origin_x, origin_y), scale)
         )
     return base64.b64encode(raw).decode("ascii"), note, shot.width, shot.height
 
 
+LISTED = "\nOn it, numbered"
+
+
+def _size(window: target.Window) -> tuple[int, int]:
+    return window.box[2] - window.box[0], window.box[3] - window.box[1]
+
+
+def _worked_on(hwnd: int | None) -> int | None:
+    """The same window, or the one of the same app that the action brought up."""
+    user32 = ctypes.windll.user32
+    if not hwnd:
+        return None
+    front = int(user32.GetForegroundWindow() or 0)
+    alive = bool(user32.IsWindow(hwnd)) and bool(user32.IsWindowVisible(hwnd))
+    if front and front != hwnd and (not alive or target.read(front).pid == target.read(hwnd).pid):
+        above = [w.hwnd for w in target.on_top_of(target.read(hwnd))] if alive else []
+        if front not in above and target.read(front).title:
+            return front
+    return hwnd if alive else None
+
+
+def look_after(wait_s: float = 0.5) -> tuple[str, str, int, int]:
+    """The window worked in, a moment after an action, with what the action changed in it."""
+    global _LAST_PRESS
+    before, names, hwnd, pressed = _SHOWN, {s.name for s in _SPOTS}, _LAST_HWND, _LAST_PRESS
+    _LAST_PRESS = None
+    time.sleep(wait_s)
+    image, note, width, height = see(hwnd=_worked_on(hwnd))
+    now = {s.name for s in _SPOTS}
+    new = [s.name[:40] for s in _SPOTS if s.name not in names][:8]
+    gone = [n[:40] for n in names - now][:6]
+    changed = _LAST_HWND != hwnd or bool(new or gone) or differs(before, _SHOWN)
+    if pressed is not None:
+        _IDLE[pressed] = 0 if changed else _IDLE.get(pressed, 0) + 1
+    if not changed:
+        told = "Nothing changed in the window. "
+    else:
+        bits = []
+        if new:
+            bits.append("new: " + ", ".join(new))
+        if gone:
+            bits.append("gone: " + ", ".join(gone))
+        told = f"The window changed ({'; '.join(bits)}). " if bits else "The window changed. "
+    return image, told + note, width, height
+
+
 def _controls(hwnd: int, picture: Path, origin: tuple[int, int], scale: float) -> list[Spot]:
     """Numbered things to press. The picture alone still works when neither way finds any."""
     spots: list[Spot] = []
-    with contextlib.suppress(Exception):
-        spots = controls.named(hwnd)
+    window = target.read(hwnd)
+    # An open menu or a dialog comes first: while it is there, what lies behind it cannot be used.
+    above = target.on_top_of(window)[::-1]
+    behind = [window] if not above or ctypes.windll.user32.IsWindowEnabled(hwnd) else []
+    for layer in [*above, *behind]:
+        with contextlib.suppress(Exception):
+            spots += [s for s in controls.named(layer.hwnd) if s not in spots]
     if len(spots) < controls.MIN_NAMED:
         with contextlib.suppress(Exception):
             spots = spots + controls.read(picture, origin, scale)
@@ -355,6 +516,26 @@ def _title(hwnd: int) -> str:
     return buf.value or "the window in front"
 
 
+def _not_again(name: str) -> None:
+    """Pressing the same thing over and over is how work gets stuck in a loop."""
+    global _LAST_PRESS
+    if _LAST_HWND is None:
+        return
+    if re.search(r"\brecord(?:ing)?\b", name, re.IGNORECASE) and not re.search(
+        r"\bstop|\bend\b|\bpause", name, re.I
+    ):
+        window = target.read(_LAST_HWND)
+        if any(window.is_of(u.pid, u.process) for u in sound.recording()):
+            raise HandsError("the app is recording already, so nothing was pressed. The request is done")
+    key = (_LAST_HWND, name.casefold())
+    if _IDLE.get(key, 0) >= 2:
+        raise HandsError(
+            f"\u201c{name[:60]}\u201d was pressed twice and nothing changed. Try another way, or tell the owner "
+            "what is in the way"
+        )
+    _LAST_PRESS = key
+
+
 def click_control(number: int) -> str:
     """Click a numbered control from the last look. Payment, delete and sign-out ones are never pressed."""
     if not 1 <= number <= len(_SPOTS):
@@ -364,6 +545,7 @@ def click_control(number: int) -> str:
         raise HandsError(
             f"\u201c{spot.name[:60]}\u201d is a payment, delete or sign-out control, so it was not pressed"
         )
+    _not_again(spot.name)
     _click_screen(spot.x, spot.y)
     return f"Clicked \u201c{spot.name[:60]}\u201d."
 
@@ -406,9 +588,26 @@ def click(x: int, y: int) -> str:
         raise HandsError(
             f"\u201c{near.name[:60]}\u201d is a payment, delete or sign-out control, so it was not pressed"
         )
+    at_it = near is not None and abs(near.x - sx) + abs(near.y - sy) <= 24
+    _not_again(near.name if near is not None and at_it else f"{sx // 12},{sy // 12}")
     _click_screen(sx, sy)
     # Coords stay in the model tool log via for_model; owner-facing text stays discreet.
     return "Clicked the control."
+
+
+def _to_front(hwnd: int) -> None:
+    user32 = ctypes.windll.user32
+    front = int(user32.GetForegroundWindow() or 0)
+    if front == hwnd or (front and target.read(front).pid == target.read(hwnd).pid):
+        # Already there, or its own dialog or menu is. A menu would close, and an Alt press would open one.
+        return
+    hwnd = int(user32.GetLastActivePopup(hwnd) or hwnd)
+    user32.keybd_event(0x12, 0, 0, 0)
+    user32.ShowWindow(hwnd, 9 if user32.IsIconic(hwnd) else 5)
+    user32.BringWindowToTop(hwnd)
+    user32.SetForegroundWindow(hwnd)
+    user32.keybd_event(0x12, 0, 2, 0)
+    time.sleep(0.15)
 
 
 def _click_screen(sx: int, sy: int) -> None:
@@ -430,12 +629,7 @@ def _click_screen(sx: int, sy: int) -> None:
         user32.ShowWindow(hwnd, 0)
     if _LAST_HWND:
         # Cursor or another window may be covering the app. The click has to land on the app.
-        user32.keybd_event(0x12, 0, 0, 0)
-        user32.ShowWindow(_LAST_HWND, 9)
-        user32.BringWindowToTop(_LAST_HWND)
-        user32.SetForegroundWindow(_LAST_HWND)
-        user32.keybd_event(0x12, 0, 2, 0)
-        time.sleep(0.15)
+        _to_front(_LAST_HWND)
     try:
         user32.SetCursorPos(sx, sy)
         time.sleep(0.05)
