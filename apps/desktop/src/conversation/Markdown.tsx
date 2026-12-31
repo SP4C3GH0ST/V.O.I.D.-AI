@@ -1,8 +1,9 @@
-import { isValidElement, memo, type ReactNode } from "react";
+import { isValidElement, memo, useMemo, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { CopyButton } from "./CopyButton";
+import { blocksOf, settle } from "./trail";
 
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -40,13 +41,22 @@ const components: Components = {
   img: ({ alt }) => <span className="muted">[image: {alt || "no description"}]</span>,
 };
 
-/** Model output. Raw HTML is not rendered (react-markdown's default). */
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+const Block = memo(function Block({ text }: { text: string }) {
   return (
-    <div className="markdown">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={components}>
-        {text}
-      </ReactMarkdown>
+    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={components}>
+      {text}
+    </ReactMarkdown>
+  );
+});
+
+/** Model output. Raw HTML is not rendered (react-markdown's default). While it grows, only its last piece is redrawn. */
+export const Markdown = memo(function Markdown({ text, live = false }: { text: string; live?: boolean }) {
+  const blocks = useMemo(() => blocksOf(text), [text]);
+  return (
+    <div className={live ? "markdown live" : "markdown"}>
+      {blocks.map((block, i) => (
+        <Block key={i} text={live && i === blocks.length - 1 ? settle(block) : block} />
+      ))}
     </div>
   );
 });

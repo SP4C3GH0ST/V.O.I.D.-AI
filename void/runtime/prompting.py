@@ -11,6 +11,39 @@ TITLE_CHARS = 60
 STYLE = "(Lead with the answer. No offers of help, no describing yourself, no emoji.)"
 
 
+# Tried on the default model: without it every reply is a closed statement and the exchange ends there.
+CONVERSE = (
+    "(This is a conversation, so keep it alive the way a sharp friend would. After your answer, usually end with one "
+    "short question or remark of your own that picks up something specific in what they just said. Never a general "
+    'offer of help, never "anything else". Leave it out when they only wanted a quick fact or something done.)'
+)
+_LEAD = (
+    r"^\W*(?:(?:please|void|hey|sir|ok|okay|now|then|and|so|can\s+you|could\s+you|would\s+you|will\s+you|i\s+want\s+you\s+to|"
+    r"i\s+need\s+you\s+to|go\s+ahead\s+and|just)[\s,]+)*"
+)
+# Work to do, not talk: the result is the reply.
+_TO_DO = re.compile(
+    _LEAD
+    + r"(?:open|close|play|pause|resume|stop|start|launch|run|set|turn|mute|unmute|make|create|write|draft|build|"
+    r"search|find|look\s+up|google|check|show|list|read|send|save|remember|forget|take|click|type|press|scroll|move|copy|delete|"
+    r"rename|download|install|change|increase|decrease|lower|raise|dim|switch|schedule|remind|translate|summari[sz]e|"
+    r"calculate|convert|fix|edit|update|add|remove|count|use|go\s+to|focus|minimi[sz]e|maximi[sz]e|bring|call\s+me)\b",
+    re.IGNORECASE,
+)
+_ACK = re.compile(
+    r"^\W*(?:(?:thanks|thank\s+you|cheers|ok|okay|alright|great|nice|perfect|good|cool|got\s+it|understood|fine|yes|yeah|yep|"
+    r"no|nope|sure|that'?s\s+useful|very|much|so|a\s+lot|sir|void)\W*)+$",
+    re.IGNORECASE,
+)
+TALK_CHARS = 700
+
+
+def converses(text: str) -> bool:
+    """Talk that deserves an answer back, as opposed to a job, a thank-you or a long text to work on."""
+    said = text.strip()
+    return bool(said) and len(said) <= TALK_CHARS and not _TO_DO.match(said) and not _ACK.match(said)
+
+
 def current_style() -> str:
     """This PC's persona, or the generic VOID line."""
     try:
@@ -58,7 +91,8 @@ def compose(text: str, earlier: list[str]) -> tuple[str, bool]:
     VOID stores and shows only the owner's own text.
     """
     repeat = repeat_note(text, earlier)
-    return "\n\n".join([text, current_style(), *([f"[{repeat}]"] if repeat else [])]), repeat is not None
+    notes = [*([CONVERSE] if converses(text) else []), *([f"[{repeat}]"] if repeat else [])]
+    return "\n\n".join([text, current_style(), *notes]), repeat is not None
 
 
 def title_from(text: str) -> str:

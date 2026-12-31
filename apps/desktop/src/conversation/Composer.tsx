@@ -1,6 +1,7 @@
-import { ArrowUp, Brain, Gauge, Mic, Paperclip, Square, Volume2, VolumeX, X, Zap } from "lucide-react";
+import { ArrowUp, Brain, FileText, Gauge, Mic, Paperclip, Square, Volume2, VolumeX, X, Zap } from "lucide-react";
 import { useLayoutEffect, type KeyboardEvent, type RefObject } from "react";
 import { MAX_MESSAGE_CHARS } from "../../electron/bridge";
+import { ChatPermissionsMenu } from "./ChatPermissions";
 import { ModelPick } from "./ModelPick";
 import type { Mode, ModeId } from "./modes";
 
@@ -57,6 +58,19 @@ export function Composer(p: Props) {
         p.onSend();
       }}
     >
+      {p.attachments.length > 0 && (
+        <div className="composer-files">
+          {p.attachments.map((file) => (
+            <span key={file.path} className="composer-file">
+              <FileText size={13} aria-hidden />
+              <span>{file.name}</span>
+              <button type="button" className="icon-btn" aria-label={`Remove ${file.name}`} onClick={() => p.onDetach(file.path)}>
+                <X size={12} aria-hidden />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       <label className="sr-only" htmlFor="composer">
         Message V.O.I.D.
       </label>
@@ -70,22 +84,11 @@ export function Composer(p: Props) {
         maxLength={MAX_MESSAGE_CHARS}
         rows={1}
       />
-      {p.attachments.length > 0 && (
-        <div className="composer-files">
-          {p.attachments.map((file) => (
-            <span key={file.path} className="composer-file">
-              {file.name}
-              <button type="button" className="icon-btn" aria-label={`Remove ${file.name}`} onClick={() => p.onDetach(file.path)}>
-                <X size={12} aria-hidden />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
       <div className="composer-bar">
         <button type="button" className="icon-btn" aria-label="Add file" title="Add a file of any format" onClick={p.onAttach}>
           <Paperclip size={16} aria-hidden />
         </button>
+        <ChatPermissionsMenu />
         <ModelPick models={p.models} value={p.model} onChange={p.setModel} />
         <fieldset className="modes">
           <legend className="sr-only">Reply mode</legend>
@@ -95,7 +98,7 @@ export function Composer(p: Props) {
               <label key={m.id} className={m.id === p.mode.id ? "mode active" : "mode"} title={m.id === p.mode.id ? p.mode.hint : m.label}>
                 <input type="radio" name="mode" className="sr-only" checked={m.id === p.mode.id} onChange={() => p.setMode(m.id)} />
                 <Icon size={14} aria-hidden />
-                {m.label}
+                <span>{m.label}</span>
               </label>
             );
           })}
