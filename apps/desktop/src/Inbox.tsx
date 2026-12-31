@@ -1,195 +1,118 @@
-import { Mail } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ProjectPlan, ProjectRunRecord, ProjectSchedule } from "@void/contracts";
-import type { VoidState } from "./useVoid";
+import { CalendarClock, CircleCheck, CirclePause, Mail, ShieldCheck, Sparkles, TriangleAlert, type LucideIcon } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { fileKind } from "./conversation/FileChip";
+import { inboxCleared, inboxItems, inboxRead, unreadCount, type InboxItem, type InboxKind } from "./unread";
+import { overview } from "./overview";
+import { panel } from "./panels";
+import { useStore } from "./store";
+import { usePanel } from "./usePanel";
 
-const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const READ_KEY = "void.inbox.read.v1";
 const VERSION_KEY = "void.inbox.seen-version.v1";
-
-type InboxItem = {
-  id: string;
-  title: string;
-  text: string;
-  important: boolean;
+const ICONS: Record<InboxKind, LucideIcon> = {
+  approval: ShieldCheck,
+  done: CircleCheck,
+  failed: TriangleAlert,
+  planned: CalendarClock,
+  off: CirclePause,
+  update: Sparkles,
 };
 
-function loadRead(): Set<string> {
-  try {
-    const raw = JSON.parse(localStorage.getItem(READ_KEY) ?? "[]") as unknown;
-    return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function saveRead(ids: Set<string>) {
-  localStorage.setItem(READ_KEY, JSON.stringify([...ids]));
-}
-
-/** Important VOID mail: scheduled tasks, approvals, and version updates. The bell stays for notifications. */
-export function Inbox({ state, onOpenTasks }: { state: VoidState; onOpenTasks: () => void }) {
-  const [panel, setPanel] = useState(false);
-  const [items, setItems] = useState<InboxItem[]>([]);
-  const [read, setRead] = useState(loadRead);
-  const root = useRef<HTMLDivElement>(null);
-
-  const load = useCallback(async () => {
-    const next: InboxItem[] = [];
-    const info = await window.void.shellInfo();
-    if (info.ok) {
-      const seen = localStorage.getItem(VERSION_KEY);
-      if (!seen) localStorage.setItem(VERSION_KEY, info.value.version);
-      else if (seen !== info.value.version) {
-        next.push({
-          id: `version:${info.value.version}`,
-          title: "VOID update",
-          text: `VOID ${info.value.version} is installed. Previous version was ${seen}.`,
-          important: true,
-        });
-      }
-    }
-
-    const [plans, runs] = await Promise.all([window.void.listProjects(), window.void.listProjectRuns()]);
-    const planList: ProjectPlan[] = plans.ok ? plans.value : [];
-    const runList: ProjectRunRecord[] = runs.ok ? runs.value : [];
-    const byId = new Map(planList.map((p) => [p.id, p]));
-    const schedules: ProjectSchedule[] = [];
-    if (plans.ok) {
-      const found = await Promise.all(planList.map((plan) => window.void.listProjectSchedules(plan.id)));
-      schedules.push(...found.flatMap((s) => (s.ok ? s.value : [])));
-    }
-
-    for (const run of runList) {
-      const name = byId.get(run.project_id)?.name ?? "Task";
-      if (run.status === "waiting_approval") {
-        next.push({
-          id: `approval:${run.id}`,
-          title: `${name} needs approval`,
-          text: "Research is done. Approve to save the report on this same run.",
-          important: true,
-        });
-      }
-    }
-
-    for (const sched of schedules) {
-      const plan = byId.get(sched.project_id);
-      if (!plan || plan.status === "archived") continue;
-      const day = DAYS[sched.weekday] ?? "Monday";
-      const when = `${day} at ${String(sched.hour).padStart(2, "0")}:${String(sched.minute).padStart(2, "0")}`;
-      if (!sched.enabled || plan.status !== "active") {
-        next.push({
-          id: `schedule-off:${sched.id}`,
-          title: `${plan.name} schedule is off`,
-          text: `Weekly ${when} is paused.`,
-          important: false,
-        });
-        continue;
-      }
-      next.push({
-        id: `schedule:${sched.id}:${sched.next_run_at}`,
-        title: `${plan.name} is scheduled`,
-        text: `Next run ${when}. Next time: ${new Date(sched.next_run_at).toLocaleString()}.`,
-        important: true,
-      });
-    }
-
-    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
-    const finished = new Set<string>();
-    for (const run of runList) {
-      if (run.status !== "succeeded" || !run.ended_at) continue;
-      if (new Date(run.ended_at).getTime() < dayAgo) continue;
-      if (!schedules.some((s) => s.project_id === run.project_id)) continue;
-      if (finished.has(run.project_id)) continue;
-      finished.add(run.project_id);
-      const name = byId.get(run.project_id)?.name ?? "Task";
-      next.push({
-        id: `done:${run.id}`,
-        title: `${name} finished`,
-        text: "The scheduled digest finished. It will not start again until the next scheduled time.",
-        important: true,
-      });
-    }
-
-    setItems(next);
+/** The version that was installed when this PC last looked, if it was another one. */
+function useUpdate(): { version: string; before: string } | null {
+  const [update, setUpdate] = useState<{ version: string; before: string } | null>(null);
+  useEffect(() => {
+    void window.void.shellInfo().then((info) => {
+      if (!info.ok) return;
+      const before = localStorage.getItem(VERSION_KEY);
+      if (!before) localStorage.setItem(VERSION_KEY, info.value.version);
+      else if (before !== info.value.version) setUpdate({ version: info.value.version, before });
+    });
   }, []);
+  return update;
+}
 
-  useEffect(() => {
-    void load();
-    const tick = window.setInterval(() => void load(), 8000);
-    const off = state.subscribe((e) => {
-      if (e.type.startsWith("project.")) void load();
-    });
-    return () => {
-      window.clearInterval(tick);
-      off();
-    };
-  }, [load, state]);
+/** Finished tasks with their files, what waits for the owner, and what runs next. */
+export function Inbox({ onOpenTasks, onOpenFile }: { onOpenTasks: () => void; onOpenFile: (path: string) => void }) {
+  const { root, open, toggle } = usePanel("inbox");
+  const all = useStore(overview);
+  const read = useStore(inboxRead);
+  const cleared = useStore(inboxCleared);
+  const update = useUpdate();
+  const items = useMemo(() => inboxItems(all, Date.now(), update).filter((i) => !cleared.has(i.id)), [all, cleared, update]);
+  const unread = unreadCount(items, read, cleared);
 
-  useEffect(() => {
-    if (!panel) return;
-    const onDoc = (e: MouseEvent) => {
-      if (root.current && !root.current.contains(e.target as Node)) setPanel(false);
-    };
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [panel]);
-
-  const unread = items.filter((item) => item.important && !read.has(item.id)).length;
-
-  const markRead = (id: string) => {
-    setRead((prev) => {
-      const next = new Set(prev);
-      next.add(id);
-      saveRead(next);
-      return next;
-    });
+  const visit = (item: InboxItem, path?: string) => {
+    inboxRead.add([item.id]);
+    panel.set(null);
+    if (path) onOpenFile(path);
+    else onOpenTasks();
+  };
+  // What still waits for a decision cannot be cleared away; it goes when it is decided.
+  const clear = () => {
+    const gone = items.filter((i) => i.kind !== "approval").map((i) => i.id);
+    inboxCleared.add(gone);
+    if (update) localStorage.setItem(VERSION_KEY, update.version);
   };
 
   return (
     <div className="notice-bell inbox" ref={root}>
       <button
         type="button"
-        className="notice-bell-btn"
+        className={open ? "notice-bell-btn on" : "notice-bell-btn"}
         aria-label={unread > 0 ? `${unread} unread inbox items` : "Inbox"}
-        aria-expanded={panel}
+        aria-expanded={open}
         title="Inbox"
         data-testid="inbox"
-        onClick={() => setPanel((p) => !p)}
+        onClick={toggle}
       >
         <Mail size={16} strokeWidth={1.75} aria-hidden />
         {unread > 0 && <span className="notice-bell-dot" aria-hidden />}
       </button>
-      {panel && (
+      {open && (
         <div className="notice-bell-panel inbox-panel" role="dialog" aria-label="Inbox">
-          <div className="inbox-head">
+          <header className="panel-head">
             <strong>Inbox</strong>
-            <button
-              type="button"
-              className="ghost small"
-              onClick={() => {
-                onOpenTasks();
-                setPanel(false);
-              }}
-            >
+            <button type="button" className="panel-act" onClick={() => (panel.set(null), onOpenTasks())}>
               Open tasks
             </button>
-          </div>
+            <button type="button" className="panel-act" disabled={items.every((i) => i.kind === "approval")} onClick={clear}>
+              Clear
+            </button>
+          </header>
           {items.length === 0 ? (
-            <p className="muted">No scheduled tasks or updates.</p>
+            <p className="panel-empty">Nothing here. Finished and planned tasks show up in this list.</p>
           ) : (
             <ul>
-              {items.map((item) => (
-                <li key={item.id} className={read.has(item.id) ? "" : "inbox-unread"}>
-                  <strong>{item.title}</strong>
-                  <p>{item.text}</p>
-                  {!read.has(item.id) && (
-                    <button type="button" className="ghost small" onClick={() => markRead(item.id)}>
-                      Mark read
-                    </button>
-                  )}
-                </li>
-              ))}
+              {items.map((item) => {
+                const Icon = ICONS[item.kind];
+                const fresh = item.important && !read.has(item.id);
+                return (
+                  <li key={item.id} className={fresh ? `inbox-item ${item.kind} fresh` : `inbox-item ${item.kind}`}>
+                    <Icon size={15} aria-hidden />
+                    <div>
+                      <button type="button" className="inbox-title" onClick={() => visit(item, item.files[0])}>
+                        {item.title}
+                      </button>
+                      <p>
+                        {item.text}
+                        {item.at && <time dateTime={item.at}>{new Date(item.at).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}</time>}
+                      </p>
+                      {item.files.length > 0 && (
+                        <div className="inbox-files">
+                          {item.files.map((path) => {
+                            const { Icon: FileIcon, kind, name } = fileKind(path);
+                            return (
+                              <button key={path} type="button" title={name} onClick={() => visit(item, path)}>
+                                <FileIcon size={13} aria-hidden /> {kind}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

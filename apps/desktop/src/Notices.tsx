@@ -1,61 +1,33 @@
 import { Bell, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { NoticeTextOut } from "@void/contracts";
+import { createIdStore, createStore, useStore } from "./store";
+import { usePanel } from "./usePanel";
 import type { VoidState } from "./useVoid";
 
 const SHOWN = 3;
 const DISMISS_MS = 10_000;
-const REVEALED_KEY = "void.notice.revealed";
 
-type RevealedMap = Record<string, { title: string; text: string; app: string }>;
-
-function loadRevealed(): RevealedMap {
-  try {
-    const raw = localStorage.getItem(REVEALED_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as RevealedMap;
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
+/** Which notifications were opened. Their words are kept in memory only, never on the disk. */
+export const noticeSeen = createIdStore("void.notice.seen.v1");
+const opened = createStore<Readonly<Record<number, NoticeTextOut | string>>>({});
+try {
+  localStorage.removeItem("void.notice.revealed");
+} catch {
+  // Nothing to tidy up.
 }
 
-function saveRevealed(map: RevealedMap): void {
-  try {
-    localStorage.setItem(REVEALED_KEY, JSON.stringify(map));
-  } catch {
-    // Quota / private mode — toast + bell still work for this session.
-  }
-}
-
-async function revealOne(
-  id: number,
-  setOpen: (fn: (o: Record<number, NoticeTextOut | string>) => Record<number, NoticeTextOut | string>) => void,
-  setRevealed: (fn: (r: RevealedMap) => RevealedMap) => void,
-): Promise<void> {
+async function reveal(id: number): Promise<void> {
   const r = await window.void.revealNotice(id);
-  if (!r.ok) {
-    setOpen((o) => ({ ...o, [id]: r.error }));
-    return;
-  }
-  const value = r.value;
-  setOpen((o) => ({ ...o, [id]: value }));
-  setRevealed((prev) => {
-    const next = {
-      ...prev,
-      [String(id)]: { title: value.title, text: value.text, app: value.app },
-    };
-    saveRevealed(next);
-    return next;
-  });
+  opened.set((o) => ({ ...o, [id]: r.ok ? r.value : r.error }));
+  if (r.ok) noticeSeen.add([String(id)]);
 }
 
 /** Bottom-right toasts for new notices. Auto-dismiss after 10s. */
 export function Notices({ state }: { state: VoidState }) {
   const list = state.companion?.notices;
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
-  const [open, setOpen] = useState<Record<number, NoticeTextOut | string>>({});
-  const [, setRevealed] = useState<RevealedMap>(loadRevealed);
+  const open = useStore(opened);
   const before = useRef<ReadonlySet<number> | null>(null);
   const timers = useRef<Map<number, number>>(new Map());
 
@@ -98,7 +70,7 @@ export function Notices({ state }: { state: VoidState }) {
             <div>
               <strong>{n.message ? `Message on ${n.app}` : `Notification from ${n.app}`}</strong>
               {text === undefined ? (
-                <button type="button" className="ghost small" onClick={() => void revealOne(n.id, setOpen, setRevealed)}>
+                <button type="button" className="ghost small" onClick={() => void reveal(n.id)}>
                   Show
                 </button>
               ) : typeof text === "string" ? (
@@ -130,68 +102,76 @@ export function Notices({ state }: { state: VoidState }) {
   );
 }
 
-/** Top-bar bell: summary of recent notices (read vs unread). Not a chat. */
+/** Top-bar bell: every notification Windows holds, by app. What one says is read only when it is opened. */
 export function NoticeBell({ state }: { state: VoidState }) {
+  const { root, open: shown, toggle } = usePanel("bell");
   const list = state.companion?.notices ?? [];
-  const [panel, setPanel] = useState(false);
-  const [open, setOpen] = useState<Record<number, NoticeTextOut | string>>({});
-  const [revealed, setRevealed] = useState<RevealedMap>(loadRevealed);
-  const root = useRef<HTMLDivElement>(null);
+  const texts = useStore(opened);
+  const seen = useStore(noticeSeen);
+  const unread = list.filter((n) => !seen.has(String(n.id))).length;
+  const [clearing, setClearing] = useState(false);
 
-  useEffect(() => {
-    if (!panel) return;
-    const onDoc = (e: MouseEvent) => {
-      if (root.current && !root.current.contains(e.target as Node)) setPanel(false);
-    };
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [panel]);
-
-  const unread = list.filter((n) => revealed[String(n.id)] === undefined && open[n.id] === undefined).length;
+  const clear = async () => {
+    setClearing(true);
+    noticeSeen.add(list.map((n) => String(n.id)));
+    await window.void.clearNotices();
+    await state.refresh();
+    setClearing(false);
+  };
 
   return (
     <div className="notice-bell" ref={root}>
       <button
         type="button"
-        className="notice-bell-btn"
+        className={shown ? "notice-bell-btn on" : "notice-bell-btn"}
         aria-label={unread > 0 ? `${unread} unread notifications` : "Notifications"}
-        aria-expanded={panel}
+        aria-expanded={shown}
         title="Notifications"
-        onClick={() => setPanel((p) => !p)}
+        onClick={toggle}
         data-testid="notice-bell"
       >
         <Bell size={16} strokeWidth={1.75} aria-hidden />
         {unread > 0 && <span className="notice-bell-dot" aria-hidden />}
       </button>
-      {panel && (
-        <div className="notice-bell-panel" role="dialog" aria-label="Notification summary">
+      {shown && (
+        <div className="notice-bell-panel" role="dialog" aria-label="Notifications">
+          <header className="panel-head">
+            <strong>Notifications</strong>
+            <button type="button" className="panel-act" disabled={list.length === 0 || clearing} onClick={() => void clear()}>
+              Clear
+            </button>
+          </header>
           {list.length === 0 ? (
-            <p className="muted">No notifications yet.</p>
+            <p className="panel-empty">No notifications.</p>
           ) : (
             <ul>
               {list.map((n) => {
-                const stored = revealed[String(n.id)];
-                const live = open[n.id];
-                const detail =
-                  stored ?? (live && typeof live !== "string" ? { title: live.title, text: live.text, app: live.app } : null);
+                const text = texts[n.id];
+                const fresh = !seen.has(String(n.id));
                 return (
-                  <li key={n.id}>
-                    {detail ? (
-                      <div>
-                        <strong>VOID read · {detail.app}</strong>
+                  <li key={n.id} className={fresh ? "inbox-item fresh" : "inbox-item"}>
+                    <Bell size={14} aria-hidden />
+                    <div>
+                      <strong>{n.app}</strong>
+                      {text === undefined ? (
                         <p>
-                          {detail.title}
-                          {detail.text ? ` — ${detail.text.slice(0, 120)}${detail.text.length > 120 ? "…" : ""}` : ""}
+                          {n.message ? "Message" : "Notification"}
+                          <time dateTime={new Date(n.at * 1000).toISOString()}>
+                            {new Date(n.at * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}
+                          </time>
                         </p>
-                      </div>
-                    ) : (
-                      <div>
-                        <strong>Unread · {n.app}</strong>
-                        <p className="muted">{n.message ? "Message waiting" : "Notification waiting"}</p>
-                        <button type="button" className="ghost small" onClick={() => void revealOne(n.id, setOpen, setRevealed)}>
-                          Show
-                        </button>
-                      </div>
+                      ) : typeof text === "string" ? (
+                        <p>{text}</p>
+                      ) : (
+                        <p className="notice-words">
+                          <b>{text.title}</b> {text.text}
+                        </p>
+                      )}
+                    </div>
+                    {text === undefined && (
+                      <button type="button" className="panel-act" aria-label={`Show the notification from ${n.app}`} onClick={() => void reveal(n.id)}>
+                        Show
+                      </button>
                     )}
                   </li>
                 );

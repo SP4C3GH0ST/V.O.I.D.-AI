@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Literal
 
 _ABOUT = re.compile(
     r"\b(notifications?|messages?|whats\s?app|telegram|discord|alerts?|toasts?|pinged)\b",
@@ -34,6 +34,45 @@ _PRIOR_HINT = re.compile(
     r"\b(notification|notifications|alert|alerts|whatsapp|telegram|cursor|onedrive|phone\s+link)\b",
     re.IGNORECASE,
 )
+
+
+_NOTICE = re.compile(
+    r"\b(notifications?|messages?|alerts?|toasts?|texts?|texted|messaged|pinged|dms?|whats\s?app|telegram|discord|e-?mails?|mails?)\b",
+    re.IGNORECASE,
+)
+# "Write a message to Sam" and "what does this error message mean" are about something else.
+_OTHER_MESSAGE = re.compile(
+    r"\b(?:send|write|draft|compose|reply|respond|answer|create|make|type|post|forward|delete|clear|remove|schedule|"
+    r"error|commit|warning|code|function|translate|summar\w+|settings?|turn|stop|mute|disable|enable|how\s+(?:do|can|to))\b",
+    re.IGNORECASE,
+)
+_WHO = re.compile(
+    r"\bwho(?:'s|se|m)?\b.*\b(?:from|sent|message[ds]?|messaging|texted|wrote|pinged|mailed|it|that|this|by)\b"
+    r"|\bwho\s+(?:is|was)\s+(?:it|that|this)\b|\bfrom\s+who(?:m)?\b",
+    re.IGNORECASE,
+)
+_READ = re.compile(
+    r"\bread\b|\bwhat(?:'s|\s+is|\s+was|\s+does|\s+did|\s+do)?\b.*\b(?:say|says|said|it|they|in\s+it|about)\b"
+    r"|\btell\s+me\s+what\b|\bhear\s+(?:it|them|the)\b",
+    re.IGNORECASE,
+)
+_POINTS = re.compile(r"\b(?:it|that|this|them|those|one|they|he|she)\b", re.IGNORECASE)
+_MOST_WORDS = 16
+
+
+def notice_request(owner_text: str, *, just_told: bool) -> Literal["who", "read"] | None:
+    """What they want to know about a notification: who it is from, or what it says too.
+
+    `just_told`: V.O.I.D. mentioned one a moment ago, so "who is it from?" needs no more words than that.
+    """
+    text = owner_text.strip()
+    if not text or len(text.split()) > _MOST_WORDS or _OTHER_MESSAGE.search(text):
+        return None
+    if not (_NOTICE.search(text) or (just_told and _POINTS.search(text))):
+        return None
+    if _READ.search(text):
+        return "read"
+    return "who" if _WHO.search(text) else None
 
 
 def _history_blob(history: list[Any]) -> str:

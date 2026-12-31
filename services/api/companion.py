@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 import time
 from collections.abc import Callable
@@ -27,6 +28,7 @@ from void.persistence import repo
 from void.personal.profile import address
 from void.runtime.assistant import AssistantRuntime
 from void.runtime.base import AgentRuntime
+from void.runtime.notice_intent import notice_request
 from void.settings import Settings
 
 log = logging.getLogger("void.companion")
@@ -41,14 +43,24 @@ SAME_APP_S = 45.0
 # Held while a conversation is open, then spoken when it ends — keep them long enough for that.
 SPEAK_WITHIN_S = 1_800.0
 KEEP = 80
+# This many are read when all of them are asked for.
+SEVERAL = 5
 
 _YES = re.compile(
-    r"\b(yes|yeah|yep|yup|sure|ok|okay|please|go ahead|go on|do it|check|read|tell me|who|of course)\b",
+    r"\b(yes|yeah|yep|yup|yea|aye|sure|ok|okay|alright|please|go ahead|go on|go for it|do it|do so|do that|check|read|"
+    r"tell me|who|whom|from|what|say|says|hear it|show me|open it|of course|absolutely|definitely|certainly|"
+    r"mhm|uh[- ]?huh|by all means|fire away)\b",
     re.IGNORECASE,
 )
 _NO = re.compile(
     r"\b(no|nope|nah|not now|later|don't|do not|ignore|leave it|skip|never mind)\b", re.IGNORECASE
 )
+
+
+# "Yes, read it" and "what does it say" want all of it, not only the name.
+_ALL = re.compile(r"\b(read|what|say|says|hear it|all of it|everything)\b", re.IGNORECASE)
+# How long "who is it from?" still means the notification it told about.
+TOLD_S = 600.0
 
 
 def agreed(answer: str | None) -> bool:
@@ -74,6 +86,15 @@ def announcement(app: str, count: int, message: bool) -> str:
     )
 
 
+def _ended(text: str) -> str:
+    said = text.strip()
+    return said if said.endswith((".", "!", "?", "\u2026")) else f"{said}."
+
+
+def _words(found: notices.NoticeText) -> str:
+    return " ".join(_ended(part) for part in (found.title, found.text) if part.strip()) or "It has no text."
+
+
 class Preferences(BaseModel):
     model_config = ConfigDict(extra="forbid")
     power: Literal["auto", "low", "full"] = "auto"
@@ -81,6 +102,8 @@ class Preferences(BaseModel):
     """Say aloud that a notification came in, and from which app."""
     listen_for_answer: bool = True
     """Open the microphone for a few seconds after asking about one."""
+    learn: bool = True
+    """Pick up lasting facts and preferences from conversations by itself."""
 
 
 class NoticeOut(BaseModel):
@@ -121,10 +144,12 @@ class Companion:
         self._access = "not checked"
         self._notices: dict[int, notices.Notice] = {}
         self._seen: set[int] | None = None
+        self._cleared: set[int] = set()
         self._waiting: dict[str, list[notices.Notice]] = {}
         self._spoken_at: dict[str, float] = {}
         self._tasks: list[asyncio.Task[None]] = []
         self._asking: asyncio.Task[None] | None = None
+        self._told: tuple[notices.Notice, float] | None = None
         self._started_at = time.monotonic()
 
     def _load(self) -> Preferences:
@@ -150,6 +175,7 @@ class Companion:
         shown = [
             NoticeOut(id=n.id, app=n.app, message=n.message, at=n.at.timestamp())
             for n in sorted(self._notices.values(), key=lambda n: -n.id)
+            if n.id not in self._cleared
         ]
         return CompanionOut(
             preferences=self.preferences,
@@ -230,6 +256,7 @@ class Companion:
     async def _look(self) -> None:
         now = await asyncio.to_thread(notices.current)
         self._notices = {n.id: n for n in now}
+        self._cleared &= set(self._notices)
         if self._seen is None:
             # What was there before V.O.I.D. started is not news.
             self._seen = set(self._notices)
@@ -297,18 +324,27 @@ class Companion:
                 return
             question = announcement(last.app, len(waiting), last.message)
             self._spoken_at[last.app] = time.monotonic()
+            self._told = last, time.monotonic()
             if not listen:
                 await self._voice.speak(question.split(". ")[0] + ".")
                 return
-            if not agreed(await self._voice.ask(question)):
+            answer = await self._ask(question, "Sorry, I did not catch that. Shall I read it to you?")
+            self._told = last, time.monotonic()
+            if not agreed(answer):
                 return
             found = await self.reveal(last.id, "asked aloud")
             if found is None:
                 await self._voice.speak("It is no longer there.")
-            elif not last.message:
-                await self._voice.speak(f"{found.title}. {found.text}".strip(". ") + ".")
-            elif agreed(
-                await self._voice.ask(f"It is from {found.title or 'someone unnamed'}. Shall I read it?")
+                return
+            if not last.message:
+                await self._voice.speak(_words(found))
+                return
+            name = found.title or "someone unnamed"
+            if _ALL.search(answer or ""):
+                await self._voice.speak(f"It is from {name}. {_ended(found.text or 'It has no text')}")
+                return
+            if agreed(
+                await self._ask(f"It is from {name}. Shall I read it?", "Sorry, shall I read it to you?")
             ):
                 await self._voice.speak(found.text or "It has no text.")
         except VoiceError as e:
@@ -317,6 +353,81 @@ class Companion:
         except Exception:
             log.exception("could not tell about a notification")
             self._hold(waiting)
+
+    async def _ask(self, question: str, again: str) -> str | None:
+        """The answer to a question. When something was said that is neither yes nor no, it asks once more."""
+        answer = await self._voice.ask(question)
+        if answer and not _YES.search(answer) and not _NO.search(answer):
+            log.info("the answer about a notification was not understood; asking again")
+            answer = await self._voice.ask(again)
+        return answer
+
+    async def about_notice(self, text: str, *, since: float = -math.inf) -> tuple[str, int | None] | None:
+        """The answer to "who is it from?" and "read my last message", at once and without a model.
+
+        Returns what to say, and the notification that could be read next. None when this is about something else.
+        `since`: when the last message in a chat was. "Read it" means the notification only when that came later.
+        """
+        told = self._told
+        fresh = told is not None and time.monotonic() - told[1] < TOLD_S
+        # One that came in without a word, while a conversation was open, can be asked about too.
+        new = any(time.time() - n.at.timestamp() < TOLD_S for n in self._notices.values())
+        wanted = notice_request(text, just_told=fresh)
+        if wanted is None and new and notice_request(text, just_told=True) == "who":
+            wanted = "who"
+        if wanted is None or self._access != "allowed":
+            return None
+        named = notice_request(text, just_told=False) is not None
+        if not named and wanted == "read" and told is not None and told[1] < since:
+            return None
+        there = sorted((n for n in self._notices.values() if n.id not in self._cleared), key=lambda n: n.id)
+        said = text.casefold()
+        of_app = [n for n in there if n.app.casefold() in said or n.app.casefold().split()[0] in said.split()]
+        picked = of_app or there
+        if not of_app and fresh and told is not None and told[0].id in {n.id for n in there}:
+            picked = [told[0]]
+        elif not of_app and re.search(r"\b(?:messages?|texts?|who)\b", said):
+            picked = [n for n in there if n.message] or there
+        if not picked:
+            return ("There are no notifications waiting.", None) if named else None
+        if wanted == "read" and re.search(r"\b(?:notifications|messages|alerts|texts|them|all)\b", said):
+            lines = []
+            for n in picked[-SEVERAL:]:
+                found = await self.reveal(n.id, "asked in the conversation")
+                if found is not None:
+                    lines.append(f"{found.app}: {_words(found)}")
+            left = len(picked) - SEVERAL
+            more = f" And {left} older." if left > 0 else ""
+            return ("\n".join(lines) + more if lines else "They are no longer there.", None)
+        last = picked[-1]
+        found = await self.reveal(last.id, "asked in the conversation")
+        if found is None:
+            return "It is no longer there.", None
+        self._told = last, time.monotonic()
+        if wanted == "read":
+            who = f"From {found.title} on {found.app}: " if last.message and found.title else f"{found.app}: "
+            return who + (_ended(found.text) if last.message and found.text else _words(found)), None
+        if not last.message:
+            return (
+                f"It is from {found.app}: {_ended(found.title or 'no title')} Shall I read the rest?",
+                last.id,
+            )
+        return f"It is from {found.title or 'someone unnamed'}, on {found.app}. Shall I read it?", last.id
+
+    async def read_notice(self, notice_id: int) -> str:
+        """After "Shall I read it?" was answered with yes."""
+        found = await self.reveal(notice_id, "asked in the conversation")
+        return (
+            "It is no longer there."
+            if found is None
+            else _ended(found.text or found.title or "It has no text")
+        )
+
+    def clear(self) -> CompanionOut:
+        """Take every notification off V.O.I.D.'s own list. Windows keeps its own; nothing is deleted there."""
+        self._cleared = set(self._notices)
+        self._waiting.clear()
+        return self.status()
 
     async def reveal(self, notice_id: int, how: str) -> notices.NoticeText | None:
         """Read one notification because the owner asked to. Recorded in the audit log without its contents."""

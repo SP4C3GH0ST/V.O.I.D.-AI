@@ -1,5 +1,6 @@
 """Stepping aside for games, and telling about notifications without telling what they say."""
 
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -135,6 +136,46 @@ async def test_who_and_what_are_told_only_after_a_yes_to_each(tmp_path: Path, wh
         assert len(whatsapp) == expected_reads
         assert ("Asha" in spoken) == (answers[0] == "Yes")
         assert (SECRET in spoken) == (answers == ("Yes", "Yes"))
+
+
+async def test_an_answer_it_did_not_understand_is_asked_for_again_once(
+    tmp_path: Path, whatsapp: list[int]
+) -> None:
+    waiting = notices.current()
+    voice = _Voice("the weather is nice", "Yes, read it")
+    await _companion(tmp_path, voice)._tell(waiting)
+    # "Read it" wants all of it, without another question.
+    assert whatsapp == [7] and "Asha" in voice.said[-1] and SECRET in voice.said[-1]
+    whatsapp.clear()
+    voice = _Voice("the weather is nice", "bananas")
+    await _companion(tmp_path, voice)._tell(waiting)
+    assert whatsapp == [] and len(voice.said) == 2
+
+
+async def test_who_is_it_from_is_answered_at_once_in_the_conversation(
+    tmp_path: Path, whatsapp: list[int]
+) -> None:
+    companion = _companion(tmp_path, _Voice(None))
+    companion._access = "allowed"
+    companion._notices = {n.id: n for n in notices.current()}
+    # Nobody has to say "notification" after it was told about one. Not answering then is no reason to forget it.
+    await companion._tell(notices.current())
+    told = await companion.about_notice("who is it from?")
+    assert told is not None and "Asha" in told[0] and SECRET not in told[0] and told[1] == 7
+    assert SECRET in await companion.read_notice(7)
+    read = await companion.about_notice("read my last WhatsApp message")
+    assert read is not None and SECRET in read[0] and "Asha" in read[0] and read[1] is None
+    everything = await companion.about_notice("read my notifications")
+    assert everything is not None and "WhatsApp" in everything[0] and SECRET in everything[0]
+    # In a chat that went on meanwhile, "it" is what they were talking about.
+    assert await companion.about_notice("read it", since=time.monotonic() + 1) is None
+    for other in ("write a message to Sam", "what does this error message mean", "who is the president?"):
+        assert await companion.about_notice(other) is None
+    companion._notices = {}
+    assert await companion.about_notice("read my notifications") == (
+        "There are no notifications waiting.",
+        None,
+    )
 
 
 async def test_old_notifications_are_not_news_and_status_has_no_text(
