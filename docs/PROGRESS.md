@@ -114,8 +114,35 @@ the speaker down or using headphones helps.
 - The engine is `stable-diffusion.cpp`, a separate program that runs only while a picture is made, listens on this PC
   only and needs a key. ComfyUI is not needed.
 - Not made: sexual pictures and lifelike pictures of real people.
-- **Not tried yet:** the engine itself has not run on the owner's PC. Everything around it is tested with a stand-in that
-  answers as the engine does; the first real picture is still to be made.
+- Tried with the real engine and model: see H28.
+
+### H27 Models (Phase 4)
+
+- Settings → AI models is new: what this PC can carry, which model does which work, and the open models worth having,
+  each with its maker, size and licence. A model is fetched with one click, or by name from Ollama's library or Hugging
+  Face. V.O.I.D. ships none.
+- Every model is tuned from what it says about itself: the longest conversation it was made for, whether it uses tools,
+  sees or thinks, its maker's settings, and whether it fits the graphics card. That holds for older, smaller and larger
+  models too, listed or not.
+- The best installed model for each kind of work on this PC is taken by itself. A choice of the owner's own stays, and is
+  kept in their personal folder, not in the program.
+- The installer and the doctor advise models by the hardware they find instead of naming four fixed ones.
+- A model that needs longer than five minutes from a slow drive is no longer given up, when V.O.I.D. started Ollama.
+
+### H28 Pictures and videos (Phase 7)
+
+- Videos with their own sound, from words ("make a video of …") or from the last picture ("make it move"), with
+  MiniMax H3. They play in the reply and open beside it. Each file says that AI made it.
+- More picture models: Z-Image Turbo, free for every use and also for small cards, and FLUX.2 klein, which changes a
+  finished picture and keeps the rest of it. Krea 2 Turbo stays the best for photos and lettering.
+- Each model shows its licence and conditions. MiniMax H3 is not offered where its licence does not allow it (EU, UK,
+  South Korea, USA).
+- A model on a slow drive can get a second copy on a fast one, and V.O.I.D. then uses that. Loading from a slow drive is
+  named as such while it lasts.
+- The engine is told how much of the graphics card is really free. Before, it also took what Windows needs, and one
+  picture took 7:41 minutes; now it takes 24 seconds from a fast drive.
+- V.O.I.D. took its own picture engine for a game and would have gone into low power after each picture. No longer.
+- The sound of a video is raised to an even level: the model's own is often hardly to be heard.
 
 **Added third-party parts:** DTLN-aec echo model (MIT, `void/voice/models/LICENSE.txt`), Monaco editor, xterm.js and
 node-pty (MIT), DOMPurify (MPL-2.0 or Apache-2.0), python-pptx (MIT), pypdfium2 (BSD-3-Clause or Apache-2.0), Pygments

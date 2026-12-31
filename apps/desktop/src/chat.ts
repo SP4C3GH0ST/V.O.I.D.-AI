@@ -17,6 +17,8 @@ export interface ToolStep {
   image: boolean;
   /** A picture V.O.I.D. painted, not a look at the screen. */
   picture?: boolean;
+  /** A video V.O.I.D. filmed, shown with a player in the answer. */
+  video?: boolean;
   sources: { title: string; url: string }[];
 }
 
@@ -86,6 +88,7 @@ function finishStep(step: ToolStep, p: Record<string, unknown>): void {
   step.state = p.verified === true ? "ok" : "failed";
   step.summary = String(p.summary ?? "");
   step.picture = detail.picture === true;
+  step.video = detail.video === true;
   step.image = detail.image === true || step.picture;
   step.output = typeof detail.output === "string" ? detail.output : "";
   const file = detail.file as Record<string, unknown> | undefined;
@@ -268,10 +271,10 @@ export function foldMessages(events: ReadonlyMap<number, VoidEvent> | undefined)
 export function collapseFileSteps(steps: readonly ToolStep[]): ToolStep[] {
   const last = new Map<string, number>();
   steps.forEach((step, index) => {
-    if (step.file && !step.image) last.set(step.file.path, index);
+    if (step.file && !step.image && !step.video) last.set(step.file.path, index);
   });
   return steps.filter((step, index) => {
-    if (!step.file || step.image) return true;
+    if (!step.file || step.image || step.video) return true;
     return last.get(step.file.path) === index;
   });
 }

@@ -66,6 +66,8 @@ async def test_an_inline_edit_names_the_lines_and_writes_nothing(tmp_path: Path)
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/ps":
             return httpx.Response(200, json={"models": [{"name": "qwen3:8b"}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(404)
         bodies.append(json.loads(request.content))
         return _reply("```js\nconst a = 2;\n```")
 

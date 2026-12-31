@@ -31,6 +31,7 @@ from void.domain.models import (
     ProjectStatus,
     utcnow,
 )
+from void.models.choice import load_choices
 from void.persistence import project_repo, repo
 from void.projects.dag import dependencies_of, next_weekly_run, owner_made, parse_task_marker, validate_dag
 from void.runtime.base import (
@@ -52,12 +53,23 @@ ACTOR_VOID = "void"
 LEASE_SECONDS = 30
 SCHEDULER_POLL_S = 15.0
 MAX_NODE_TIMEOUT_S = 300
+# The model named for a depth is taken when it is here, else the best one on this PC for that kind of work.
 DEPTH_PROFILE: dict[str, dict[str, Any]] = {
-    "brief": {"steps": 4, "timeout": 180, "models": ("ollama/qwen3:8b",)},
-    "medium": {"steps": 6, "timeout": 240, "models": ("ollama/gemma4:12b",)},
-    "deep": {"steps": 8, "timeout": 360, "models": ("ollama/qwen3:14b", "ollama/gemma4:12b")},
-    "full": {"steps": 10, "timeout": 480, "models": ("ollama/qwen3:14b", "ollama/gpt-oss:20b")},
-    "thesis": {"steps": 12, "timeout": 600, "models": ("ollama/gpt-oss:20b", "ollama/qwen3:14b")},
+    "brief": {"steps": 4, "timeout": 180, "work": "light", "models": ("ollama/qwen3:8b",)},
+    "medium": {"steps": 6, "timeout": 240, "work": "documents", "models": ("ollama/gemma4:12b",)},
+    "deep": {"steps": 8, "timeout": 360, "work": "deep", "models": ("ollama/qwen3:14b", "ollama/gemma4:12b")},
+    "full": {
+        "steps": 10,
+        "timeout": 480,
+        "work": "deep",
+        "models": ("ollama/qwen3:14b", "ollama/gpt-oss:20b"),
+    },
+    "thesis": {
+        "steps": 12,
+        "timeout": 600,
+        "work": "deep",
+        "models": ("ollama/gpt-oss:20b", "ollama/qwen3:14b"),
+    },
 }
 ONLINE_TOOLS = {"web_search", "news_search", "read_article", "read_page"}
 
@@ -122,7 +134,7 @@ class ProjectService:
     ) -> None:
         self._writer = writer
         self._runtime = runtime
-        self._default_model = default_model
+        self.default_model = default_model
         self._workspace_dir = workspace_dir
         self._worker_id = worker_id or f"worker-{uuid4().hex[:8]}"
         self._tasks: dict[UUID, asyncio.Task[None]] = {}
@@ -634,32 +646,25 @@ class ProjectService:
         await self._writer.write(tx)
 
     async def _pick_model(self, depth: str | None, first: str = "") -> str:
-        """Use a stronger installed model for deeper research, and fall back to the default."""
+        """The owner's pick for this work, else a stronger model for deeper research, else the best one here."""
         profile = DEPTH_PROFILE.get(depth or "")
-        candidates: list[str] = [*([first] if first else []), *(profile["models"] if profile else [])]
-        candidates.append(self._default_model)
+        work = "documents" if first or not profile else str(profile["work"])
         allows = getattr(self._runtime, "allows", None)
-        allowed = getattr(self._runtime, "_allowed", None)
-        seen: set[str] = set()
-        for model in candidates:
-            if model in seen:
-                continue
-            seen.add(model)
-            if model == self._default_model:
-                return model
-            if callable(allows):
-                try:
-                    if await allows(model):
-                        return model
-                except Exception:
-                    log.debug("model %s is not usable for this task", model, exc_info=True)
-                    continue
-            elif allowed is not None:
-                if model in allowed:
-                    return model
-            else:
-                return model
-        return self._default_model
+        if not callable(allows):
+            allowed = getattr(self._runtime, "_allowed", None)
+            wanted = [*([first] if first else []), *(profile["models"] if profile else [])]
+            return next((m for m in wanted if allowed is None or m in allowed), self.default_model)
+        best = getattr(self._runtime, "model_for", None)
+        try:
+            mine = f"ollama/{(await asyncio.to_thread(load_choices)).get(work, '')}"
+            for model in (mine, first, *(profile["models"] if profile else ())):
+                if model and await allows(model):
+                    return str(model)
+            if first or profile:
+                return str(await best(work)) if callable(best) else self.default_model
+        except Exception:
+            log.debug("no model could be picked for this task", exc_info=True)
+        return self.default_model
 
     async def _run_effect_node(
         self, *, run_id: UUID, node: ProjectNodeSpec, upstream_context: str

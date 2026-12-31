@@ -76,8 +76,12 @@ Every route except `/healthz` needs `Authorization: Bearer <per-launch token>` a
 | `GET /v1/greeting` | A short opening line for a new chat | No model |
 | `GET /v1/ready`, `POST /v1/models/warm` | Whether the models are loaded; load one | |
 | `GET` / `PUT /v1/personal/models`, `POST /v1/personal/models/search` | Where each kind of model lies on this PC | |
-| `GET /v1/pictures` | Picture model and engine: what is there, what is missing, where it could live, work in progress | Reads the disk only |
-| `POST /v1/pictures/setup` \| `move` | Fetch what is missing, or move the model `{"folder"}` | Owner only, audited; one at a time (409); only folders that `GET` offered; every file checked by SHA-256 |
+| `GET /v1/models/suite` | This PC, which model does which work, the open models worth having with their licence, and a fetch in progress | Reads this PC and Ollama only |
+| `POST /v1/models/choose` | Pick a model for one kind of work `{"role","model"}`; an empty model leaves it to V.O.I.D. | Owner only, audited; only installed models |
+| `POST /v1/models/fetch` \| `cancel` | Fetch an open model by name through Ollama, or stop | Owner only, audited; one at a time (409); the name and the room on the drive are checked first |
+| `GET /v1/pictures` | Picture and video models and the engine: what is there, what is missing, where it could live, work in progress | Reads the disk only |
+| `POST /v1/pictures/setup` \| `move` | Fetch what a model misses, or move or copy it `{"model","folder","keep"}` | Owner only, audited; one at a time (409); only folders that `GET` offered; every file checked by SHA-256 |
+| `POST /v1/files/video` | A finished video of the workspace, for the player in the chat | Paths outside it are refused; MP4 up to 120 MB |
 | `POST /v1/pictures/cancel` | Stop fetching or moving | What was fetched is kept |
 | `GET /v1/files/tree`, `POST /v1/files/preview` \| `render` \| `image` \| `import` \| `mkdir` \| `write` \| `open` \| `reveal` \| `run` | Files in the workspace | Paths outside it are refused; `render` gives a page for the artifact pane |
 | `POST /v1/code/edit` | New text for the selected lines, from the local model | Nothing is written |

@@ -656,6 +656,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/files/video": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Workspace Video */
+        post: operations["workspace_video_v1_files_video_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/files/write": {
         parameters: {
             query?: never;
@@ -770,6 +787,77 @@ export interface paths {
         };
         /** List Models */
         get: operations["list_models_v1_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/models/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Fetch */
+        post: operations["cancel_fetch_v1_models_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/models/choose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Choose Model */
+        post: operations["choose_model_v1_models_choose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/models/fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fetch Model */
+        post: operations["fetch_model_v1_models_fetch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/models/suite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Model Suite
+         * @description Which model does what on this PC, and which others are worth having.
+         */
+        get: operations["model_suite_v1_models_suite_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2088,6 +2176,23 @@ export interface components {
             /** Version */
             version?: string | null;
         };
+        /** ChoiceOut */
+        ChoiceOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** ChooseIn */
+        ChooseIn: {
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+            /** Role */
+            role: string;
+        };
         /**
          * CodeContext
          * @description What is open in the editor while the owner writes in the chat.
@@ -2281,6 +2386,24 @@ export interface components {
          * @enum {string}
          */
         EventType: "conversation.user_submitted" | "model.stream.delta" | "model.stream.completed" | "model.thinking.delta" | "model.thinking" | "run.stage" | "run.state.changed" | "system.degraded" | "system.stopped" | "system.power" | "notice.arrived" | "approval.requested" | "approval.decided" | "tool.started" | "tool.executed" | "tool.denied" | "voice.state_changed" | "voice.mouth" | "memory.updated" | "agent.proposed" | "agent.updated" | "agent.run.started" | "agent.run.finished" | "project.updated" | "project.run.started" | "project.node.updated" | "project.run.finished" | "project.step" | "tool.factory.updated" | "tool.sandbox.finished" | "skill.updated";
+        /** FetchIn */
+        FetchIn: {
+            /** Model */
+            model: string;
+        };
+        /** FetchOut */
+        FetchOut: {
+            /** Done */
+            done: number;
+            /** Error */
+            error: string;
+            /** Finished */
+            finished: boolean;
+            /** Model */
+            model: string;
+            /** Total */
+            total: number;
+        };
         /** FileImportIn */
         FileImportIn: {
             /** Data Base64 */
@@ -2590,6 +2713,15 @@ export interface components {
             /** Schedules */
             schedules: components["schemas"]["ProjectSchedule"][];
         };
+        /** PcOut */
+        PcOut: {
+            /** Card */
+            card: string;
+            /** Card Gb */
+            card_gb: number;
+            /** Memory Gb */
+            memory_gb: number;
+        };
         /** PictureEngineOut */
         PictureEngineOut: {
             /** Installed */
@@ -2612,13 +2744,33 @@ export interface components {
              * @default
              */
             folder: string;
+            /**
+             * Keep
+             * @default false
+             */
+            keep: boolean;
+            /** Model */
+            model: string;
         };
         /** PictureModelOut */
         PictureModelOut: {
             /** About */
             about: string;
+            /** Allowed */
+            allowed: boolean;
+            /** Card Gb */
+            card_gb: number;
+            /** Fits */
+            fits: boolean;
             /** Folder */
             folder: string;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "picture" | "video";
             /** Licence */
             licence: string;
             /** Licence Url */
@@ -2629,12 +2781,20 @@ export interface components {
             name: string;
             /** Own */
             own: boolean;
+            /** Ready */
+            ready: boolean;
             /** Size */
             size: number;
             /** Slow */
             slow: boolean;
+            /** Targets */
+            targets: components["schemas"]["PictureTargetOut"][];
+            /** Terms */
+            terms: string;
             /** To Fetch */
             to_fetch: number;
+            /** Used */
+            used: boolean;
         };
         /** PictureTargetOut */
         PictureTargetOut: {
@@ -2653,6 +2813,8 @@ export interface components {
             error: string;
             /** Finished */
             finished: boolean;
+            /** Model */
+            model: string;
             /** Total */
             total: number;
             /** What */
@@ -2661,13 +2823,10 @@ export interface components {
         /** PicturesOut */
         PicturesOut: {
             engine: components["schemas"]["PictureEngineOut"];
-            model: components["schemas"]["PictureModelOut"];
-            /** Ready */
-            ready: boolean;
+            /** Models */
+            models: components["schemas"]["PictureModelOut"][];
             /** Supported */
             supported: boolean;
-            /** Targets */
-            targets: components["schemas"]["PictureTargetOut"][];
             work: components["schemas"]["PictureWorkOut"] | null;
         };
         /**
@@ -2976,6 +3135,19 @@ export interface components {
          * @enum {string}
          */
         RiskLevel: "R0" | "R1" | "R2";
+        /** RoleOut */
+        RoleOut: {
+            /** Choice */
+            choice: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Now */
+            now: string;
+            /** Options */
+            options: components["schemas"]["ChoiceOut"][];
+        };
         /** Run */
         Run: {
             /**
@@ -3029,6 +3201,34 @@ export interface components {
          * @enum {string}
          */
         Sensitivity: "public" | "private";
+        /** ShelfOut */
+        ShelfOut: {
+            /** About */
+            about: string;
+            /** Advised */
+            advised: string[];
+            /**
+             * Fits
+             * @enum {string}
+             */
+            fits: "card" | "shared" | "no";
+            /** Gb */
+            gb: number;
+            /** Id */
+            id: string;
+            /** Installed */
+            installed: boolean;
+            /** Licence */
+            licence: string;
+            /** Licence Url */
+            licence_url: string;
+            /** Maker */
+            maker: string;
+            /** Name */
+            name: string;
+            /** Page */
+            page: string;
+        };
         /**
          * SkillDefinition
          * @description A reviewed reusable procedure extracted from a successful run. Never edits policy code.
@@ -3113,6 +3313,17 @@ export interface components {
         SubmitOut: {
             conversation: components["schemas"]["Conversation"];
             run: components["schemas"]["Run"];
+        };
+        /** SuiteOut */
+        SuiteOut: {
+            pc: components["schemas"]["PcOut"];
+            /** Reachable */
+            reachable: boolean;
+            /** Roles */
+            roles: components["schemas"]["RoleOut"][];
+            /** Shelf */
+            shelf: components["schemas"]["ShelfOut"][];
+            work: components["schemas"]["FetchOut"] | null;
         };
         /**
          * ToolDefinition
@@ -4700,6 +4911,39 @@ export interface operations {
             };
         };
     };
+    workspace_video_v1_files_video_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     write_workspace_file_v1_files_write_post: {
         parameters: {
             query?: never;
@@ -4972,6 +5216,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelCatalogOut"];
+                };
+            };
+        };
+    };
+    cancel_fetch_v1_models_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteOut"];
+                };
+            };
+        };
+    };
+    choose_model_v1_models_choose_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChooseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fetch_model_v1_models_fetch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FetchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    model_suite_v1_models_suite_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteOut"];
                 };
             };
         };

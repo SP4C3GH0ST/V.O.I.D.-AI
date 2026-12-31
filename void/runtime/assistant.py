@@ -20,10 +20,17 @@ from uuid import uuid4
 import httpx
 
 from void.domain.models import ComponentHealth
+from void.models.choice import load_choices
+from void.models.facts import Facts, read_facts
+from void.models.pc import this_pc
+from void.models.shelf import best
+from void.models.tune import WINDOW as CONTEXT_TOKENS
+from void.models.tune import Tune, tune
 from void.personal import habits
 from void.personal.profile import address, lighting_app, names_own_app, tile_app
 from void.pictures import studio as paintings
 from void.pictures import wish as wishes
+from void.pictures.catalog import Kind as PictureKind
 from void.pictures.library import LibraryError
 from void.pictures.studio import Studio
 from void.runtime import coding, learning, orders, research
@@ -42,7 +49,7 @@ from void.runtime.base import (
     reading,
 )
 from void.runtime.coding import CodeContext
-from void.runtime.model_route import is_auto, pick_model, wants_code_model
+from void.runtime.model_route import FALLBACK, for_role, is_auto, wants_code_model
 from void.runtime.persona import SOUL
 from void.runtime.steps import finished, started, worked
 from void.runtime.toolbox import LABELS, Toolbox, ToolResult
@@ -73,7 +80,10 @@ Do not treat a click, a screenshot, or a draft claim as success.
 Otherwise done=false and `next` is the single next concrete tool step (tool name and arguments), e.g.
 "browser_search site=hotstar.com query=Harry Potter" or "browser_play query=Harry Potter and the Sorcerer's Stone".
 """
-VISION_MODEL = "ollama/gemma4:12b"
+DESCRIBE = """\
+Say what this picture shows, for someone who has to work with it and cannot see it: the app or subject, every text you
+can read, and where the buttons and fields are, with their place in pixels from the top left. Only what is there.
+"""
 # Tools that change something inside an app; after them a claim of success needs a screenshot that shows it.
 APP_CHANGING = {
     "screen_click_at",
@@ -97,8 +107,6 @@ counts as proof. If the thing they asked for (for example a tile with a white Ch
 visible, or the picture shows a different window, done=false and `wrong` says in one sentence what the picture
 shows instead. done=true only when the picture clearly shows it.
 """
-# 12k fits a research briefing + answer on a 16 GB card without the multi-minute 32k USB reload.
-# (32k warm then first message was reallocating KV and looked like "API dead".)
 LOOK_UP = {"news_search", "read_article", "read_page", "web_search"}
 # After one of these a reply may say that a file is there.
 MAKES_FILES = {
@@ -112,7 +120,6 @@ MAKES_FILES = {
     "run_shell",
     "take_screenshot",
 }
-CONTEXT_TOKENS = 12_288
 HISTORY_CHARS = 8_000
 # While the GPU is needed elsewhere: a small window, and the model leaves soon after answering.
 LOW_POWER_CONTEXT = 8_192
@@ -561,6 +568,9 @@ class AssistantRuntime:
         self._preparing: asyncio.Task[None] | None = None
         self.loading_models: set[str] = set()
         self._loaded_models: set[str] = set()
+        self._installed_cache: tuple[float, frozenset[str]] | None = None
+        self._sizes: dict[str, int] = {}
+        self._facts: dict[str, Facts | None] = {}
         self._allowed = allowed_models
         self._workspace = workspace
         self._load_history = load_history
@@ -601,33 +611,91 @@ class AssistantRuntime:
         except (httpx.HTTPError, ValueError, KeyError) as e:
             detail = f"Ollama is not reachable: {type(e).__name__}"
             return ComponentHealth(name="runtime", status="down", detail=detail)
-        if missing := [m for m in self._allowed if m not in installed]:
-            return ComponentHealth(
-                name="runtime", status="degraded", detail=f"models not installed: {', '.join(missing)}"
-            )
+        if not installed:
+            return ComponentHealth(name="runtime", status="degraded", detail="no AI model is on this PC yet")
         return ComponentHealth(name="runtime", status="ok", detail="local model with VOID tools")
 
     async def installed_ids(self) -> set[str]:
         """Every model Ollama has installed, as `ollama/<name>`. Cached briefly so the UI can list them."""
         now = asyncio.get_running_loop().time()
-        cached = getattr(self, "_installed_cache", None)
+        cached = self._installed_cache
         if cached is not None and now - cached[0] < 15:
             return set(cached[1])
         try:
             r = await self._client.get("/api/tags", timeout=5.0)
             r.raise_for_status()
-            names = {f"ollama/{m['name']}" for m in r.json().get("models", []) if m.get("name")}
+            here = {
+                str(m["name"]): int(m.get("size") or 0) for m in r.json().get("models", []) if m.get("name")
+            }
+            names = {f"ollama/{name}" for name in here}
+            # A model that was fetched anew under the same name is read again.
+            self._facts = {n: f for n, f in self._facts.items() if here.get(n) == self._sizes.get(n)}
+            self._sizes = here
         except (httpx.HTTPError, ValueError, KeyError):
             names = set(self._allowed)
         self._installed_cache = (now, frozenset(names))
         return names
 
+    async def facts_of(self, model: str) -> Facts | None:
+        """What this model can do and needs. None when Ollama says nothing about it."""
+        name = model.removeprefix("ollama/")
+        if name in self._facts:
+            return self._facts[name]
+        try:
+            r = await self._client.post("/api/show", json={"model": name}, timeout=10.0)
+            if r.status_code == 200:
+                if name not in self._sizes:
+                    await self.installed_ids()
+                self._facts[name] = read_facts(name, r.json(), self._sizes.get(name, 0))
+            elif r.status_code == 404:
+                self._facts[name] = None
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError) as e:
+            log.info("nothing known about %s: %s", name, type(e).__name__)
+        return self._facts.get(name)
+
+    async def know_all(self) -> dict[str, Facts | None]:
+        """Every installed model with what it can do."""
+        return {m.removeprefix("ollama/"): await self.facts_of(m) for m in sorted(await self.installed_ids())}
+
+    async def tuned(self, model: str) -> Tune:
+        """How `model` runs best on this PC, and with a smaller window while the card is needed elsewhere."""
+        window = LOW_POWER_CONTEXT if self._low_power else CONTEXT_TOKENS
+        return tune(await self.facts_of(model), await asyncio.to_thread(this_pc), window)
+
+    async def model_for(self, role: str, *, spoken: bool = False, loaded_first: bool = False) -> str:
+        """The model for one kind of work: the owner's pick, or the best one that is here."""
+        facts = await self.know_all()
+        found = for_role(
+            "chat" if spoken else role,
+            facts or self._allowed,
+            loaded=await self.loaded_on_gpu() if loaded_first else (),
+            facts=facts,
+            pc=await asyncio.to_thread(this_pc),
+            picked=await asyncio.to_thread(load_choices),
+        )
+        return found or FALLBACK
+
+    def look_again(self) -> None:
+        """A model came or went: ask Ollama anew instead of waiting for the list to age."""
+        self._installed_cache = None
+
+    async def _eyes(self, model: str) -> str | None:
+        """The model that looks at the screen: the answering one when it can see, or the best one that can."""
+        mine = (await asyncio.to_thread(load_choices)).get("seeing", "")
+        if mine and await self.allows(mine):
+            return mine
+        facts = await self.know_all()
+        answering = facts.get(model.removeprefix("ollama/"))
+        if answering is not None and answering.vision:
+            return model
+        seeing = best("seeing", facts, await asyncio.to_thread(this_pc))
+        return f"ollama/{seeing[0]}" if seeing else None
+
     async def allows(self, model: str) -> bool:
-        if model in self._allowed:
-            return True
         if not model.startswith("ollama/"):
             return False
-        return model in await self.installed_ids()
+        here = await self.installed_ids()
+        return model in here or (model in self._allowed and not here)
 
     async def set_low_power(self, on: bool, next_model: str) -> None:
         """Take the models off the GPU, or bring the main one back. `next_model` answers from now on."""
@@ -638,10 +706,9 @@ class AssistantRuntime:
         if not on:
             await self.warm_up(next_model)
             return
-        for model in self._allowed:
+        for name in {*(m.removeprefix("ollama/") for m in self._allowed), *await self.loaded_on_gpu()}:
             try:
-                body = {"model": model.removeprefix("ollama/"), "keep_alive": 0}
-                await self._client.post("/api/generate", json=body, timeout=20.0)
+                await self._client.post("/api/generate", json={"model": name, "keep_alive": 0}, timeout=20.0)
             except httpx.HTTPError as e:
                 log.info("model not unloaded: %s", type(e).__name__)
         self._preparing = asyncio.create_task(self._read_ahead(next_model), name="read-ahead")
@@ -661,6 +728,12 @@ class AssistantRuntime:
         except httpx.HTTPError as e:
             log.info("model not read ahead: %s", type(e).__name__)
 
+    async def load_order(self, model: str) -> dict[str, Any]:
+        """What Ollama is told to load the model for chat. The start script sends the same, earlier."""
+        options = (await self.tuned(model)).for_ollama()
+        name = model.removeprefix("ollama/")
+        return {"model": name, "keep_alive": "24h", "prompt": "", "stream": False, "options": options}
+
     async def warm_up(self, model: str) -> None:
         """Load the model onto the GPU and keep it there. From a USB disk the first load can take minutes.
 
@@ -672,6 +745,7 @@ class AssistantRuntime:
             return
         name = model.removeprefix("ollama/")
         began = _time.monotonic()
+        order = await self.load_order(model)
         self.loading_models.add(name)
         # Retry once: Ollama often flaps for a few seconds right after an update.
         last: Exception | None = None
@@ -681,18 +755,15 @@ class AssistantRuntime:
                     # Match chat context so the first message does not reallocate KV / reload weights.
                     await self._client.post(
                         "/api/generate",
-                        json={
-                            "model": name,
-                            "keep_alive": "24h",
-                            "prompt": "",
-                            "stream": False,
-                            "options": {"num_ctx": CONTEXT_TOKENS},
-                        },
+                        json=order,
                         timeout=600.0,
                     )
                     self._loaded_models.add(name)
                     log.info(
-                        "model %s on GPU (ctx=%s) in %.1fs", name, CONTEXT_TOKENS, _time.monotonic() - began
+                        "model %s loaded (ctx=%s) in %.1fs",
+                        name,
+                        order["options"]["num_ctx"],
+                        _time.monotonic() - began,
                     )
                     return
                 except httpx.HTTPError as e:
@@ -736,7 +807,7 @@ class AssistantRuntime:
             loaded.discard("")
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             return False
-        large = "gpt-oss" in name
+        large = (await self.tuned(model)).large
         freed = False
         if self._gpu_room is not None:
             freed = await self._gpu_room(large)
@@ -744,7 +815,7 @@ class AssistantRuntime:
             self._loaded_models.add(name)
             return False
         if name in loaded and large and freed:
-            # The recognizer was holding VRAM, which pushes part of gpt-oss into shared memory and crawls.
+            # The recognizer was holding VRAM, which pushes part of a large model into shared memory and crawls.
             try:
                 await self._client.post(
                     "/api/generate",
@@ -838,15 +909,10 @@ class AssistantRuntime:
             if settled:
                 return
         if is_auto(model):
-            installed = await self.installed_ids()
-            model = pick_model(
-                asked_early,
-                installed or self._allowed,
-                spoken=spoken,
-                code=code is not None
-                or (wants_code_model(asked_early) and not spoken and deliver.order(asked_early) is None),
-                loaded=await self.loaded_on_gpu(),
+            coding_turn = code is not None or (
+                wants_code_model(asked_early) and not spoken and deliver.order(asked_early) is None
             )
+            model = await self.model_for("code" if coding_turn else "chat", spoken=spoken, loaded_first=True)
         if not await self.allows(model):
             raise ModelNotAllowed(f"model {model!r} is not installed locally")
         # A picked model stays picked. Auto already chose the coder for a webpage or code ask.
@@ -1712,7 +1778,7 @@ class AssistantRuntime:
                         picture = (shot.detail or {}).get("image_b64")
                         if isinstance(picture, str) and picture:
                             facts = shot.for_model.partition(LISTED)[0]
-                            proved, wrong = await self._screen_proves(asked, picture, facts)
+                            proved, wrong = await self._screen_proves(model, asked, picture, facts)
                             tool_log.append(
                                 "screen proof → " + ("shows it done" if proved else f"NOT DONE: {wrong}")
                             )
@@ -2053,7 +2119,7 @@ class AssistantRuntime:
     async def _picture(
         self, model: str, asked: str, history: list[Message], key: str, spoken: bool
     ) -> AsyncIterator[Chunk]:
-        """A picture, when that is what they want. Ends without `Completed` when it is not."""
+        """A picture or a video, when that is what they want. Ends without `Completed` when it is not."""
         studio = self._studio
         if studio is None or studio.engine.build is None:
             return
@@ -2062,10 +2128,24 @@ class AssistantRuntime:
         rest = wishes.agreed(asked)
         text = asked if rest is None else rest
         before = await asyncio.to_thread(paintings.last, self._workspace, key, history)
-        kind = wishes.wish(text, had_picture=before is not None)
-        if kind is None:
+        filmed = before is not None and before.kind == "video"
+        painted = before is not None and not filmed
+        kind: PictureKind = "video"
+        how = wishes.film(text, had_picture=painted, had_video=filmed)
+        if how is None:
+            kind, how = "picture", wishes.wish(text, had_picture=painted)
+        if how is None:
             return
-        missing = await asyncio.to_thread(studio.missing)
+        maker = await asyncio.to_thread(studio.pick, kind)
+        if maker is None:
+            said = (
+                f"I cannot make videos here{sir}: the licence of the video model I know leaves this country out. "
+                "I can paint a picture of it instead."
+            )
+            yield Delta(said)
+            yield Completed(said)
+            return
+        missing = await asyncio.to_thread(studio.missing, maker)
         if missing and rest is None:
             offer = paintings.offer(missing, studio, text, sir)
             yield Delta(offer.text)
@@ -2074,23 +2154,23 @@ class AssistantRuntime:
         if missing:
             call_id = uuid4().hex
             try:
-                work = studio.set_up()
+                work = studio.set_up(maker)
             except LibraryError as e:
-                yield Delta(said := f"{e} I can paint as soon as that is done{sir}.")
+                yield Delta(said := f"{e} I can start as soon as that is done{sir}.")
                 yield Completed(said)
                 return
-            yield ToolStarted(call_id, "set_up_pictures", "Setting up pictures")
+            yield ToolStarted(call_id, "set_up_pictures", f"Fetching {maker.name}")
             shown = -1
             while not work.finished:
                 percent = int(100 * work.done / work.total) if work.total else 0
                 if percent != shown:
                     shown = percent
-                    yield Stage(f"Fetching what pictures need, {percent} %")
+                    yield Stage(f"Fetching {maker.name}, {percent} %")
                 await asyncio.sleep(0.5)
-            ready = not work.error and not await asyncio.to_thread(studio.missing)
-            yield ToolFinished(call_id, "set_up_pictures", work.error or "Pictures are set up", ready, {})
+            ready = not work.error and not await asyncio.to_thread(studio.missing, maker)
+            yield ToolFinished(call_id, "set_up_pictures", work.error or f"{maker.name} is here", ready, {})
             if not ready:
-                yield Delta(said := f"I could not set up pictures{sir}. {work.error}".rstrip())
+                yield Delta(said := f"I could not fetch {maker.name}{sir}. {work.error}".rstrip())
                 yield Completed(said)
                 return
         freed = False
@@ -2101,11 +2181,12 @@ class AssistantRuntime:
             await self._clear_gpu()
 
         async def ask(prompt: str, form: dict[str, Any]) -> str:
-            return await self.fill(model, prompt, form, 700)
+            return await self.fill(model, prompt, form, 900)
 
         painting = paintings.make(
-            kind,
+            how,
             text,
+            kind=kind,
             studio=studio,
             ask=ask,
             room=room,
@@ -2297,9 +2378,10 @@ class AssistantRuntime:
             return False, str(verdict.get("next") or "")[:300]
         return True, ""
 
-    async def _screen_proves(self, asked: str, image: str, facts: str = "") -> tuple[bool, str]:
-        """Ask the vision model whether a fresh screenshot shows the owner's request done."""
-        if not await self.allows(VISION_MODEL):
+    async def _screen_proves(self, model: str, asked: str, image: str, facts: str = "") -> tuple[bool, str]:
+        """Ask a model that can see whether a fresh screenshot shows the owner's request done."""
+        eyes = await self._eyes(model)
+        if eyes is None:
             return True, ""
         ask: list[dict[str, Any]] = [
             {"role": "system", "content": SCREEN_JUDGE},
@@ -2311,7 +2393,7 @@ class AssistantRuntime:
         ]
         content: list[str] = []
         try:
-            async for part in self._chat(VISION_MODEL, ask, [], False, SCREEN_SCHEMA):
+            async for part in self._chat(eyes, ask, [], False, SCREEN_SCHEMA):
                 content.append((part.get("message") or {}).get("content") or "")
             verdict = json.loads("".join(content) or "{}")
         except (RuntimeError_, RuntimeUnavailable, json.JSONDecodeError) as e:
@@ -2405,9 +2487,7 @@ class AssistantRuntime:
     async def edit_code(self, model: str, path: str, text: str, start: int, end: int, ask: str) -> str:
         """New text for some lines of a file. Nothing is written: the editor shows it for the owner to take."""
         if is_auto(model):
-            installed = await self.installed_ids()
-            loaded = await self.loaded_on_gpu()
-            model = pick_model(ask, installed or self._allowed, code=True, loaded=loaded)
+            model = await self.model_for("code", loaded_first=True)
         if not await self.allows(model):
             raise ModelNotAllowed(f"model {model!r} is not installed locally")
         await self.prepare_model(model)
@@ -2637,6 +2717,37 @@ class AssistantRuntime:
             return {}
         return parse_tool_args("".join(said)) or {}
 
+    async def _without_pictures(self, model: str, messages: list[Message]) -> list[Message]:
+        """For a model that cannot see: another one that can says what the picture shows."""
+        if not any(m.get("images") for m in messages):
+            return messages
+        eyes = await self._eyes(model)
+        out: list[Message] = []
+        for message in messages:
+            if not (images := message.get("images")):
+                out.append(message)
+                continue
+            plain = {k: v for k, v in message.items() if k != "images"}
+            if (seen := message.get("seen")) is None and eyes is not None:
+                look = [{"role": "user", "content": DESCRIBE, "images": images}]
+                seen = message["seen"] = await self._said(eyes, look)
+            plain["content"] = (
+                f"{plain.get('content') or ''}\n\nWhat the picture shows:\n{seen or 'not known'}"
+            )
+            plain.pop("seen", None)
+            out.append(plain)
+        return out
+
+    async def _said(self, model: str, messages: list[Message]) -> str:
+        """A short answer in one piece. Empty when the model gave none."""
+        said: list[str] = []
+        try:
+            async for part in self._chat(model, messages, [], False, None, {"num_predict": 700}):
+                said.append((part.get("message") or {}).get("content") or "")
+        except (RuntimeError_, RuntimeUnavailable) as e:
+            log.info("%s said nothing: %s", model, e)
+        return "".join(said).strip()
+
     async def _chat(
         self,
         model: str,
@@ -2646,21 +2757,23 @@ class AssistantRuntime:
         schema: dict[str, Any] | None = None,
         options: dict[str, Any] | None = None,
     ) -> AsyncGenerator[dict[str, Any]]:
-        window = LOW_POWER_CONTEXT if self._low_power else CONTEXT_TOKENS
-        opts: dict[str, Any] = {"num_ctx": window, "temperature": 0.7}
-        if options:
-            opts.update(options)
+        tuned = await self.tuned(model)
+        facts = await self.facts_of(model)
+        if facts is not None and not facts.vision:
+            messages = await self._without_pictures(model, messages)
         body = {
             "model": model.removeprefix("ollama/"),
             "messages": messages,
-            "tools": tools,
-            "think": reasoning,
+            # A model without tools or thinking refuses the whole request when one is offered.
+            "tools": tools if tuned.tools else [],
             "stream": True,
             "keep_alive": "24h",
-            "options": opts,
+            "options": tuned.for_ollama(options),
         }
+        if tuned.thinking:
+            body["think"] = reasoning
         if schema is not None:
-            body |= {"format": schema, "options": {"num_ctx": window, "temperature": 0} | (options or {})}
+            body |= {"format": schema, "options": tuned.for_ollama({"temperature": 0} | (options or {}))}
         finished = False
         last_err: Exception | None = None
         name = model.removeprefix("ollama/")
@@ -2681,7 +2794,8 @@ class AssistantRuntime:
                             if response.status_code == 500 and attempt == 0:
                                 log.info("Ollama HTTP 500; retrying once without tools on a shorter prompt")
                                 body["tools"] = []
-                                body["think"] = False
+                                if "think" in body:
+                                    body["think"] = False
                                 msgs = list(messages)
                                 if len(msgs) > 8:
                                     body["messages"] = [msgs[0], *msgs[-6:]]

@@ -37,6 +37,12 @@ export function folderChoice(value: unknown): string {
   return value;
 }
 
+/** The name of a model or of a kind of work. The API knows which there are. */
+export function modelName(value: unknown): string {
+  if (typeof value !== "string" || !value.trim() || value.length > 200) throw new InvalidInput("model invalid");
+  return value.trim();
+}
+
 function record(value: unknown, name: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new InvalidInput(`${name} invalid`);
   return value as Record<string, unknown>;

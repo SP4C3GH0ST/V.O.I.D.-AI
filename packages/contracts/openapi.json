@@ -703,6 +703,46 @@
         "title": "Capability",
         "type": "object"
       },
+      "ChoiceOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ChoiceOut",
+        "type": "object"
+      },
+      "ChooseIn": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Model",
+            "type": "string"
+          },
+          "role": {
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "ChooseIn",
+        "type": "object"
+      },
       "CodeContext": {
         "additionalProperties": false,
         "description": "What is open in the editor while the owner writes in the chat.",
@@ -1200,6 +1240,55 @@
         ],
         "title": "EventType",
         "type": "string"
+      },
+      "FetchIn": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "FetchIn",
+        "type": "object"
+      },
+      "FetchOut": {
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "finished": {
+            "title": "Finished",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model",
+          "done",
+          "total",
+          "error",
+          "finished"
+        ],
+        "title": "FetchOut",
+        "type": "object"
       },
       "FileImportIn": {
         "additionalProperties": false,
@@ -2015,6 +2104,29 @@
         "title": "OverviewOut",
         "type": "object"
       },
+      "PcOut": {
+        "properties": {
+          "card": {
+            "title": "Card",
+            "type": "string"
+          },
+          "card_gb": {
+            "title": "Card Gb",
+            "type": "number"
+          },
+          "memory_gb": {
+            "title": "Memory Gb",
+            "type": "number"
+          }
+        },
+        "required": [
+          "card",
+          "card_gb",
+          "memory_gb"
+        ],
+        "title": "PcOut",
+        "type": "object"
+      },
       "PictureEngineOut": {
         "properties": {
           "installed": {
@@ -2061,8 +2173,22 @@
             "maxLength": 400,
             "title": "Folder",
             "type": "string"
+          },
+          "keep": {
+            "default": false,
+            "title": "Keep",
+            "type": "boolean"
+          },
+          "model": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
           }
         },
+        "required": [
+          "model"
+        ],
         "title": "PictureFolderIn",
         "type": "object"
       },
@@ -2072,8 +2198,32 @@
             "title": "About",
             "type": "string"
           },
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "card_gb": {
+            "title": "Card Gb",
+            "type": "number"
+          },
+          "fits": {
+            "title": "Fits",
+            "type": "boolean"
+          },
           "folder": {
             "title": "Folder",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "picture",
+              "video"
+            ],
+            "title": "Kind",
             "type": "string"
           },
           "licence": {
@@ -2096,6 +2246,10 @@
             "title": "Own",
             "type": "boolean"
           },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
           "size": {
             "title": "Size",
             "type": "integer"
@@ -2104,22 +2258,46 @@
             "title": "Slow",
             "type": "boolean"
           },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/PictureTargetOut"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "terms": {
+            "title": "Terms",
+            "type": "string"
+          },
           "to_fetch": {
             "title": "To Fetch",
             "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "boolean"
           }
         },
         "required": [
+          "id",
+          "kind",
           "name",
           "maker",
           "about",
           "licence",
           "licence_url",
+          "terms",
           "size",
           "to_fetch",
+          "ready",
+          "used",
+          "allowed",
+          "fits",
+          "card_gb",
           "folder",
           "own",
-          "slow"
+          "slow",
+          "targets"
         ],
         "title": "PictureModelOut",
         "type": "object"
@@ -2161,6 +2339,10 @@
             "title": "Finished",
             "type": "boolean"
           },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -2172,6 +2354,7 @@
         },
         "required": [
           "what",
+          "model",
           "done",
           "total",
           "error",
@@ -2185,23 +2368,16 @@
           "engine": {
             "$ref": "#/components/schemas/PictureEngineOut"
           },
-          "model": {
-            "$ref": "#/components/schemas/PictureModelOut"
-          },
-          "ready": {
-            "title": "Ready",
-            "type": "boolean"
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/PictureModelOut"
+            },
+            "title": "Models",
+            "type": "array"
           },
           "supported": {
             "title": "Supported",
             "type": "boolean"
-          },
-          "targets": {
-            "items": {
-              "$ref": "#/components/schemas/PictureTargetOut"
-            },
-            "title": "Targets",
-            "type": "array"
           },
           "work": {
             "anyOf": [
@@ -2215,11 +2391,9 @@
           }
         },
         "required": [
-          "ready",
           "supported",
           "engine",
-          "model",
-          "targets",
+          "models",
           "work"
         ],
         "title": "PicturesOut",
@@ -2954,6 +3128,42 @@
         "title": "RiskLevel",
         "type": "string"
       },
+      "RoleOut": {
+        "properties": {
+          "choice": {
+            "title": "Choice",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "now": {
+            "title": "Now",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/ChoiceOut"
+            },
+            "title": "Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "choice",
+          "now",
+          "options"
+        ],
+        "title": "RoleOut",
+        "type": "object"
+      },
       "Run": {
         "additionalProperties": false,
         "properties": {
@@ -3082,6 +3292,77 @@
         ],
         "title": "Sensitivity",
         "type": "string"
+      },
+      "ShelfOut": {
+        "properties": {
+          "about": {
+            "title": "About",
+            "type": "string"
+          },
+          "advised": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Advised",
+            "type": "array"
+          },
+          "fits": {
+            "enum": [
+              "card",
+              "shared",
+              "no"
+            ],
+            "title": "Fits",
+            "type": "string"
+          },
+          "gb": {
+            "title": "Gb",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "installed": {
+            "title": "Installed",
+            "type": "boolean"
+          },
+          "licence": {
+            "title": "Licence",
+            "type": "string"
+          },
+          "licence_url": {
+            "title": "Licence Url",
+            "type": "string"
+          },
+          "maker": {
+            "title": "Maker",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "page": {
+            "title": "Page",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "maker",
+          "about",
+          "gb",
+          "licence",
+          "licence_url",
+          "page",
+          "installed",
+          "fits",
+          "advised"
+        ],
+        "title": "ShelfOut",
+        "type": "object"
       },
       "SkillDefinition": {
         "additionalProperties": false,
@@ -3292,6 +3573,50 @@
           "conversation"
         ],
         "title": "SubmitOut",
+        "type": "object"
+      },
+      "SuiteOut": {
+        "properties": {
+          "pc": {
+            "$ref": "#/components/schemas/PcOut"
+          },
+          "reachable": {
+            "title": "Reachable",
+            "type": "boolean"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/RoleOut"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "shelf": {
+            "items": {
+              "$ref": "#/components/schemas/ShelfOut"
+            },
+            "title": "Shelf",
+            "type": "array"
+          },
+          "work": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FetchOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "pc",
+          "reachable",
+          "roles",
+          "shelf",
+          "work"
+        ],
+        "title": "SuiteOut",
         "type": "object"
       },
       "ToolDefinition": {
@@ -5669,6 +5994,44 @@
         "summary": "List Workspace Tree"
       }
     },
+    "/v1/files/video": {
+      "post": {
+        "operationId": "workspace_video_v1_files_video_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Workspace Video"
+      }
+    },
     "/v1/files/write": {
       "post": {
         "operationId": "write_workspace_file_v1_files_write_post",
@@ -6014,6 +6377,119 @@
           }
         },
         "summary": "List Models"
+      }
+    },
+    "/v1/models/cancel": {
+      "post": {
+        "operationId": "cancel_fetch_v1_models_cancel_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Cancel Fetch"
+      }
+    },
+    "/v1/models/choose": {
+      "post": {
+        "operationId": "choose_model_v1_models_choose_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChooseIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Choose Model"
+      }
+    },
+    "/v1/models/fetch": {
+      "post": {
+        "operationId": "fetch_model_v1_models_fetch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fetch Model"
+      }
+    },
+    "/v1/models/suite": {
+      "get": {
+        "description": "Which model does what on this PC, and which others are worth having.",
+        "operationId": "model_suite_v1_models_suite_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Model Suite"
       }
     },
     "/v1/models/warm": {

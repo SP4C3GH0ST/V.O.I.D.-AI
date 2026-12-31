@@ -69,7 +69,7 @@ class Learner:
         self._sm = sm
         self._runtime = runtime
         self._ops = ops
-        self._model = model
+        self.model = model
         self._path = data_dir / "learned.json"
         self._allowed = allowed
         self._busy = busy
@@ -135,14 +135,14 @@ class Learner:
         if not messages or len(self._day) >= MOST_A_DAY:
             await asyncio.to_thread(self._mark, at)
             return []
-        if self._model.removeprefix("ollama/") not in await self._runtime.loaded_on_gpu():
+        if self.model.removeprefix("ollama/") not in await self._runtime.loaded_on_gpu():
             return []
         async with self._sm() as s:
             items = await memory_repo.list_memories(s, principal_id=PRINCIPAL, limit=500)
         known = fitting(items, " ".join(messages), KNOWN_CHARS)
         raw = await self._unless_busy(
             self._runtime.fill(
-                self._model,
+                self.model,
                 learning.learn_prompt(talk, [m.content for m in known]),
                 learning.LESSON_FORM,
                 500,

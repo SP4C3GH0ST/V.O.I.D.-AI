@@ -5,6 +5,7 @@ import {
   Brain,
   Check,
   ChevronRight,
+  Clapperboard,
   CodeXml,
   Cpu,
   Download,
@@ -15,6 +16,7 @@ import {
   Image,
   Keyboard,
   LoaderCircle,
+  type LucideIcon,
   MousePointerClick,
   Newspaper,
   PanelsTopLeft,
@@ -26,7 +28,6 @@ import {
   Table2,
   TriangleAlert,
   Wrench,
-  type LucideIcon,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ChatMessage, ToolStep, TrailItem } from "../chat";
@@ -69,6 +70,7 @@ const ICONS: Record<string, LucideIcon> = {
   create_pdf: FileText,
   write_part: PenLine,
   make_picture: Image,
+  make_video: Clapperboard,
   create_note: FileText,
   create_spreadsheet: Table2,
   create_folder: FolderOpen,

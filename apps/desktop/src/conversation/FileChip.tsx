@@ -5,6 +5,7 @@ import {
   FileImage,
   FileSpreadsheet,
   FileText,
+  FileVideo,
   FolderOpen,
   Presentation,
   type LucideIcon,
@@ -20,6 +21,7 @@ const KINDS: readonly [RegExp, LucideIcon, string][] = [
   [/\.pdf$/i, FileText, "PDF"],
   [/\.html?$/i, AppWindow, "Artifact"],
   [/\.(png|jpe?g|webp|gif|svg)$/i, FileImage, "Picture"],
+  [/\.(mp4|webm)$/i, FileVideo, "Video"],
   [/\.(txt|md)$/i, FileText, "Note"],
 ];
 const SOURCE = /\.(html?|css|m?jsx?|tsx?|py|json|svg|md|txt|csv|xml|ya?ml|toml|sh|ps1|sql|java|c|cpp|cs|go|rs|php|rb)$/i;

@@ -23,6 +23,7 @@ from void.runtime.prompting import STYLE
 FIXTURE_PREFIX = "[FIXTURE] "
 SHOW_STEPS = "show the steps"
 SHOW_PICTURE = "show a picture"
+SHOW_VIDEO = "show a video"
 _SOURCES = [
     {"title": f"Made-up source {n}", "url": f"https://{host}.example/page"}
     for n, host in enumerate(("panels", "energy", "grid", "roof", "sun", "battery"), start=1)
@@ -65,6 +66,10 @@ class FixtureRuntime:
             async for chunk in self._picture():
                 yield chunk
             return
+        if (owner_text or text).lower().startswith(SHOW_VIDEO):
+            async for chunk in self._video():
+                yield chunk
+            return
         reply = f"{FIXTURE_PREFIX}echo: {text.split(STYLE)[0].rstrip()}"
         if code and code.path:
             reply += f"\n\nOpen in the editor: {code.path}"
@@ -93,6 +98,20 @@ class FixtureRuntime:
         reply = f"{FIXTURE_PREFIX}Here is **Green hill**, 960 by 640 pixels."
         yield Delta(reply)
         yield Completed(reply, usage={"fixture": True}, extra={"options": ["Another one", "Make it wider"]})
+
+    async def _video(self) -> AsyncIterator[Chunk]:
+        """A finished video. The test puts the file itself into the workspace."""
+        yield ToolStarted("v1", "make_video", "Filming with MiniMax H3", "Slow waves.mp4")
+        for step in range(1, 5):
+            yield Stage(f"Filming, step {step} of 4")
+            await asyncio.sleep(self._delay * 25)
+        path = "videos/Slow waves.mp4"
+        file = {"name": "Slow waves.mp4", "path": path, "location": path}
+        detail = {"file": file, "video": True, "output": "Waves roll onto a dark beach"}
+        yield ToolFinished("v1", "make_video", "Slow waves.mp4: 320 by 192 pixels, 2 seconds", True, detail)
+        reply = f"{FIXTURE_PREFIX}Here is **Slow waves**, 2 seconds with sound, 320 by 192 pixels."
+        yield Delta(reply)
+        yield Completed(reply, usage={"fixture": True}, extra={"options": ["Another one", "Make it slower"]})
 
     async def _steps(self) -> AsyncIterator[Chunk]:
         """A made-up piece of work with everything a reply can show: stages, reasoning, tools, sources, a question."""

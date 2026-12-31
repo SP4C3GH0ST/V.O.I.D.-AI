@@ -185,7 +185,9 @@ Not a numbered build-spec phase.
 | Learning by itself | Local model, local database. Kept only when the owner's own words carry it; secrets, health and similar private things are left out; at most 20 a day; shown as "learned"; can be turned off. What guests say is never learned | `tests/test_learning.py`, `tests/integration/test_learner.py` |
 | Picture engine | Fetched only after a yes, from a fixed address, used only when size and SHA-256 are the pinned ones. Runs as a separate program on 127.0.0.1 with a key of its own, only while a picture is made, and ends with V.O.I.D. The archive is checked for paths that lead outside | `tests/test_pictures.py` |
 | Picture model | Same check. When it is moved to another drive, an original goes only after its copy was checked | `test_a_bad_copy_never_costs_the_original` |
-| What is not painted | Sexual pictures, minors in any such context, and lifelike pictures of real people. The chat model judges, and a word list counts without it | `test_what_is_not_painted` |
+| Models by others | Any open model can be fetched, but only after the owner asked for it by name. Names are checked, Ollama checks what it fetches, and a model file is data: V.O.I.D. never runs code that came with one. A model decides nothing about permissions: approvals and the tool list are the program's | `tests/test_models.py` |
+| Videos | Same engine, same checks, same rules as pictures. Each file says that AI made it, and with which model. Only V.O.I.D.'s own pictures can be made to move | `tests/test_pictures.py` |
+| What is not painted or filmed | Sexual pictures, minors in any such context, and lifelike pictures of real people. The chat model judges, and a word list counts without it | `test_what_is_not_painted` |
 
 ---
 
@@ -205,7 +207,7 @@ Not a numbered build-spec phase.
 | Owner-chat `run_python` / `run_shell` run with the user's rights | High | Owner chat only; specialists refused; secrets stripped from the child environment; timeout and output cap. A crafted screen or page can still steer the model |
 | Pillow 13.0.0 CVE-2026-137940 | Moderate | VOID does not call ImageMath. Upgrade to 13.1.0 when it is published (scheduled 2 Jan 2027) |
 | The picture engine is a program by others | Medium | Pinned version and checksum. It runs with the owner's rights, so a new version is looked at before the pin is changed |
-| Krea 2 is not under an open-source licence | Legal | Fetched by each owner from its source, never shipped. Read its conditions before selling V.O.I.D. |
+| Some models are not under an open-source licence | Legal | V.O.I.D. ships none. Each owner fetches them from their source, and Settings shows each licence and its conditions: Krea 2 (business use only below 1 million US dollars of yearly revenue) and MiniMax H3 (not for use in the EU, the UK, South Korea and the USA, so not offered there). New owners are offered a picture model that is free for every use |
 | Local models mis-select tools | Medium | VOID creates workers deterministically; model spawn denied; toolbox allowlists |
 | AIRI default avatars and Live2D/Spine runtimes are not MIT | Legal | Do not ship; original procedural core only |
 | Deleting a chat removes VOID DB events, but an OpenClaw session file under `%LOCALAPPDATA%\VOID\openclaw\state` may remain | Medium (privacy, local only) | Documented; remove when session lifecycle is tightened |

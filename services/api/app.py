@@ -6,12 +6,13 @@ import asyncio
 import base64
 import hmac
 import io
+import json
 import logging
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -81,10 +82,15 @@ from void.domain.models import (
     ToolTestReport,
     utcnow,
 )
+from void.models import suite
+from void.models.choice import load_choices, save_choice
+from void.models.fetch import Fetcher, FetchError
+from void.models.pc import country
 from void.persistence import agent_repo, memory_repo, project_repo, repo, speech_repo, tool_repo
 from void.persistence.db import make_engine, make_sessionmaker
 from void.personal import habits
 from void.personal.profile import address, learn_address
+from void.pictures.catalog import PictureModel
 from void.pictures.library import LibraryError
 from void.pictures.studio import Studio
 from void.projects import ProjectPlanError, next_weekly_run, validate_dag
@@ -94,7 +100,7 @@ from void.runtime.base import AgentRuntime, RuntimeError_, RuntimeUnavailable
 from void.runtime.coding import CodeContext
 from void.runtime.fixture import FixtureRuntime
 from void.runtime.openclaw import OpenClawRuntime
-from void.runtime.ops import memory_category, memory_label
+from void.runtime.ops import ChatOps, memory_category, memory_label
 from void.runtime.router import ModelRouter, ModelSpec
 from void.runtime.supervisor import GatewaySupervisor
 from void.security.paths import PathPolicyError, resolve_in_workspace
@@ -106,6 +112,8 @@ log = logging.getLogger("void.api")
 
 API_VERSION = "0.1.0"
 MIN_TOKEN_CHARS = 32
+MAX_VIDEO_BYTES = 120_000_000
+WARM_ORDER = "warm-model.json"
 NEWS_FRESH = timedelta(hours=12)
 OWNER = Principal(id="owner", device_id="desktop", is_owner=True)
 LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1", "[::1]"]
@@ -478,29 +486,42 @@ class PictureEngineOut(BaseModel):
     installed: bool
 
 
-class PictureModelOut(BaseModel):
-    name: str
-    maker: str
-    about: str
-    licence: str
-    licence_url: str
-    size: int
-    to_fetch: int
-    """Bytes still missing on this PC."""
-    folder: str
-    own: bool
-    """It lies in V.O.I.D.'s own folder, not in another program's."""
-    slow: bool
-
-
 class PictureTargetOut(BaseModel):
     path: str
     free: int
     slow: bool
 
 
+class PictureModelOut(BaseModel):
+    id: str
+    kind: Literal["picture", "video"]
+    name: str
+    maker: str
+    about: str
+    licence: str
+    licence_url: str
+    terms: str
+    """What the licence asks. Empty when every use is free."""
+    size: int
+    to_fetch: int
+    """Bytes still missing on this PC."""
+    ready: bool
+    used: bool
+    """This one makes the pictures, or the videos."""
+    allowed: bool
+    """The licence covers the country this PC is set to."""
+    fits: bool
+    card_gb: float
+    folder: str
+    own: bool
+    """It lies in V.O.I.D.'s own folder, not in another program's."""
+    slow: bool
+    targets: list[PictureTargetOut]
+
+
 class PictureWorkOut(BaseModel):
     what: str
+    model: str
     done: int
     total: int
     error: str
@@ -508,17 +529,82 @@ class PictureWorkOut(BaseModel):
 
 
 class PicturesOut(BaseModel):
-    ready: bool
     supported: bool
     engine: PictureEngineOut
-    model: PictureModelOut
-    targets: list[PictureTargetOut]
+    models: list[PictureModelOut]
     work: PictureWorkOut | None
 
 
 class PictureFolderIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    model: str = Field(min_length=1, max_length=60)
     folder: str = Field(default="", max_length=400)
+    keep: bool = False
+    """Only a second copy, on a faster drive."""
+
+
+class PcOut(BaseModel):
+    card: str
+    card_gb: float
+    memory_gb: float
+
+
+class ChoiceOut(BaseModel):
+    id: str
+    name: str
+
+
+class RoleOut(BaseModel):
+    id: str
+    label: str
+    choice: str
+    """The owner's pick. Empty: V.O.I.D. picks."""
+    now: str
+    """Who does it at the moment. Empty when no model here can."""
+    options: list[ChoiceOut]
+
+
+class ShelfOut(BaseModel):
+    id: str
+    name: str
+    maker: str
+    about: str
+    gb: float
+    licence: str
+    licence_url: str
+    page: str
+    installed: bool
+    fits: Literal["card", "shared", "no"]
+    advised: list[str]
+    """What V.O.I.D. would take it for on this PC."""
+
+
+class FetchOut(BaseModel):
+    model: str
+    done: int
+    total: int
+    error: str
+    finished: bool
+
+
+class SuiteOut(BaseModel):
+    pc: PcOut
+    reachable: bool
+    """Ollama answers."""
+    roles: list[RoleOut]
+    shelf: list[ShelfOut]
+    work: FetchOut | None
+
+
+class ChooseIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: str = Field(min_length=1, max_length=20)
+    model: str = Field(default="", max_length=160)
+
+
+class FetchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str = Field(min_length=1, max_length=200)
 
 
 class ImageOut(BaseModel):
@@ -582,6 +668,12 @@ class AppState:
     companion: Companion
     dialogue: Dialogue
     pictures: Studio
+    fetcher: Fetcher
+    ops: ChatOps | None = None
+    learner: Learner | None = None
+    usual_model: str = ""
+    """The configured talking model, taken again when the owner's pick is gone."""
+    usual_light: str = ""
     runtime_error: str | None = None
     warm_tasks: set[asyncio.Task[None]] = field(default_factory=set)
     warming_models: set[str] = field(default_factory=set)
@@ -700,14 +792,23 @@ def create_app(
             voice=voice,
             dialogue=Dialogue(sm, writer, projects),
             pictures=pictures,
+            fetcher=Fetcher(settings.ollama_base_url, lambda: fetched()),
+            usual_model=settings.default_model,
+            usual_light=settings.low_power_model,
         )
+
+        def fetched() -> None:
+            if isinstance(rt, AssistantRuntime):
+                rt.look_again()
+            task = asyncio.create_task(_settle_models(state), name="settle-models")
+            state.warm_tasks.add(task)
+            task.add_done_callback(state.warm_tasks.discard)
+
         state.voice.attach_loop()
         voice.on_interrupt = state.runs.cancel_spoken
         state.dialogue.notices = state.companion
         learner: Learner | None = None
         if isinstance(rt, AssistantRuntime):
-            from void.runtime.ops import ChatOps
-
             loop = asyncio.get_running_loop()
 
             def emit_memory(payload: dict[str, Any]) -> None:
@@ -776,7 +877,9 @@ def create_app(
                     await mem_s.commit()
             except Exception:
                 log.exception("personal profile setup failed")
+            state.ops, state.learner = ops, learner
         state.runs.talk = state.dialogue
+        await _settle_models(state)
         settings.workspace_dir.mkdir(parents=True, exist_ok=True)
         app.state.void = state
         warming: asyncio.Task[None] | None = None
@@ -829,6 +932,7 @@ def create_app(
             await state.agents.shutdown()
             await state.runs.shutdown()
             await state.voice.shutdown()
+            await state.fetcher.cancel()
             await pictures.shutdown()
             await rt.aclose()
             if supervisor is not None:
@@ -944,12 +1048,45 @@ async def _task_news(st: AppState, principal_id: str) -> str | None:
 
 
 async def _usable_models(st: AppState) -> set[str]:
-    """Configured local models plus every model Ollama actually has installed."""
-    usable = {m for m in st.settings.allowed_local_models if m.startswith("ollama/")}
+    """Every model Ollama has here. The configured ones while Ollama cannot be asked."""
     rt = st.runtime
-    if isinstance(rt, AssistantRuntime):
-        usable |= {m for m in await rt.installed_ids() if m.startswith("ollama/")}
-    return usable or set(st.settings.allowed_local_models)
+    here = await rt.installed_ids() if isinstance(rt, AssistantRuntime) else set()
+    return here or set(st.settings.allowed_local_models)
+
+
+async def _settle_models(st: AppState) -> None:
+    """Who talks on this PC: the owner's pick, the usual model, or the best one that is here. Also for busy times."""
+    rt = st.runtime
+    if not isinstance(rt, AssistantRuntime):
+        return
+    here = await rt.installed_ids()
+    picked = await asyncio.to_thread(load_choices)
+
+    async def settled(role: str, usual: str) -> str:
+        mine = f"ollama/{picked.get(role, '')}"
+        if mine in here:
+            return mine
+        return usual if usual in here or not here else await rt.model_for(role)
+
+    st.settings.default_model = chat = await settled("chat", st.usual_model or st.settings.default_model)
+    st.settings.low_power_model = await settled("light", st.usual_light or st.settings.low_power_model)
+    st.agents.default_model = st.projects.default_model = chat
+    if st.ops is not None:
+        st.ops.default_model = chat
+    if st.learner is not None:
+        st.learner.model = chat
+    if chat in here:
+        order = json.dumps(await rt.load_order(chat))
+        await asyncio.to_thread(_keep_warm_order, st.settings.data_dir / WARM_ORDER, order)
+
+
+def _keep_warm_order(path: Path, order: str) -> None:
+    """The start script loads the model with this while the database still comes up."""
+    try:
+        if not path.is_file() or path.read_text(encoding="utf-8") != order:
+            path.write_text(order, encoding="utf-8")
+    except OSError as e:
+        log.info("the start script loads the usual model: %s", type(e).__name__)
 
 
 def _state(request: Request) -> AppState:
@@ -1750,6 +1887,21 @@ def _routes(app: FastAPI) -> None:
         if path.suffix.lower() != ".png":
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "only VOID's PNG images can be shown")
         return ImageOut(data_url=await asyncio.to_thread(_preview_image, path))
+
+    @app.post("/v1/files/video", response_model=ImageOut)
+    async def workspace_video(
+        request: Request, body: FileIn, _: Annotated[Principal, Depends(authorize(Action.TOOL_READ))]
+    ) -> ImageOut:
+        path = _workspace_file(_state(request), body.path)
+        if path.suffix.lower() != ".mp4":
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "only VOID's MP4 videos can be shown")
+        if path.stat().st_size > MAX_VIDEO_BYTES:
+            raise HTTPException(
+                status.HTTP_413_CONTENT_TOO_LARGE,
+                "this video is too large for the chat; open it in its own app",
+            )
+        held = base64.b64encode(await asyncio.to_thread(path.read_bytes)).decode()
+        return ImageOut(data_url=f"data:video/mp4;base64,{held}")
 
     @app.get("/v1/access/apps")
     async def list_access_apps(
@@ -3384,6 +3536,12 @@ def _routes(app: FastAPI) -> None:
         await _audit(st, p.id, Action.SETTINGS_WRITE, "pictures", PolicyDecisionKind.ALLOW, "ok", what)
         return await asyncio.to_thread(st.pictures.status)
 
+    def _picture_model(studio: Studio, name: str) -> PictureModel:
+        model = studio.model(name)
+        if model is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "there is no such model")
+        return model
+
     @app.post("/v1/pictures/setup", response_model=PicturesOut)
     async def pictures_setup(
         request: Request,
@@ -3391,12 +3549,15 @@ def _routes(app: FastAPI) -> None:
         p: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))],
     ) -> dict[str, Any]:
         studio = _state(request).pictures
+        model = _picture_model(studio, body.model)
         to = Path(body.folder) if body.folder else None
-        if to is not None and str(to) not in {
-            t["path"] for t in (await asyncio.to_thread(studio.status))["targets"]
-        }:
+        if country() in model.barred:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "the licence of this model leaves this country out"
+            )
+        if to is not None and to not in await asyncio.to_thread(studio.places_for, model):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "that folder cannot take the model")
-        return await _picture_work(request, p, "fetching what pictures need", lambda: studio.set_up(to))
+        return await _picture_work(request, p, f"fetching {model.name}", lambda: studio.set_up(model, to))
 
     @app.post("/v1/pictures/move", response_model=PicturesOut)
     async def pictures_move(
@@ -3407,7 +3568,9 @@ def _routes(app: FastAPI) -> None:
         if not body.folder:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "say which folder")
         studio, to = _state(request).pictures, Path(body.folder)
-        return await _picture_work(request, p, "moving the picture model", lambda: studio.move(to))
+        model = _picture_model(studio, body.model)
+        what = f"{'copying' if body.keep else 'moving'} {model.name}"
+        return await _picture_work(request, p, what, lambda: studio.move(model, to, keep=body.keep))
 
     @app.post("/v1/pictures/cancel", response_model=PicturesOut)
     async def pictures_cancel(
@@ -3416,6 +3579,61 @@ def _routes(app: FastAPI) -> None:
         studio = _state(request).pictures
         await studio.cancel()
         return await asyncio.to_thread(studio.status)
+
+    async def _suite(st: AppState) -> SuiteOut:
+        rt = st.runtime
+        facts = await rt.know_all() if isinstance(rt, AssistantRuntime) else {}
+        reachable = (await rt.health()).status != "down"
+        studio = await asyncio.to_thread(st.pictures.status)
+        made = await asyncio.to_thread(suite.overview, facts if reachable else {}, studio["models"])
+        work = asdict(st.fetcher.work) if st.fetcher.work else None
+        return SuiteOut.model_validate({**made, "reachable": reachable, "work": work})
+
+    @app.get("/v1/models/suite", response_model=SuiteOut)
+    async def model_suite(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
+    ) -> SuiteOut:
+        """Which model does what on this PC, and which others are worth having."""
+        return await _suite(_state(request))
+
+    @app.post("/v1/models/choose", response_model=SuiteOut)
+    async def choose_model(
+        request: Request,
+        body: ChooseIn,
+        p: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))],
+    ) -> SuiteOut:
+        st = _state(request)
+        role = next((r for r in (await _suite(st)).roles if r.id == body.role), None)
+        if role is None or (body.model and body.model not in {o.id for o in role.options}):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "that model cannot do this here")
+        await asyncio.to_thread(save_choice, body.role, body.model)
+        await _settle_models(st)
+        what = f"{body.role}: {body.model or 'left to V.O.I.D.'}"
+        await _audit(st, p.id, Action.SETTINGS_WRITE, "models", PolicyDecisionKind.ALLOW, "ok", what)
+        return await _suite(st)
+
+    @app.post("/v1/models/fetch", response_model=SuiteOut)
+    async def fetch_model(
+        request: Request,
+        body: FetchIn,
+        p: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))],
+    ) -> SuiteOut:
+        st = _state(request)
+        try:
+            work = st.fetcher.start(body.model)
+        except FetchError as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        what = f"fetching {work.model}"
+        await _audit(st, p.id, Action.SETTINGS_WRITE, "models", PolicyDecisionKind.ALLOW, "ok", what)
+        return await _suite(st)
+
+    @app.post("/v1/models/cancel", response_model=SuiteOut)
+    async def cancel_fetch(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))]
+    ) -> SuiteOut:
+        st = _state(request)
+        await st.fetcher.cancel()
+        return await _suite(st)
 
     @app.get("/v1/models", response_model=ModelCatalogOut)
     async def list_models(
@@ -3614,6 +3832,8 @@ async def _ollama_recover(st: AppState, rt: AssistantRuntime) -> None:
             if was_down:
                 log.info("Ollama is back — reloading the default model")
                 was_down = False
+                rt.look_again()
+                await _settle_models(st)
                 model = st.settings.default_model
                 if model not in st.warming_models and model not in st.ready_models:
                     st.warming_models.add(model)

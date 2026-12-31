@@ -40,6 +40,7 @@ import {
   voiceName,
   loopbackUrl,
   messageText,
+  modelName,
   nodeId,
   noticeId,
   paneWidth,
@@ -324,6 +325,7 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.fileReveal, (file) => client.request("POST", "/v1/files/reveal", { path: workspacePath(file) }));
   handle(CHANNELS.filePreview, (file) => client.request("POST", "/v1/files/preview", { path: workspacePath(file) }));
   handle(CHANNELS.fileImage, (file) => client.request("POST", "/v1/files/image", { path: workspacePath(file) }));
+  handle(CHANNELS.fileVideo, (file) => client.request("POST", "/v1/files/video", { path: workspacePath(file) }));
   handle(CHANNELS.fileTree, () => client.request("GET", "/v1/files/tree"));
   handle(CHANNELS.fileWrite, (file, text) =>
     client.request("POST", "/v1/files/write", { path: workspacePath(file), text: workspaceText(text) }),
@@ -340,9 +342,19 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.personalModelsSave, (folders) => client.request("PUT", "/v1/personal/models", folders));
   handle(CHANNELS.personalModelsSearch, () => client.request("POST", "/v1/personal/models/search"));
   handle(CHANNELS.picturesGet, () => client.request("GET", "/v1/pictures"));
-  handle(CHANNELS.picturesSetUp, (folder) => client.request("POST", "/v1/pictures/setup", { folder: folderChoice(folder) }));
-  handle(CHANNELS.picturesMove, (folder) => client.request("POST", "/v1/pictures/move", { folder: folderChoice(folder) }));
+  handle(CHANNELS.picturesSetUp, (model, folder) =>
+    client.request("POST", "/v1/pictures/setup", { model: modelName(model), folder: folderChoice(folder) }),
+  );
+  handle(CHANNELS.picturesMove, (model, folder, keep) =>
+    client.request("POST", "/v1/pictures/move", { model: modelName(model), folder: folderChoice(folder), keep: keep === true }),
+  );
   handle(CHANNELS.picturesCancel, () => client.request("POST", "/v1/pictures/cancel"));
+  handle(CHANNELS.modelSuite, () => client.request("GET", "/v1/models/suite"));
+  handle(CHANNELS.modelChoose, (role, model) =>
+    client.request("POST", "/v1/models/choose", { role: modelName(role), model: model === "" ? "" : modelName(model) }),
+  );
+  handle(CHANNELS.modelFetch, (model) => client.request("POST", "/v1/models/fetch", { model: modelName(model) }));
+  handle(CHANNELS.modelCancel, () => client.request("POST", "/v1/models/cancel"));
   handle(CHANNELS.filePick, async () => {
     const options = {
       title: "Open file",

@@ -181,7 +181,7 @@ function Answers({ message: m, onAnswer }: { message: ChatMessage; onAnswer: (te
 
 function Files({ steps }: { steps: readonly ToolStep[] | undefined }) {
   const files = new Map<string, NonNullable<ToolStep["file"]>>();
-  for (const s of steps ?? []) if (s.file && !s.image && s.state === "ok") files.set(s.file.path, s.file);
+  for (const s of steps ?? []) if (s.file && !s.image && !s.video && s.state === "ok") files.set(s.file.path, s.file);
   if (files.size === 0) return null;
   return (
     <div className="file-chips">
@@ -215,9 +215,50 @@ function Sources({ steps }: { steps: readonly ToolStep[] | undefined }) {
   );
 }
 
+/** A file that came as text, as something a player can jump about in. */
+function objectUrl(dataUrl: string): string {
+  const comma = dataUrl.indexOf(",");
+  const bytes = Uint8Array.from(atob(dataUrl.slice(comma + 1)), (c) => c.charCodeAt(0));
+  return URL.createObjectURL(new Blob([bytes], { type: /^data:([^;]+)/.exec(dataUrl)?.[1] ?? "video/mp4" }));
+}
+
 function Pictures({ steps }: { steps: readonly ToolStep[] | undefined }) {
-  const shots = (steps ?? []).filter((s) => s.file && s.image);
-  return shots.map((s) => <Shot key={s.id} step={s} />);
+  const shots = (steps ?? []).filter((s) => s.file && (s.image || s.video));
+  return shots.map((s) => (s.video ? <Film key={s.id} step={s} /> : <Shot key={s.id} step={s} />));
+}
+
+/** A video with its own player. It starts only when the owner presses play, because it has sound. */
+function Film({ step }: { step: ToolStep }) {
+  const path = step.file?.path ?? "";
+  const [src, setSrc] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    let made: string | null = null;
+    void window.void.workspaceVideo(path).then((r) => {
+      if (!current) return;
+      if (!r.ok) {
+        setError(r.error);
+        return;
+      }
+      made = objectUrl(r.value.data_url);
+      setSrc(made);
+    });
+    return () => {
+      current = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [path]);
+  const name = step.file?.name ?? "Video";
+  return (
+    <figure className="shot made film">
+      {src && <video src={src} controls loop playsInline preload="auto" aria-label={step.output || name} />}
+      {error && <p className="muted">Video unavailable: {error}</p>}
+      <figcaption>
+        <FileChip path={path} name={name} location={step.file?.location ?? path} />
+      </figcaption>
+    </figure>
+  );
 }
 
 function Shot({ step }: { step: ToolStep }) {

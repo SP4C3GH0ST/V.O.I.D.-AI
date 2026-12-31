@@ -48,6 +48,8 @@ async def _run(
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/ps":
             return httpx.Response(200, json={"models": [{"name": "qwen3:8b"}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(404)
         body = json.loads(request.content)
         if "say" in str(body.get("format")):  # "remember that ..."
             return _reply(json.dumps(form or {}))

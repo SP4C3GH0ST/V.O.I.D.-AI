@@ -31,6 +31,7 @@ PICTURES = {
     ".ico": "x-icon",
     ".avif": "avif",
 }
+FILMS = {".mp4": "mp4", ".webm": "webm"}
 _MOST = 400_000
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 _WD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -120,6 +121,8 @@ def render(path: Path) -> str:
     path.stat()
     if suffix in PICTURES:
         make = _picture
+    elif suffix in FILMS:
+        make = _film
     try:
         if make:
             return make(path)
@@ -692,6 +695,14 @@ def _pdf(path: Path) -> str:
 def _picture(path: Path) -> str:
     return _page(
         f'<div class="shot"><img alt="{_esc(path.name)}" src="{_data(path.read_bytes(), "image/" + PICTURES[path.suffix.lower()])}"></div>',
+        path.name,
+    )
+
+
+def _film(path: Path) -> str:
+    return _page(
+        f'<div class="shot"><video controls loop aria-label="{_esc(path.name)}" style="max-width:100%;max-height:96vh" '
+        f'src="{_data(path.read_bytes(), "video/" + FILMS[path.suffix.lower()])}"></video></div>',
         path.name,
     )
 

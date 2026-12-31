@@ -5,6 +5,7 @@ import type { ShellInfo } from "../../electron/bridge";
 import { latestFrames, onFrames, type FrameSnapshot } from "../core/frames";
 import { PALETTE_LABELS, PALETTES, usePrefersReducedMotion, type Appearance } from "../settings";
 import type { VoidState } from "../useVoid";
+import { ModelSuite } from "./ModelSuite";
 import { PictureSetup } from "./PictureSetup";
 import { Unavailable } from "./Unavailable";
 import { VoiceSetup } from "./VoiceSetup";
@@ -180,13 +181,18 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
         )}
       </section>
 
+      <section className="card" aria-labelledby="suite-h">
+        <h2 id="suite-h">AI models</h2>
+        <ModelSuite />
+      </section>
+
       <section className="card" aria-labelledby="pictures-h">
-        <h2 id="pictures-h">Pictures</h2>
+        <h2 id="pictures-h">Pictures and videos</h2>
         <PictureSetup />
       </section>
 
       <section className="card" aria-labelledby="models-h">
-        <h2 id="models-h">Models and privacy</h2>
+        <h2 id="models-h">Privacy</h2>
         {caps ? (
           <dl className="kv">
             <Row k="Runtime">
@@ -200,7 +206,10 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
         ) : (
           <p className="muted">Unavailable while the API is unreachable.</p>
         )}
-        <p className="hint">The list under the message box still lets you pick a model. Auto is the default: chat uses gemma4:12b, and webpages or code use gpt-oss:20b when it is installed, otherwise qwen3:14b. Spoken conversations stay on the chat model so they do not wait on a second load. Remote access is not on yet.</p>
+        <p className="hint">
+          The list under the message box picks a model for one chat. Auto takes the one set under AI models for what you ask. Spoken
+          conversations stay on the model for talking, so they do not wait for a second one to load. Remote access is not on yet.
+        </p>
       </section>
 
       <section className="card" aria-labelledby="companion-h">

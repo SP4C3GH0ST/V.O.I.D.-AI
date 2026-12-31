@@ -73,7 +73,7 @@ class AgentService:
         self._runtime = runtime
         self._max = max_concurrent
         self._router = router
-        self._default_model = default_model
+        self.default_model = default_model
         self._tasks: dict[UUID, asyncio.Task[None]] = {}
         self._finalizers: set[asyncio.Task[None]] = set()
 
@@ -145,7 +145,7 @@ class AgentService:
             if not tools:
                 raise AgentRunRejected("this agent has no tools that a specialist is allowed to use")
 
-        preferred = definition.model or self._default_model
+        preferred = definition.model or self.default_model
         try:
             decision = self._router.route(
                 RouteRequest(

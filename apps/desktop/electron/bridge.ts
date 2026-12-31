@@ -17,6 +17,7 @@ import type {
   Health,
   ImageOut,
   PicturesOut,
+  SuiteOut,
   ModelWarmOut,
   ReadyOut,
   ListenOut,
@@ -233,6 +234,7 @@ export interface VoidBridge {
   revealFile(path: string): Promise<BridgeResult<FileRevealOut>>;
   previewFile(path: string): Promise<BridgeResult<FilePreviewOut>>;
   workspaceImage(path: string): Promise<BridgeResult<ImageOut>>;
+  workspaceVideo(path: string): Promise<BridgeResult<ImageOut>>;
   listWorkspace(): Promise<BridgeResult<FileTreeOut>>;
   writeFile(path: string, text: string): Promise<BridgeResult<FilePreviewOut>>;
   makeFolder(path: string): Promise<BridgeResult<FileRevealOut>>;
@@ -249,13 +251,19 @@ export interface VoidBridge {
   personalModels(): Promise<BridgeResult<PersonalModelsOut>>;
   savePersonalModels(folders: Record<string, string>): Promise<BridgeResult<PersonalModelsOut>>;
   searchPersonalModels(): Promise<BridgeResult<PersonalModelsOut>>;
-  /** The picture model and its engine: what is there, what is missing, where it could live. */
+  /** The picture and video models and their engine: what is there, what is missing, where it could live. */
   pictures(): Promise<BridgeResult<PicturesOut>>;
   /** Fetch what is missing. An empty folder leaves the choice to V.O.I.D. */
-  setUpPictures(folder: string): Promise<BridgeResult<PicturesOut>>;
+  setUpPictures(model: string, folder: string): Promise<BridgeResult<PicturesOut>>;
   /** Bring the model into V.O.I.D.'s own folder. */
-  movePictures(folder: string): Promise<BridgeResult<PicturesOut>>;
+  movePictures(model: string, folder: string, keep: boolean): Promise<BridgeResult<PicturesOut>>;
   cancelPictures(): Promise<BridgeResult<PicturesOut>>;
+  /** Which language model does what on this PC, and which others are worth having. */
+  modelSuite(): Promise<BridgeResult<SuiteOut>>;
+  /** An empty model leaves this work to V.O.I.D. */
+  chooseModel(role: string, model: string): Promise<BridgeResult<SuiteOut>>;
+  fetchModel(model: string): Promise<BridgeResult<SuiteOut>>;
+  cancelFetch(): Promise<BridgeResult<SuiteOut>>;
   /** Load a local model into VRAM now (Deep cold start from USB otherwise takes minutes). */
   warmModel(model: string): Promise<BridgeResult<ModelWarmOut>>;
   /** Remember which model to warm on the next boot. */
@@ -458,6 +466,11 @@ export const CHANNELS = {
   picturesSetUp: "void:pictures:set-up",
   picturesMove: "void:pictures:move",
   picturesCancel: "void:pictures:cancel",
+  modelSuite: "void:models:suite",
+  modelChoose: "void:models:choose",
+  modelFetch: "void:models:fetch",
+  modelCancel: "void:models:cancel",
+  fileVideo: "void:files:video",
   modelsWarm: "void:models:warm",
   bootModel: "void:boot-model",
   ready: "void:ready",

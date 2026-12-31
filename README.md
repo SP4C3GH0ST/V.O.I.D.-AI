@@ -26,10 +26,11 @@ What each gate requires, and which tests passed, are partial or were not run: [`
 - **Talk or type.** Conversations with an open microphone. Say anything over a reply and it stops and listens. Teach it your voice and those of others in Settings, and strangers are left out.
 - **Do things.** Makes spreadsheets, documents and notes, takes screenshots, opens installed apps and sites, and can work in granted apps by looking at the screen. In your own chat it can also run code it writes, run a PowerShell command, and download a public HTTPS file, then look at the result. It must not claim success unless the screen or the tool result shows it. Specialist agents do not get those PC tools.
 - **Make finished work.** Reports, slides, Word files, workbooks, PDFs and web artifacts, researched, designed and shown beside the chat.
-- **Paint.** Pictures, logos and wallpapers from a description, made on this PC.
+- **Paint and film.** Pictures, logos, wallpapers and short videos with sound from a description, made on this PC.
+- **Use any open model.** V.O.I.D. brings none. It shows which ones suit your PC, fetches those you want, and tunes itself to each.
 - **Write code with you.** An editor with a folder tree, terminal and suggestions that you take or leave.
 - **Look things up.** Reads Wikipedia, news and web pages before answering factual questions, and shows its sources.
-- **Step aside.** While a game or editor needs the graphics card, the large model leaves it and `qwen3:8b` answers when spoken to.
+- **Step aside.** While a game or editor needs the graphics card, the large model leaves it and a small one answers when spoken to.
 - **Keep notifications private.** Says which app has a message. Who it is from and what it says is read only after a yes.
 - **Remember, delegate, continue.** It keeps lasting facts and preferences by itself, in a memory you can read and change; bounded specialist agents, and projects that carry on after a restart.
 
@@ -47,7 +48,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\setup.ps1   
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1     # start V.O.I.D.
 ```
 
-Requires Windows 11, Node 24.16+ or 26.1+, uv, Docker Desktop, an NVIDIA GPU, and Ollama with `gemma4:12b` (default), `qwen3:8b` (low power) and `qwen3:14b` (Deep).
+Requires Windows 11, Node 24.16+ or 26.1+, uv, Docker Desktop, an NVIDIA GPU, and Ollama. The installer looks at the PC and offers the models that suit it.
 
 ## Documentation
 

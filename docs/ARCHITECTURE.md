@@ -17,7 +17,7 @@ flowchart TD
   W --> R[AssistantRuntime: V.O.I.D.'s own tool loop]
   AG --> R
   API --> R
-  R --> OL[Ollama: gemma4:12b, qwen3:8b in low power, qwen3:14b for Deep]
+  R --> OL[Ollama: any open model, the best one here for each kind of work]
   R --> T[Toolbox: files, web, screen, browser, owner-chat code and shell]
   R -. optional, no tools .-> OC[OpenClaw gateway]
   C --> WIN[Windows: GPU counters, notification centre]
@@ -115,4 +115,16 @@ Echo removal alone failed in the owner's room: his microphone stands beside a lo
 
 ## Low power
 
-`GpuMeter` reads Windows' own counters per process, leaving out V.O.I.D. and Ollama. On a switch the models leave the GPU at once and `qwen3:8b` is read from the disk into ordinary memory without using the GPU. Measured: 4.7 s to the first word instead of 83 s. Speech recognition moves to `small.en` on the processor, about 1.3 s a sentence.
+`GpuMeter` reads Windows' own counters per process, leaving out V.O.I.D., its picture engine and Ollama. On a switch the models leave the GPU at once and the model for this work (`qwen3:8b` on a 16 GB card) is read from the disk into ordinary memory without using the GPU. Measured: 4.7 s to the first word instead of 83 s. Speech recognition moves to `small.en` on the processor, about 1.3 s a sentence.
+
+## Models
+
+`void/models` knows this PC (`pc.py`: card and its memory, ordinary memory, drives and whether they are slow) and each model (`facts.py`: what Ollama reports about it: size, longest conversation, tools, sight, thinking, its maker's settings). From both, `tune.py` decides how a model runs: the window, whether it needs the card for itself, and which of its own settings stay. Nothing in it depends on the name of a model, except V.O.I.D.'s own tone, which is set only for the models it was measured with.
+
+`shelf.py` lists open models worth having and, for each kind of work, the order in which they do it well. A model that is not listed is judged by what it says about itself. The order of choice is: what the owner picked, then the best installed one that this PC runs well. `python -m void.models` prints the advice for this PC; the installer and the doctor use it.
+
+## Pictures and videos
+
+`void/pictures` keeps a catalogue of models with fixed addresses, sizes and checksums, finds their parts on the drives (models share parts), and drives the engine: a separate program that is started for one order and ended after it. Before it starts, the chat model leaves the graphics card, and the engine is told how much of the card is really free, less 0.75 GB. Left to itself it takes what Windows needs too, and a picture of half a minute then took eight.
+
+The chat model turns the owner's words into a description of the picture or film. A change goes to a model that edits pictures when there is one. A film comes back as WebM and is turned into MP4 with even loudness (`reel.py`); the file is opened again before V.O.I.D. says that it is done.

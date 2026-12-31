@@ -116,7 +116,7 @@ class ChatOps:
         loop: asyncio.AbstractEventLoop | None = None,
     ) -> None:
         self._sm = sm
-        self._default_model = default_model
+        self.default_model = default_model
         self._projects = projects
         self._agents = agents
         self._emit_memory = emit_memory
@@ -566,7 +566,7 @@ class ChatOps:
                             principal_id=PRINCIPAL,
                             created_by=PRINCIPAL,
                             spec=spec,
-                            default_model=self._default_model,
+                            default_model=self.default_model,
                         )
                         names.append(f"{definition.name} (draft id={definition.id})")
                     await s.commit()

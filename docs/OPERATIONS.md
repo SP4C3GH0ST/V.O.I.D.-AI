@@ -116,13 +116,28 @@ Settings → **Gaming and notifications**.
 
 Ask for a report, a presentation, a Word file, a spreadsheet, a PDF or an artifact, about any subject or about the conversation ("make that a PPT"). It opens beside the chat; on the Tasks tab beside the tasks. The buttons above it copy, reload, show the folder, open the file in its own app, or fill the window. Files are in the workspace; a click on one in the mail box opens it too.
 
-## Pictures
+## AI models
+
+Settings → AI models shows what this PC can carry, which model does which work, and the open models worth having for it.
+
+- **V.O.I.D. brings no model.** It works with every open model that Ollama can load, from Ollama's library or from Hugging Face. Each model has a licence of its own, named beside it; that is between you and its maker.
+- **Who does what:** V.O.I.D. picks the best installed model for each kind of work on this PC. Choose another one per kind of work and it stays, also when that model is not on the list. Your choices are in `%LOCALAPPDATA%\VOID\personal\choices.json`, not in the program.
+- **A model that is not on the list:** type its name under "Any other open model", for example `qwen3:32b` or `hf.co/maker/model-GGUF:Q4_K_M`. V.O.I.D. reads from the model itself how long a conversation it was made for, whether it uses tools, sees pictures and thinks, and the settings its maker chose, and tunes itself to that. Older, smaller and larger models are treated the same way.
+- **"Runs partly in memory, so slower":** it is larger than the graphics card. Models of the kind that use only a part of themselves for each word still run well that way; others are slow. "Too large for this PC" means it would not fit into card and memory together.
+- **From a slow drive** a large model takes minutes to start. V.O.I.D. gives Ollama 20 minutes for it instead of 5, when it is V.O.I.D. that starts Ollama; set `OLLAMA_LOAD_TIMEOUT` yourself otherwise. Two programs that read from the same hard disk at once make both several times slower.
+- **Where models live:** Settings → Model folders. `OLLAMA_MODELS` for Ollama's, `image` and `video` beside it for the others. V.O.I.D. also finds models in ComfyUI's folders and in a folder `ollama-models` on the drives C to G; `VOID_MODEL_DRIVES` names other drives to look on (`DE`, empty for none).
+
+## Pictures and videos
 
 Ask in the chat or by voice: "draw a dragon over a neon city", "a logo for my shop called …", "a wallpaper with rain on glass". Then "another one", "make it wider", "make it darker", "as an oil painting". A wallpaper gets the shape of your screen. Pictures are saved in `images` in the workspace.
 
-- **Before the first one:** V.O.I.D. needs a small engine (24 MB) and the model (18.6 GB). It asks before it fetches them. If the model is already on the PC, for example in ComfyUI's folder, only the engine is fetched. Settings → Pictures shows what is there.
-- **Which drive:** keep the model on a fast drive. From a USB hard drive the first picture after a pause takes minutes to start.
-- **Moving the model:** Settings → Pictures → Move it. From then on V.O.I.D. no longer needs the program it came from, and that program no longer finds the files. On the same drive this takes a second; on another one each copy is checked before the original goes.
+"Make a video of waves on a rocky coast, 8 seconds" makes a short film with its own sound; "make it move" lets the last picture move. Videos are MP4 files in `videos`, up to 10 seconds long, and carry the note that AI made them.
+
+- **Before the first one:** V.O.I.D. needs a small engine (24 MB) and a model. It asks before it fetches them. If a model is already on the PC, for example in ComfyUI's folder, only the engine is fetched. Settings → Pictures and videos shows what is there, what each model is good at, and its licence.
+- **Which model:** the best one that is here, or the one you pick. For changing a picture and keeping the rest of it, FLUX.2 klein is used when it is installed; without it the picture is painted again from the changed description.
+- **Which drive:** keep the models on a fast drive. From a USB hard drive every picture takes minutes to start, because the model is read again each time. "Copy it to the fast drive" in Settings keeps a second copy there and uses that one.
+- **Moving a model:** Settings → Pictures and videos → Move it. From then on V.O.I.D. no longer needs the program it came from, and that program no longer finds the files. On the same drive this takes a second; on another one each copy is checked before the original goes.
+- **MiniMax H3** may not be used in the European Union, the United Kingdom, South Korea and the United States. V.O.I.D. does not offer it when Windows is set to one of these regions.
 - **While it paints** the chat model leaves the graphics card and comes back afterwards, so the next answer can take a few seconds longer.
 - **It did not work out:** the reply says why. More is in `%LOCALAPPDATA%\VOID\logs\pictures.log`.
 
