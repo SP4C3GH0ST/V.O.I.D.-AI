@@ -12,5 +12,5 @@
     "outDir": "dist-electron",
     "rootDir": "electron"
   },
-  "include": ["electron/main.ts", "electron/api.ts", "electron/validate.ts", "electron/bridge.ts"]
+  "include": ["electron/main.ts", "electron/api.ts", "electron/validate.ts", "electron/bridge.ts", "electron/code.ts", "electron/terminal.ts"]
 }
