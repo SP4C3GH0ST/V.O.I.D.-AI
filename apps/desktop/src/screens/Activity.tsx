@@ -71,7 +71,7 @@ export function Activity({ state }: { state: VoidState }) {
         if (HIDDEN.has(e.type)) return;
         setEvents((cur) => (cur.some((x) => x.seq === e.seq) ? cur : [e, ...cur].slice(0, MAX_ROWS)));
       }),
-    [state],
+    [state.subscribe],
   );
 
   return (

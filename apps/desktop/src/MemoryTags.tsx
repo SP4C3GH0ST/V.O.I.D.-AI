@@ -47,7 +47,7 @@ export function MemoryTags({ state }: { state: VoidState }) {
         setTags((prev) => prev.filter((t) => t.id !== id));
       }, HOLD_MS);
     });
-  }, [state]);
+  }, [state.subscribe]);
 
   if (tags.length === 0) return null;
 

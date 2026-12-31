@@ -1,36 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-type AccessApp = { name: string; granted: boolean; granted_at: number; missing?: boolean };
+type AccessApp = { name: string; granted: boolean; granted_at: number; missing?: boolean; group: string };
 type Policy = {
   require_grant: boolean;
   focus_only_when_asked: boolean;
   never_interrupt_fullscreen: boolean;
 };
 
-const CATEGORIES: { id: string; label: string; hint: string; match: RegExp }[] = [
-  {
-    id: "everyday",
-    label: "Everyday apps",
-    hint: "Notepad, Calculator, Photos, Settings, File Explorer, Terminal, and similar.",
-    match: /notepad|calculator|paint|photos|snipping|file explorer|windows explorer|settings|clock|sticky|wordpad|terminal|powershell|command prompt|task manager|control panel/i,
-  },
-  {
-    id: "lifestyle",
-    label: "Lifestyle apps",
-    hint: "ChatGPT, WhatsApp, Spotify, YouTube, Discord, Telegram, and similar.",
-    match: /chatgpt|whatsapp|spotify|youtube|discord|telegram|instagram|netflix|messenger|signal|slack|teams|tiktok|steam|audacity/i,
-  },
-  {
-    id: "browsers",
-    label: "Browsers",
-    hint: "Chrome, Edge, Firefox, and other installed browsers.",
-    match: /chrome|edge|firefox|brave|opera|vivaldi|chromium/i,
-  },
-];
+type Group = { id: string; label: string; hint: string };
 
 /** Owner control plane for which installed apps VOID may launch. Default deny. */
 export function Permissions() {
   const [apps, setApps] = useState<AccessApp[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
+  /** The kind of app shown below; empty shows every app. */
+  const [group, setGroup] = useState("");
+  const [sure, setSure] = useState(false);
   const [policy, setPolicy] = useState<Policy>({
     require_grant: true,
     focus_only_when_asked: true,
@@ -54,6 +39,7 @@ export function Permissions() {
     }
     setError(null);
     setApps(r.value.apps);
+    setGroups(r.value.groups);
     setPolicy(r.value.policy);
     setGrantedCount(r.value.granted_count);
     setInstalledCount(r.value.installed_count);
@@ -67,12 +53,21 @@ export function Permissions() {
   const visible = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return apps.filter((a) => {
+      if (group && a.group !== group) return false;
       if (filter === "granted" && !a.granted) return false;
       if (filter === "denied" && a.granted) return false;
-      if (!needle) return true;
-      return a.name.toLowerCase().includes(needle);
+      return !needle || a.name.toLowerCase().includes(needle);
     });
-  }, [apps, filter, q]);
+  }, [apps, group, filter, q]);
+  const shownGroup = groups.find((g) => g.id === group);
+  const sections = groups
+    .map((g) => ({ ...g, apps: visible.filter((a) => a.group === g.id) }))
+    .filter((g) => g.apps.length > 0);
+  const waiting = visible.filter((a) => !a.granted);
+  const allowed = visible.filter((a) => a.granted);
+
+  // The question "really?" belongs to what was shown when it was asked.
+  useEffect(() => setSure(false), [group, filter, q]);
 
   const grant = async (name: string) => {
     setBusy(name);
@@ -90,34 +85,23 @@ export function Permissions() {
     else void load();
   };
 
-  const grantCategory = async (category: (typeof CATEGORIES)[number]) => {
-    const matched = apps.filter((a) => category.match.test(a.name));
-    const names = matched.filter((a) => !a.granted).map((a) => a.name);
-    setFilter("all");
-    setQ("");
-    if (matched.length === 0) {
-      setNote(null);
-      setError(`No ${category.label.toLowerCase()} were found in the installed list.`);
-      return;
-    }
-    if (names.length === 0) {
-      setError(null);
-      setNote(`All ${matched.length} ${category.label.toLowerCase()} are already allowed. The list below is unchanged.`);
-      return;
-    }
-    setBusy("category");
+  /** Allow (or take back) every app that is shown now: a category, a search, or the whole list. */
+  const setAll = async (names: string[], allow: boolean) => {
+    if (!sure) return setSure(true);
+    setSure(false);
+    setBusy("all");
+    setNote(null);
+    let done = 0;
     for (const name of names) {
-      const r = await window.void.grantAccess(name, true);
+      const r = allow ? await window.void.grantAccess(name, true) : await window.void.revokeAccess(name);
       if (!r.ok) {
-        setBusy(null);
-        setError(r.error);
-        void load();
-        return;
+        setError(`${name}: ${r.error}`);
+        break;
       }
+      done += 1;
     }
     setBusy(null);
-    setError(null);
-    setNote(`Allowed ${names.length} ${category.label.toLowerCase()}.`);
+    setNote(`${allow ? "Allowed" : "Took back"} ${done} ${done === 1 ? "app" : "apps"}.`);
     void load();
   };
 
@@ -148,7 +132,6 @@ export function Permissions() {
           {error}
         </p>
       )}
-      {note && <p className="hint">{note}</p>}
 
       <section className="card" aria-labelledby="perm-policy-h">
         <h2 id="perm-policy-h">Security policy</h2>
@@ -182,28 +165,39 @@ export function Permissions() {
           {grantedCount} granted · {installedCount} installed on this PC. Speech and Listen use VOID&apos;s local system
           voice — not a separate tool. Grants are what VOID uses when chat or a task opens an app.
         </p>
-        <div className="perm-cats">
-          {CATEGORIES.map((c) => {
-            const matched = apps.filter((a) => c.match.test(a.name));
-            const waiting = matched.filter((a) => !a.granted).length;
+      </section>
+
+      <section className="card" aria-labelledby="perm-apps-h">
+        <h2 id="perm-apps-h">
+          {shownGroup?.label ?? "Installed apps"} <span className="badge">{visible.length}</span>
+        </h2>
+        <div className="db-tabs perm-cats" role="group" aria-label="App categories">
+          <button
+            type="button"
+            className={`db-tab ${group ? "" : "active"}`}
+            aria-pressed={!group}
+            onClick={() => setGroup("")}
+          >
+            All apps ({apps.length})
+          </button>
+          {groups.map((g) => {
+            const count = apps.filter((a) => a.group === g.id).length;
+            if (count === 0) return null;
             return (
               <button
-                key={c.id}
+                key={g.id}
                 type="button"
-                className="ghost small"
-                title={c.hint}
-                disabled={busy !== null || loading}
-                onClick={() => void grantCategory(c)}
+                className={`db-tab ${group === g.id ? "active" : ""}`}
+                aria-pressed={group === g.id}
+                title={g.hint}
+                onClick={() => setGroup(group === g.id ? "" : g.id)}
               >
-                Allow {c.label} ({waiting} waiting · {matched.length} found)
+                {g.label} ({count})
               </button>
             );
           })}
         </div>
-      </section>
-
-      <section className="card" aria-labelledby="perm-apps-h">
-        <h2 id="perm-apps-h">Installed apps</h2>
+        {shownGroup && <p className="hint perm-hint">{shownGroup.hint}</p>}
         <div className="perm-toolbar">
           <input
             type="search"
@@ -212,6 +206,31 @@ export function Permissions() {
             onChange={(e) => setQ(e.target.value)}
             aria-label="Search installed apps"
           />
+          {waiting.length > 0 && (
+            <button
+              type="button"
+              className={sure ? "danger small" : "primary small"}
+              disabled={busy !== null || loading}
+              onClick={() => void setAll(waiting.map((a) => a.name), true)}
+            >
+              {busy === "all" ? "Allowing…" : sure ? `Yes, allow these ${waiting.length}` : `Allow all (${waiting.length})`}
+            </button>
+          )}
+          {waiting.length === 0 && allowed.length > 0 && (
+            <button
+              type="button"
+              className="danger small"
+              disabled={busy !== null || loading}
+              onClick={() => void setAll(allowed.map((a) => a.name), false)}
+            >
+              {busy === "all" ? "Working…" : sure ? `Yes, take back ${allowed.length}` : `Revoke all (${allowed.length})`}
+            </button>
+          )}
+          {sure && (
+            <button type="button" className="ghost small" onClick={() => setSure(false)}>
+              Cancel
+            </button>
+          )}
           <div className="perm-filters" role="group" aria-label="Filter">
             <button type="button" className={filter === "all" ? "primary small" : "ghost small"} onClick={() => setFilter("all")}>
               All
@@ -236,46 +255,60 @@ export function Permissions() {
           </button>
         </div>
 
+        {note && (
+          <p className="hint perm-hint" role="status">
+            {note}
+          </p>
+        )}
         {loading ? (
           <p className="muted">Reading Start menu…</p>
         ) : visible.length === 0 ? (
           <p className="muted">No apps match.</p>
         ) : (
-          <ul className="perm-app-list">
-            {visible.map((a) => (
-              <li key={a.name} className={a.granted ? "granted" : ""}>
-                <div className="perm-app-meta">
-                  <strong>{a.name}</strong>
-                  <span className="muted">
-                    {a.granted
-                      ? `Granted${a.granted_at ? ` · ${new Date(a.granted_at * 1000).toLocaleString()}` : ""}`
-                      : a.missing
-                        ? "Granted earlier · app missing from Start menu"
-                        : "Not allowed"}
-                  </span>
-                </div>
-                {a.granted ? (
-                  <button
-                    type="button"
-                    className="ghost small"
-                    disabled={busy === a.name}
-                    onClick={() => void revoke(a.name)}
-                  >
-                    Revoke
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="primary small"
-                    disabled={busy === a.name}
-                    onClick={() => void grant(a.name)}
-                  >
-                    Grant
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
+          sections.map((g) => (
+            <div key={g.id} className="perm-group">
+              {!group && (
+                <h3>
+                  {g.label} <span className="badge">{g.apps.length}</span>
+                </h3>
+              )}
+              <ul className="perm-app-list">
+                {g.apps.map((a) => (
+                  <li key={a.name} className={a.granted ? "granted" : ""}>
+                    <div className="perm-app-meta">
+                      <strong>{a.name}</strong>
+                      <span className="muted">
+                        {a.granted
+                          ? `Granted${a.granted_at ? ` · ${new Date(a.granted_at * 1000).toLocaleString()}` : ""}`
+                          : a.missing
+                            ? "Granted earlier · app missing from Start menu"
+                            : "Not allowed"}
+                      </span>
+                    </div>
+                    {a.granted ? (
+                      <button
+                        type="button"
+                        className="ghost small"
+                        disabled={busy === a.name}
+                        onClick={() => void revoke(a.name)}
+                      >
+                        Revoke
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="primary small"
+                        disabled={busy === a.name}
+                        onClick={() => void grant(a.name)}
+                      >
+                        Grant
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))
         )}
       </section>
     </div>

@@ -139,6 +139,7 @@ def revoke_all() -> int:
 
 def list_installed_with_access() -> dict[str, Any]:
     """Start-menu apps plus whether each is granted. Used by the Permissions tab."""
+    from void.control import app_groups
     from void.control import apps as apps_mod
 
     installed = apps_mod.installed()
@@ -158,6 +159,7 @@ def list_installed_with_access() -> dict[str, Any]:
                 "name": name,
                 "granted": bool(isinstance(meta, dict) and meta.get("forever", True)),
                 "granted_at": float(meta.get("granted_at") or 0) if isinstance(meta, dict) else 0,
+                "group": app_groups.group_of(name, installed[name]),
             }
         )
     # Orphan grants (renamed / uninstalled apps) still show so they can be revoked.
@@ -172,11 +174,13 @@ def list_installed_with_access() -> dict[str, Any]:
                 "granted": bool(meta.get("forever", True)),
                 "granted_at": float(meta.get("granted_at") or 0),
                 "missing": True,
+                "group": app_groups.group_of(key),
             }
         )
     return {
         "policy": pol,
         "apps": rows,
+        "groups": app_groups.groups(),
         "granted_count": sum(1 for r in rows if r.get("granted")),
         "installed_count": len(names),
         "granted_names": sorted(granted_keys, key=str.casefold),

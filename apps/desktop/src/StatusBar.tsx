@@ -1,269 +1,96 @@
-import { useEffect, useState } from "react";
+import { Bell, Mail, MessagesSquare } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { inboxCleared, inboxItems, inboxRead, unreadCount } from "./unread";
+import { EMPTY_METER, lasted, readMeter } from "./meter";
+import { noticeSeen } from "./Notices";
+import { overview } from "./overview";
+import { panel } from "./panels";
+import { useStore } from "./store";
 import type { VoidState } from "./useVoid";
 
-interface TaskMeter {
-  model: string;
-  mode: string;
-  phase: string;
-  promptTokens: number | null;
-  completionTokens: number | null;
-  liveOut: number;
-  tools: number;
-  tool: string | null;
-  startedAt: number | null;
-}
+const LIVE = new Set(["queued", "running", "waiting_approval"]);
 
-const EMPTY: TaskMeter = {
-  model: "",
-  mode: "",
-  phase: "idle",
-  promptTokens: null,
-  completionTokens: null,
-  liveOut: 0,
-  tools: 0,
-  tool: null,
-  startedAt: null,
-};
-
-const NOTICE_KEY = "void.notice.revealed";
-const INBOX_KEY = "void.inbox.read.v1";
-
-function shortModel(model: string): string {
-  return model.replace(/^ollama\//, "") || "auto";
-}
-
-function savedMode(): string {
+function saved(key: string): string | null {
   try {
-    const mode = localStorage.getItem("void.mode.v1");
-    return mode === "quick" || mode === "deep" ? mode : "balanced";
+    return localStorage.getItem(key);
   } catch {
-    return "balanced";
+    return null;
   }
 }
 
 function savedModel(fallback: string): string {
-  try {
-    const picked = localStorage.getItem("void.model.v1");
-    return picked && picked !== "auto" ? picked : fallback;
-  } catch {
-    return fallback;
-  }
+  const picked = saved("void.model.v1");
+  return picked && picked !== "auto" ? picked : fallback;
 }
 
-function tokensOf(usage: unknown): { prompt: number | null; completion: number | null } {
-  if (!usage || typeof usage !== "object") return { prompt: null, completion: null };
-  const row = usage as Record<string, unknown>;
-  const prompt = Number(row.prompt_tokens ?? row.input_tokens);
-  const completion = Number(row.completion_tokens ?? row.output_tokens);
-  return {
-    prompt: Number.isFinite(prompt) ? prompt : null,
-    completion: Number.isFinite(completion) ? completion : null,
-  };
-}
-
-function elapsed(startedAt: number | null, now: number): string {
-  if (!startedAt) return "0s";
-  const sec = Math.max(0, Math.round((now - startedAt) / 1000));
-  if (sec < 60) return `${sec}s`;
-  return `${Math.floor(sec / 60)}m ${sec % 60}s`;
-}
-
-function revealedIds(): Set<string> {
-  try {
-    const raw = JSON.parse(localStorage.getItem(NOTICE_KEY) ?? "{}") as Record<string, unknown>;
-    return new Set(raw && typeof raw === "object" ? Object.keys(raw) : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function inboxRead(): Set<string> {
-  try {
-    const raw = JSON.parse(localStorage.getItem(INBOX_KEY) ?? "[]") as unknown;
-    return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : []);
-  } catch {
-    return new Set();
-  }
-}
-
-/** Bottom strip: live task numbers that are not already on the top bar. */
-export function StatusBar({ state }: { state: VoidState }) {
+/** Bottom strip: what the current reply uses, and the way to notifications, inbox and chats. */
+export function StatusBar({ state, onOpenChats }: { state: VoidState; onOpenChats: () => void }) {
   const fallback = state.caps?.default_model ?? "ollama/gemma4:12b";
-  const [meter, setMeter] = useState<TaskMeter>(() => ({
-    ...EMPTY,
-    model: savedModel(fallback),
-    mode: savedMode(),
-  }));
+  const [meter, setMeter] = useState(EMPTY_METER);
   const [now, setNow] = useState(() => Date.now());
-  const [unreadNotices, setUnreadNotices] = useState(0);
-  const [unreadInbox, setUnreadInbox] = useState(0);
-  const [chats, setChats] = useState(0);
-  const [liveTasks, setLiveTasks] = useState(0);
-  const [waiting, setWaiting] = useState(0);
+  const all = useStore(overview);
+  const read = useStore(inboxRead);
+  const cleared = useStore(inboxCleared);
+  const seen = useStore(noticeSeen);
+  const open = useStore(panel);
 
+  useEffect(() => state.subscribe((e) => setMeter((m) => readMeter(m, e, fallback))), [fallback, state.subscribe]);
+
+  const working = meter.startedAt !== null && meter.endedAt === null;
   useEffect(() => {
-    const tick = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(tick);
-  }, []);
+    if (!working) return;
+    setNow(Date.now());
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [working]);
 
-  useEffect(() => {
-    setMeter((cur) => ({
-      ...cur,
-      model: cur.phase === "idle" ? savedModel(fallback) : cur.model,
-      mode: savedMode(),
-    }));
-  }, [fallback]);
-
-  useEffect(() => {
-    const notices = state.companion?.notices ?? [];
-    const seen = revealedIds();
-    setUnreadNotices(notices.filter((n) => !seen.has(String(n.id))).length);
-  }, [state.companion?.notices, now]);
-
-  useEffect(() => {
-    let stop = false;
-    const load = async () => {
-      const [conv, plans, runs] = await Promise.all([
-        window.void.listConversations(),
-        window.void.listProjects(),
-        window.void.listProjectRuns(),
-      ]);
-      if (stop) return;
-      if (conv.ok) setChats(conv.value.length);
-      const runList = runs.ok ? runs.value : [];
-      const planList = plans.ok ? plans.value : [];
-      const live = runList.filter((r) => r.status === "queued" || r.status === "running" || r.status === "waiting_approval");
-      setLiveTasks(live.length);
-      setWaiting(runList.filter((r) => r.status === "waiting_approval").length);
-
-      const read = inboxRead();
-      const ids: string[] = [];
-      for (const run of runList) {
-        if (run.status === "waiting_approval") ids.push(`approval:${run.id}`);
-      }
-      if (plans.ok) {
-        const found = await Promise.all(planList.map((plan) => window.void.listProjectSchedules(plan.id)));
-        if (stop) return;
-        const schedules = found.flatMap((s) => (s.ok ? s.value : []));
-        const byId = new Map(planList.map((p) => [p.id, p]));
-        for (const sched of schedules) {
-          const plan = byId.get(sched.project_id);
-          if (!plan || plan.status === "archived") continue;
-          if (sched.enabled && plan.status === "active") ids.push(`schedule:${sched.id}:${sched.next_run_at}`);
-        }
-        const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
-        const finished = new Set<string>();
-        for (const run of runList) {
-          if (run.status !== "succeeded" || !run.ended_at) continue;
-          if (new Date(run.ended_at).getTime() < dayAgo) continue;
-          if (!schedules.some((s) => s.project_id === run.project_id)) continue;
-          if (finished.has(run.project_id)) continue;
-          finished.add(run.project_id);
-          ids.push(`done:${run.id}`);
-        }
-      }
-      setUnreadInbox(ids.filter((id) => !read.has(id)).length);
-    };
-    void load();
-    const tick = window.setInterval(() => void load(), 8000);
-    const off = state.subscribe((e) => {
-      if (e.type.startsWith("project.") || e.type.startsWith("run.")) void load();
-    });
-    return () => {
-      stop = true;
-      window.clearInterval(tick);
-      off();
-    };
-  }, [state]);
-
-  useEffect(() => {
-    return state.subscribe((e) => {
-      const p = e.payload as Record<string, unknown>;
-      if (e.type === "conversation.user_submitted") {
-        const model = typeof p.model === "string" ? p.model : savedModel(fallback);
-        const mode = p.deep === true ? "deep" : p.reasoning === false ? "quick" : "balanced";
-        setMeter({
-          model,
-          mode,
-          phase: "queued",
-          promptTokens: null,
-          completionTokens: null,
-          liveOut: 0,
-          tools: 0,
-          tool: null,
-          startedAt: Date.parse(e.timestamp) || Date.now(),
-        });
-        return;
-      }
-      if (e.type === "run.state.changed") {
-        const status = String(p.status ?? "");
-        setMeter((cur) => ({
-          ...cur,
-          phase: status === "running" && cur.liveOut > 0 ? "writing" : status || cur.phase,
-        }));
-        return;
-      }
-      if (e.type === "model.stream.delta") {
-        const delta = String(p.delta ?? "");
-        setMeter((cur) => ({
-          ...cur,
-          phase: "writing",
-          liveOut: cur.liveOut + Math.max(1, Math.ceil(delta.length / 4)),
-        }));
-        return;
-      }
-      if (e.type === "tool.started") {
-        setMeter((cur) => ({
-          ...cur,
-          phase: "tool",
-          tools: cur.tools + 1,
-          tool: String(p.label ?? p.tool ?? "tool"),
-        }));
-        return;
-      }
-      if (e.type === "tool.executed" || e.type === "tool.denied") {
-        setMeter((cur) => ({ ...cur, tool: null, phase: cur.liveOut > 0 ? "writing" : "thinking" }));
-        return;
-      }
-      if (e.type === "model.stream.completed") {
-        const usage = tokensOf(p.usage);
-        setMeter((cur) => ({
-          ...cur,
-          phase: "done",
-          promptTokens: usage.prompt,
-          completionTokens: usage.completion ?? cur.liveOut,
-          tool: null,
-        }));
-      }
-    });
-  }, [fallback, state.subscribe]);
-
-  const runs = state.core.runs.length;
-  const approvals = state.core.status === "approval" ? 1 : 0;
-  const thinkingModel = shortModel(meter.model || savedModel(fallback));
-  const out = meter.completionTokens ?? (meter.liveOut > 0 ? meter.liveOut : null);
-  const outLabel = meter.completionTokens != null ? String(meter.completionTokens) : out != null ? `~${out}` : "—";
-  const inLabel = meter.promptTokens != null ? String(meter.promptTokens) : "—";
+  const notices = (state.companion?.notices ?? []).filter((n) => !seen.has(String(n.id))).length;
+  const inbox = useMemo(() => unreadCount(inboxItems(all, Date.now()), read, cleared), [all, read, cleared]);
+  const tasks = all.runs.filter((r) => LIVE.has(r.status)).length;
+  const waiting = all.runs.filter((r) => r.status === "waiting_approval").length;
+  const out = meter.completionTokens ?? (meter.written > 0 ? Math.ceil(meter.written) : null);
+  const model = (meter.model || savedModel(fallback)).replace(/^ollama\//, "");
+  const mode = meter.mode || (saved("void.mode.v1") ?? "balanced");
 
   return (
-    <footer className="status-bar" aria-label="Task status">
-      <span title="Model used for the current or last reply">Think {thinkingModel}</span>
-      <span title="Reply mode">{meter.mode || savedMode()}</span>
-      <span title="Prompt tokens in, completion tokens out">{`Tokens in ${inLabel} · out ${outLabel}`}</span>
-      <span title="Current task phase">{meter.phase}</span>
-      {meter.startedAt && meter.phase !== "idle" && meter.phase !== "done" && (
-        <span title="Time on the current task">{elapsed(meter.startedAt, now)}</span>
-      )}
-      <span title="Tools started on this task">{`Tools ${meter.tools}`}</span>
-      {meter.tool && <span title="Tool running now">{meter.tool}</span>}
-      <span title="Active chat runs">{`Runs ${runs}`}</span>
-      {approvals > 0 && <span title="Approvals waiting">{`Approvals ${approvals}`}</span>}
-      <span className="status-right" title="Counts on this machine">
-        <span title="Unread notifications">{`Notifs ${unreadNotices}`}</span>
-        <span title="Unread inbox items">{`Inbox ${unreadInbox}`}</span>
-        <span title="Saved chats">{`Chats ${chats}`}</span>
-        <span title="Live tasks">{`Tasks ${liveTasks}`}</span>
-        <span title="Tasks waiting for approval">{`Waiting ${waiting}`}</span>
+    <footer className="status-bar" aria-label="Status">
+      <span title="Model of the current or last reply">{model}</span>
+      <span title="Reply mode">{mode}</span>
+      <span className={working ? "status-live" : undefined} title="What the current reply is doing">
+        {meter.phase}
+        {meter.startedAt !== null && ` ${lasted(meter, now)}`}
+      </span>
+      <span title="Tokens read and written by the model for this reply">
+        {`Tokens in ${meter.promptTokens ?? "\u2013"} \u00b7 out ${out === null ? "\u2013" : `${meter.completionTokens === null ? "~" : ""}${out}`}`}
+      </span>
+      {meter.tools > 0 && <span title="Tools used for this reply">{`Tools ${meter.tools}`}</span>}
+      {meter.tool && <span className="status-tool">{meter.tool}</span>}
+      <span className="status-right">
+        <button
+          type="button"
+          className={open === "bell" ? "status-btn on" : "status-btn"}
+          title="Open notifications"
+          aria-expanded={open === "bell"}
+          data-panel-button
+          onClick={() => panel.set((p) => (p === "bell" ? null : "bell"))}
+        >
+          <Bell size={12} aria-hidden /> Notifs <b>{notices}</b>
+        </button>
+        <button
+          type="button"
+          className={open === "inbox" ? "status-btn on" : "status-btn"}
+          title="Open the inbox"
+          aria-expanded={open === "inbox"}
+          data-panel-button
+          onClick={() => panel.set((p) => (p === "inbox" ? null : "inbox"))}
+        >
+          <Mail size={12} aria-hidden /> Inbox <b>{inbox}</b>
+        </button>
+        <button type="button" className="status-btn" title="Open the chat home page" onClick={onOpenChats}>
+          <MessagesSquare size={12} aria-hidden /> Chats <b>{all.conversations}</b>
+        </button>
+        <span title="Tasks that run now">{`Tasks ${tasks}`}</span>
+        <span title="Tasks that wait for your decision">{`Waiting ${waiting}`}</span>
       </span>
     </footer>
   );
