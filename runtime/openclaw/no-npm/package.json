@@ -1,0 +1,7 @@
+{
+  "name": "npm",
+  "version": "12.2.1",
+  "private": true,
+  "description": "Stands in for the copy of npm that OpenClaw installs plugins with. V.O.I.D. allows no such plugins.",
+  "license": "MIT"
+}

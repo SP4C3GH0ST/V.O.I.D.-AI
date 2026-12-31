@@ -3,7 +3,15 @@
   "private": true,
   "description": "Pinned OpenClaw install supervised by the VOID API. Not an npm workspace member.",
   "dependencies": {
+    "npm": "file:no-npm",
     "openclaw": "2026.12.17"
+  },
+  "overrides": {
+    "npm": "$npm",
+    "minimatch": "11.0.31",
+    "parse5": "8.1.1",
+    "domutils": "4.1.2",
+    "ws": "8.23.4"
   },
   "allowScripts": {
     "openclaw": true
