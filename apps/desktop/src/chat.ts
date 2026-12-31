@@ -7,11 +7,28 @@ export interface ToolStep {
   id: string;
   tool: string;
   label: string;
+  /** What it works on: the search words, the file, the app. */
+  target: string;
   state: "running" | "ok" | "failed";
   summary: string;
+  /** What came back, where the owner may read it. */
+  output: string;
   file?: { name: string; path: string; location: string };
   image: boolean;
   sources: { title: string; url: string }[];
+}
+
+/** How a reply came about, in order: reasoning, what was said in between, and each tool. */
+export type TrailItem =
+  | { kind: "thought"; key: string; text: string; seconds: number | null; startedAt: number }
+  | { kind: "note"; key: string; text: string }
+  | { kind: "step"; key: string; step: ToolStep };
+
+/** A task V.O.I.D. made or started from this reply. */
+export interface TaskRef {
+  projectId: string;
+  name: string;
+  runId: string | null;
 }
 
 export interface ChatMessage {
@@ -28,6 +45,14 @@ export interface ChatMessage {
   startedAt?: number;
   endedAt?: number;
   steps?: ToolStep[];
+  trail?: TrailItem[];
+  /** What is going on while there is nothing to show yet, such as "Working out what this needs". */
+  stage?: string | null;
+  /** Quick answers to the question this reply asks. */
+  options?: string[];
+  /** An app that has to be allowed first, and the request to repeat then. */
+  permission?: { app: string; again: string };
+  task?: TaskRef;
 }
 
 /** Events per conversation keyed by seq: duplicates collapse and late history merges in order. */
@@ -59,12 +84,54 @@ function finishStep(step: ToolStep, p: Record<string, unknown>): void {
   step.state = p.verified === true ? "ok" : "failed";
   step.summary = String(p.summary ?? "");
   step.image = detail.image === true;
+  step.output = typeof detail.output === "string" ? detail.output : "";
   const file = detail.file as Record<string, unknown> | undefined;
   if (file) step.file = { name: String(file.name), path: String(file.path), location: String(file.location) };
   if (Array.isArray(detail.sources)) {
     step.sources = (detail.sources as Record<string, unknown>[])
       .map((s) => ({ title: String(s.title ?? s.url), url: String(s.url) }))
       .filter((s) => s.url.startsWith("https://"));
+  }
+}
+
+function trailOf(reply: ChatMessage): TrailItem[] {
+  return (reply.trail ??= []);
+}
+
+/** The reasoning still being written, if the last thing in the trail is one. */
+function openThought(reply: ChatMessage) {
+  const last = reply.trail?.at(-1);
+  return last?.kind === "thought" && last.seconds === null ? last : null;
+}
+
+function addThought(reply: ChatMessage, key: string, at: number, text: string): void {
+  const open = openThought(reply);
+  if (open) open.text += text;
+  else trailOf(reply).push({ kind: "thought", key, text, seconds: null, startedAt: at });
+}
+
+function closeThought(reply: ChatMessage, at: number): void {
+  const open = openThought(reply);
+  if (open) open.seconds = Math.max(0, (at - open.startedAt) / 1000);
+}
+
+/** The questions, quick answers and tasks stored beside a finished reply. */
+function finishReply(reply: ChatMessage, p: Record<string, unknown>): void {
+  if (typeof p.text === "string") reply.text = p.text;
+  // Text said before a tool ran is in the trail. What ended up in the answer is not shown twice.
+  if (reply.trail) reply.trail = reply.trail.filter((t) => t.kind !== "note" || !reply.text.includes(t.text.trim()));
+  if (Array.isArray(p.options)) reply.options = p.options.filter((o): o is string => typeof o === "string").slice(0, 8);
+  const permission = p.permission as Record<string, unknown> | undefined;
+  if (permission && typeof permission.app === "string" && typeof permission.again === "string") {
+    reply.permission = { app: permission.app, again: permission.again };
+  }
+  const task = p.task as Record<string, unknown> | undefined;
+  if (task && typeof task.project_id === "string") {
+    reply.task = {
+      projectId: task.project_id,
+      name: String(task.name ?? "Task"),
+      runId: typeof task.run_id === "string" ? task.run_id : null,
+    };
   }
 }
 
@@ -99,23 +166,56 @@ export function foldMessages(events: ReadonlyMap<number, VoidEvent> | undefined)
       case "model.stream.delta": {
         const reply = runId ? assistant.get(runId) : undefined;
         if (reply) {
+          closeThought(reply, Date.parse(e.timestamp));
+          reply.stage = null;
           reply.text += String(p.delta ?? "");
           if (!reply.status || !TERMINAL.has(reply.status)) reply.status = "streaming";
         }
         break;
       }
+      case "model.thinking.delta": {
+        const reply = runId ? assistant.get(runId) : undefined;
+        if (reply) {
+          reply.stage = null;
+          addThought(reply, e.id, Date.parse(e.timestamp), String(p.delta ?? ""));
+        }
+        break;
+      }
+      case "model.thinking": {
+        const reply = runId ? assistant.get(runId) : undefined;
+        if (!reply) break;
+        const open = openThought(reply);
+        const seconds = typeof p.seconds === "number" ? p.seconds : 0;
+        const text = String(p.text ?? "");
+        if (open) Object.assign(open, { text, seconds });
+        else trailOf(reply).push({ kind: "thought", key: e.id, text, seconds, startedAt: Date.parse(e.timestamp) });
+        break;
+      }
+      case "run.stage": {
+        const reply = runId ? assistant.get(runId) : undefined;
+        if (reply) reply.stage = String(p.label ?? "");
+        break;
+      }
       case "tool.started": {
         const reply = runId ? assistant.get(runId) : undefined;
         if (reply) {
-          (reply.steps ??= []).push({
+          closeThought(reply, Date.parse(e.timestamp));
+          reply.stage = null;
+          if (reply.text.trim()) trailOf(reply).push({ kind: "note", key: `note-${e.id}`, text: reply.text });
+          reply.text = "";
+          const step: ToolStep = {
             id: String(p.call_id),
             tool: String(p.tool),
             label: String(p.label ?? p.tool),
+            target: typeof p.target === "string" ? p.target : "",
             state: "running",
             summary: "",
+            output: "",
             image: false,
             sources: [],
-          });
+          };
+          (reply.steps ??= []).push(step);
+          trailOf(reply).push({ kind: "step", key: step.id, step });
         }
         break;
       }
@@ -126,7 +226,10 @@ export function foldMessages(events: ReadonlyMap<number, VoidEvent> | undefined)
       }
       case "model.stream.completed": {
         const reply = runId ? assistant.get(runId) : undefined;
-        if (reply) reply.text = String(p.text ?? reply.text);
+        if (reply) {
+          closeThought(reply, Date.parse(e.timestamp));
+          finishReply(reply, p);
+        }
         break;
       }
       case "run.state.changed": {
@@ -134,7 +237,11 @@ export function foldMessages(events: ReadonlyMap<number, VoidEvent> | undefined)
         const status = String(p.status) as RunStatus;
         if (reply && !(status === "running" && reply.status === "streaming")) reply.status = status;
         if (reply && typeof p.error === "string") reply.error = p.error;
-        if (reply && TERMINAL.has(status)) reply.endedAt = Date.parse(e.timestamp);
+        if (reply && TERMINAL.has(status)) {
+          reply.endedAt = Date.parse(e.timestamp);
+          reply.stage = null;
+          closeThought(reply, reply.endedAt);
+        }
         break;
       }
       case "system.degraded": {
@@ -144,7 +251,12 @@ export function foldMessages(events: ReadonlyMap<number, VoidEvent> | undefined)
     }
   }
   for (const message of messages) {
-    if (message.steps?.length) message.steps = collapseFileSteps(message.steps);
+    if (!message.steps?.length) continue;
+    const kept = collapseFileSteps(message.steps);
+    if (kept.length !== message.steps.length && message.trail) {
+      message.trail = message.trail.filter((t) => t.kind !== "step" || kept.includes(t.step));
+    }
+    message.steps = kept;
   }
   return messages;
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { launchDesktop, shot, TestApi, type Desktop } from "./harness";
+import { launchDesktop, openSteps, shot, TestApi, type Desktop } from "./harness";
 
 // Tasks asked for in chat, with the real local model, the real web and real Office windows. Run with VOID_LIVE=1.
 test.skip(process.env.VOID_LIVE !== "1", "live assistant test; set VOID_LIVE=1");
@@ -27,16 +27,17 @@ async function ask(text: string) {
   await page.locator("#composer").fill(text);
   await page.locator("#composer").press("Enter");
   const reply = page.locator(".message.assistant").last();
-  await expect(reply.locator(".step").first()).toBeVisible({ timeout: 120_000 });
+  await expect(reply.locator(".trail-head")).toBeVisible({ timeout: 120_000 });
   await expect(page.getByTestId("core-stage")).toHaveAttribute("data-status", "idle", { timeout: 240_000 });
   return reply;
 }
 
 test("a spreadsheet asked for in chat is made, shown with its location and can be opened", async () => {
   const reply = await ask("Make a spreadsheet of a monthly budget: income 5000, rent 2000, food 1000, and what is left over.");
+  await openSteps(reply);
   await expect(reply.locator(".step.ok").first()).toBeVisible();
-  await expect(reply.locator(".file-card")).toContainText(".xlsx");
-  await expect(reply.locator(".file-card").getByRole("button", { name: "Open" })).toBeEnabled();
+  await expect(reply.locator(".file-chip")).toContainText(".xlsx");
+  await expect(reply.locator(".file-chip").getByRole("button", { name: /^Open/ })).toBeEnabled();
   await shot(desktop.page, "assistant-spreadsheet");
 });
 

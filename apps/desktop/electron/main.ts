@@ -161,6 +161,7 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.sendMessage, (id, text, options) =>
     client.request("POST", `/v1/conversations/${uuid(id, "conversation id")}/messages`, {
       text: messageText(text),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       ...(() => {
         const opts = sendOptions(options);
         return {
@@ -300,6 +301,7 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.accessPolicySet, (policy) =>
     client.request("PATCH", "/v1/access/policy", policy && typeof policy === "object" ? policy : {}),
   );
+  handle(CHANNELS.greeting, () => client.request("GET", "/v1/greeting"));
   handle(CHANNELS.voiceStatus, () => client.request("GET", "/v1/voice/status"));
   handle(CHANNELS.voiceSpeak, (text) => client.request("POST", "/v1/voice/speak", { text: speakText(text) }));
   handle(CHANNELS.voiceStop, () => client.request("POST", "/v1/voice/stop"));
@@ -377,7 +379,8 @@ function registerIpc(client: ApiClient): void {
     client.request("POST", `/v1/projects/${uuid(id, "project id")}/${projectAction(action)}`),
   );
   handle(CHANNELS.projectRunsStart, (id) =>
-    client.request("POST", `/v1/projects/${uuid(id, "project id")}/runs`),
+    // The owner pressed the button in this window, so the run does not stop to ask again.
+    client.request("POST", `/v1/projects/${uuid(id, "project id")}/runs?approved=true`),
   );
   handle(CHANNELS.projectRunsList, (projectId) => {
     const params = new URLSearchParams({ limit: "200" });
@@ -538,11 +541,14 @@ function watchRenderer(window: BrowserWindow, name: string): void {
 
 const DEFAULT_WIDTH = 1680;
 const DEFAULT_HEIGHT = 860;
+const MIN_WIDTH = 1000;
+const MIN_HEIGHT = 600;
 
+/** The smallest useful window. A screen smaller than that, or strongly scaled, gets one of its own size. */
 function floorSize(area: { width: number; height: number }): { width: number; height: number } {
   return {
-    width: Math.min(DEFAULT_WIDTH, Math.max(640, area.width)),
-    height: Math.min(DEFAULT_HEIGHT, Math.max(480, area.height)),
+    width: Math.min(MIN_WIDTH, Math.max(640, area.width)),
+    height: Math.min(MIN_HEIGHT, Math.max(480, area.height)),
   };
 }
 

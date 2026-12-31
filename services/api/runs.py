@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -27,8 +28,11 @@ from void.runtime.base import (
     Delta,
     RuntimeError_,
     RuntimeUnavailable,
+    Stage,
+    Thinking,
     ToolFinished,
     ToolStarted,
+    reading,
 )
 from void.runtime.prompting import compose, title_from
 
@@ -36,6 +40,7 @@ log = logging.getLogger("void.runs")
 
 FLUSH_INTERVAL_S = 0.1
 FLUSH_CHARS = 400
+MAX_THOUGHT = 20_000
 ACTOR_RUNTIME = "runtime"
 ACTOR_VOID = "void"
 SPOKEN_NOTE = (
@@ -57,7 +62,27 @@ class ReplyVoice(Protocol):
 
     def feed_reply(self, text: str) -> None: ...
 
+    def expect_answer(self) -> None: ...
+
     async def end_reply(self, *, completed: bool) -> None: ...
+
+
+@dataclass(frozen=True)
+class Said:
+    """What the conversation layer made of a message before any model sees it."""
+
+    reply: Completed | None = None
+    """V.O.I.D.'s own answer. The model is not asked."""
+    ask: str | None = None
+    """The owner's request with the choice they just made, for the model to carry out."""
+    keep: dict[str, Any] = field(default_factory=dict)
+    """Stored with the model's answer, so an interrupted question can be taken up again."""
+
+
+class Conversationalist(Protocol):
+    """Answers what needs no model: the questions behind a new task, "that will be all", which window to use."""
+
+    async def hear(self, conversation_id: UUID, text: str, *, spoken: bool) -> Said | None: ...
 
 
 class RunConflict(Exception):
@@ -81,8 +106,10 @@ class RunManager:
         max_concurrent: int,
         timeout_s: float,
         voice: ReplyVoice | None = None,
+        talk: Conversationalist | None = None,
     ) -> None:
         self._voice = voice
+        self.talk = talk
         self._spoken_run: UUID | None = None
         self._writer = writer
         self._runtime = runtime
@@ -248,6 +275,9 @@ class RunManager:
     ) -> bool:
         """Runs the model to the end. True when the reply completed."""
         buffer: list[str] = []
+        buffered = EventType.MODEL_STREAM_DELTA
+        thoughts: list[str] = []
+        thinking_since = 0.0
         last_flush = time.monotonic()
 
         async def flush() -> None:
@@ -257,25 +287,52 @@ class RunManager:
                 return
             chunk = "".join(buffer)
             buffer.clear()
+            await self._event(run, buffered, {"delta": chunk})
 
-            async def tx(s: AsyncSession) -> tuple[None, list[Event]]:
-                e = await repo.append_event(
-                    s,
-                    EventType.MODEL_STREAM_DELTA,
-                    actor=ACTOR_RUNTIME,
-                    conversation_id=run.conversation_id,
-                    run_id=run.id,
-                    correlation_id=run.id,
-                    payload={"delta": chunk},
+        async def take(kind: EventType, text: str) -> None:
+            """Output goes out in small pieces, a piece holding reasoning or answer but never both."""
+            nonlocal buffered
+            if kind is not buffered:
+                await flush()
+                buffered = kind
+            buffer.append(text)
+            if time.monotonic() - last_flush >= FLUSH_INTERVAL_S or sum(map(len, buffer)) >= FLUSH_CHARS:
+                await flush()
+
+        async def end_thought() -> None:
+            """Keep one finished event for a stretch of reasoning. The pieces are left out of the history."""
+            if not thoughts:
+                return
+            await flush()
+            text = "".join(thoughts).strip()
+            thoughts.clear()
+            if text:
+                seconds = round(time.monotonic() - thinking_since, 1)
+                await self._event(
+                    run, EventType.MODEL_THINKING, {"text": text[:MAX_THOUGHT], "seconds": seconds}
                 )
-                return None, [e]
-
-            await self._writer.write(tx)
 
         limit = asyncio.timeout(self._timeout)
         try:
             await self._transition(run, RunStatus.RUNNING)
             async with limit:
+                heard = (
+                    None
+                    if self.talk is None
+                    else await self.talk.hear(run.conversation_id, said, spoken=voice is not None)
+                )
+                if heard is not None and heard.reply is not None:
+                    if voice is not None:
+                        voice.feed_reply(heard.reply.text)
+                        if heard.reply.extra.get("dialogue"):
+                            voice.expect_answer()
+                    await take(EventType.MODEL_STREAM_DELTA, heard.reply.text)
+                    await flush()
+                    await self._complete(run, heard.reply)
+                    return True
+                if heard is not None and heard.ask:
+                    prompt, said = prompt.replace(said, heard.ask, 1), heard.ask
+                keep = heard.keep if heard is not None else {}
                 stream = self._runtime.stream(
                     session_ref=session_ref,
                     model=run.model,
@@ -285,25 +342,33 @@ class RunManager:
                     spoken=voice is not None,
                     research_model=research_model,
                 )
-                async for chunk in stream:
-                    if isinstance(chunk, Delta):
-                        buffer.append(chunk.text)
-                        if voice is not None:
-                            voice.feed_reply(chunk.text)
-                        if (
-                            time.monotonic() - last_flush >= FLUSH_INTERVAL_S
-                            or sum(map(len, buffer)) >= FLUSH_CHARS
-                        ):
+                async with reading(stream) as chunks:
+                    async for chunk in chunks:
+                        if isinstance(chunk, Thinking):
+                            if not thoughts:
+                                thinking_since = time.monotonic()
+                            thoughts.append(chunk.text)
+                            await take(EventType.MODEL_THINKING_DELTA, chunk.text)
+                            continue
+                        await end_thought()
+                        if isinstance(chunk, Delta):
+                            if voice is not None:
+                                voice.feed_reply(chunk.text)
+                            await take(EventType.MODEL_STREAM_DELTA, chunk.text)
+                        elif isinstance(chunk, Stage):
                             await flush()
-                    elif isinstance(chunk, ToolStarted | ToolFinished):
-                        # Do not speak during lookups — TTS mid-research was cancelled by false barge-in
-                        # ("Reading a page: stopped"). The worker log covers progress; speech starts on the answer.
-                        await flush()
-                        await self._tool_event(run, chunk)
-                    elif isinstance(chunk, Completed):
-                        await flush()
-                        await self._complete(run, chunk)
-                        return True
+                            await self._event(run, EventType.RUN_STAGE, {"label": chunk.label})
+                        elif isinstance(chunk, ToolStarted | ToolFinished):
+                            # Do not speak during lookups — TTS mid-research was cancelled by false barge-in
+                            # ("Reading a page: stopped"). The worker log covers progress; speech starts on the answer.
+                            await flush()
+                            await self._tool_event(run, chunk)
+                        elif isinstance(chunk, Completed):
+                            if voice is not None and chunk.extra.get("dialogue"):
+                                voice.expect_answer()
+                            await flush()
+                            await self._complete(run, replace(chunk, extra=keep | chunk.extra))
+                            return True
             raise RuntimeError_("runtime finished without a completion")
         except asyncio.CancelledError:
             await asyncio.shield(self._finish_after_cancel(run, flush))
@@ -329,6 +394,21 @@ class RunManager:
             await self._transition(run, RunStatus.FAILED, error="internal error")
         return False
 
+    async def _event(self, run: Run, kind: EventType, payload: dict[str, Any]) -> None:
+        async def tx(s: AsyncSession) -> tuple[None, list[Event]]:
+            e = await repo.append_event(
+                s,
+                kind,
+                actor=ACTOR_RUNTIME,
+                conversation_id=run.conversation_id,
+                run_id=run.id,
+                correlation_id=run.id,
+                payload=payload,
+            )
+            return None, [e]
+
+        await self._writer.write(tx)
+
     async def _finish_after_cancel(self, run: Run, flush: Any) -> None:
         try:
             await flush()
@@ -341,6 +421,8 @@ class RunManager:
             if isinstance(chunk, ToolStarted):
                 kind = EventType.TOOL_STARTED
                 payload["label"] = chunk.label
+                if chunk.target:
+                    payload["target"] = chunk.target
             else:
                 kind = EventType.TOOL_EXECUTED
                 payload |= {"verified": chunk.verified, "summary": chunk.summary, "detail": chunk.detail}
@@ -380,7 +462,7 @@ class RunManager:
                 conversation_id=run.conversation_id,
                 run_id=run.id,
                 correlation_id=run.id,
-                payload={"text": done.text, "usage": done.usage},
+                payload={"text": done.text, "usage": done.usage} | done.extra,
             )
             return None, [completed, await _state_event(s, run, RunStatus.SUCCEEDED)]
 

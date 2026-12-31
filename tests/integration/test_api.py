@@ -301,7 +301,7 @@ async def test_repeated_message_asks_for_a_fresh_answer(
         headers = {"Authorization": f"Bearer {TOKEN}"}
         async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1", headers=headers) as c:
             conv = (await c.post("/v1/conversations")).json()["id"]
-            for body in [{"text": t, "reasoning": False} for t in ("Hi there", "hi there!", "bye")]:
+            for body in [{"text": t, "reasoning": False} for t in ("Hi there", "hi there!", "what is new")]:
                 assert (await c.post(f"/v1/conversations/{conv}/messages", json=body)).status_code == 202
                 async with asyncio.timeout(10):
                     while (await c.get("/v1/runs")).json():  # noqa: ASYNC110
@@ -312,7 +312,7 @@ async def test_repeated_message_asks_for_a_fresh_answer(
     assert ["1 time(s)" in text for _, text in calls] == [False, True, False]
     # What VOID adds for the model never appears in the owner's history.
     typed = [e["payload"]["text"] for e in shown if e["type"] == "conversation.user_submitted"]
-    assert typed == ["Hi there", "hi there!", "bye"]
+    assert typed == ["Hi there", "hi there!", "what is new"]
     style = current_style()
     assert all(style in text for _, text in calls) and style not in str(shown)
 

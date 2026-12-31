@@ -16,7 +16,7 @@ function categoryFrom(ev: VoidEvent): { label: string; category: string; preview
   const p = (ev.payload ?? {}) as Record<string, unknown>;
   const raw = String(p.category ?? "").toLowerCase() || inferCategory(p);
   const category = raw || "memory";
-  const label = String(p.label ?? `${category.toUpperCase()} MEMORY UPDATED`);
+  const label = String(p.label ?? (category === "memory" ? "Memory updated" : `${category} memory updated`)).toUpperCase();
   const preview = String(p.preview ?? p.scope ?? p.action ?? "").slice(0, 140);
   return { label, category, preview };
 }

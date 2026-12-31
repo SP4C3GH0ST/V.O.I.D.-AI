@@ -279,6 +279,82 @@ def _inspect_this_pc() -> dict[str, Any]:
     return found
 
 
+_ADDRESS = re.compile(
+    r"(?:^|\b(?:please|to|can|you|could|should|will|just|always|and|now|on|sir|void)[\s,]+)"
+    r"(?:call|address)\s+me\s+(?:as\s+)?(?P<name>[^.,;!?\n]+)|"
+    r"\brefer\s+to\s+me\s+as\s+(?P<refer>[^.,;!?\n]+)|"
+    r"\b(?:owner|user)\b.{0,30}\b(?:called|addressed\s+as|addressed)\s+(?P<passive>[^.,;!?\n]+)|"
+    r"\baddress(?:ed)?\s+(?:the\s+owner|them)\s+as\s+(?P<owner>[^.,;!?\n]+)",
+    re.IGNORECASE,
+)
+_OWN_NAME = re.compile(
+    r"\b(?:my\s+name\s+is|the\s+owner'?s\s+name\s+is)\s+(?P<name>[^.,;!?\n]+)", re.IGNORECASE
+)
+_NO_ADDRESS = re.compile(
+    r"\b(?:stop|quit)\s+(?:calling|addressing)\s+me\b|\b(?:don'?t|do\s+not|never)\s+(?:call|address)\s+me\s+(?:as\s+)?"
+    r"(?P<what>\w+)",
+    re.IGNORECASE,
+)
+# "Call me later" is about a phone, not about a name.
+_NOT_A_NAME = {
+    "a", "about", "after", "again", "an", "anything", "at", "back", "before", "by", "crazy", "for", "from", "how",
+    "if", "in", "it", "later", "maybe", "on", "once", "out", "over", "please", "soon", "that", "the", "this", "to",
+    "today", "tomorrow", "tonight", "up", "what", "whatever", "when", "whenever", "with", "you",
+}  # fmt: skip
+
+
+def address() -> str:
+    """How the owner wants to be addressed: the title they asked for, else their name, else nothing."""
+    persona = load_profile().get("persona") or {}
+    return str(persona.get("address") or persona.get("name") or "").strip()
+
+
+def _as_name(raw: str) -> str:
+    said = re.sub(
+        r"\s+(?:from\s+now\s+on|from\s+here\s+on|always|please|instead|now|again|every\s+time|when(?:ever)?\b.*)$",
+        "",
+        " ".join(raw.split()),
+        flags=re.IGNORECASE,
+    ).strip(" \"'")
+    words = said.split()
+    if not 1 <= len(words) <= 3 or len(said) > 30 or words[0].casefold() in _NOT_A_NAME:
+        return ""
+    return said if all(re.fullmatch(r"[^\W\d_][\w'.-]*", w) for w in words) else ""
+
+
+def learn_address(text: str) -> str | None:
+    """Take up "call me boss" at once. The new form, "" when it was taken back, None when nothing was said."""
+    if len(text) > 400 or re.match(r"^\W*(?:why|do|did|what|who|how|when)\b", text, re.IGNORECASE):
+        return None
+    data = load_profile()
+    persona = dict(data.get("persona") or {})
+    refused = _NO_ADDRESS.search(text)
+    if refused:
+        what = str(refused.group("what") or "").casefold()
+        current = str(persona.get("address") or "")
+        if not current or (what and what != current.split()[0].casefold()):
+            return None
+        persona["address"] = ""
+    elif match := _ADDRESS.search(text):
+        name = _as_name(next(g for g in match.groups() if g))
+        if not name:
+            return None
+        persona["address"] = name.casefold() if name.casefold() in {"sir", "boss", "chief", "ma'am"} else name
+    elif match := _OWN_NAME.search(text):
+        name = _as_name(match.group("name"))
+        if not name:
+            return None
+        persona["name"] = name
+    else:
+        return None
+    if persona != data.get("persona"):
+        data["persona"] = persona
+        save_profile(data)
+    if refused:
+        return ""
+    return str(persona["address"] if _ADDRESS.search(text) else persona["name"])
+
+
 def seed_persona_from_memories(contents: list[str]) -> None:
     data = load_profile()
     persona = dict(data.get("persona") or {})
@@ -287,15 +363,18 @@ def seed_persona_from_memories(contents: list[str]) -> None:
     if not persona.get("style") and "jarvis" in blob:
         persona["style"] = "JARVIS from Iron Man: composed, precise, dry wit, British butler-engineer"
         changed = True
-    if not persona.get("address") and re_sir(blob):
-        persona["address"] = "sir"
-        changed = True
     if not persona.get("voice") and persona.get("style"):
         persona["voice"] = "bm_george"
         changed = True
     if changed:
         data["persona"] = persona
         save_profile(data)
+    if "address" not in persona or not persona["address"]:
+        # Memories come newest first. Taken oldest first, what the owner said last wins.
+        for content in reversed(contents):
+            learn_address(content)
+        if not address() and re_sir(blob):
+            learn_address("call me sir")
 
 
 def re_sir(blob: str) -> bool:

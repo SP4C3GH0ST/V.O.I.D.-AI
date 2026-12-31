@@ -5,6 +5,7 @@ T17 approvals, voice mute, and a real local SAPI -> faster-whisper voice round t
 import asyncio
 import json
 import sys
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,7 +22,7 @@ from void.persistence.tables import ApprovalRow
 from void.runtime.base import Chunk, Completed, ToolFinished, ToolStarted
 from void.runtime.fixture import FixtureRuntime
 from void.settings import Settings
-from void.voice import spotter
+from void.voice import TalkingOver, spotter
 from void.voice.asr import asr_available, transcribe_wav
 from void.voice.tts import speak_to_wav
 
@@ -379,7 +380,7 @@ async def test_its_own_garbled_voice_never_interrupts_it(api: Api, monkeypatch: 
             assert not interrupted, f"interrupted itself (voice known: {profile is not None})"
             if profile is not None:
                 # The same words in the owner's voice do interrupt.
-                profile.margin_now = voice_service.OWNER_CUT_MARGIN + 0.1
+                profile.margin_now = TalkingOver.MOST
                 for _ in range(200):
                     if interrupted:
                         break
@@ -389,6 +390,24 @@ async def test_its_own_garbled_voice_never_interrupts_it(api: Api, monkeypatch: 
     finally:
         monkeypatch.setattr(type(voice._speaker), "silent_for", property(lambda _self: 9.0))
         await voice.cancel()
+
+
+@pytest.mark.skipif(not asr_available(), reason="faster-whisper/sounddevice not installed")
+async def test_a_conversation_ended_right_after_the_greeting_does_not_hang(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorder = _SilentRecorder(asyncio.get_running_loop())
+    voice = api.app.state.void.voice
+    monkeypatch.setattr(voice, "_recorder", recorder)
+    monkeypatch.setattr(voice, "preload", lambda: None)
+    ended = time.monotonic()
+    monkeypatch.setattr(type(voice._speaker), "silent_for", property(lambda _self: time.monotonic() - ended))
+    turn = asyncio.create_task(voice.listen_turn(conversation=True))
+    await asyncio.wait_for(recorder.started.wait(), timeout=5)
+    await asyncio.sleep(0.05)  # the room is still settling
+    await voice.cancel()
+    assert await asyncio.wait_for(turn, timeout=5) == ("", "cancelled")
+    assert not recorder.open and voice.status()["listening"] is False
 
 
 @pytest.mark.skipif(not asr_available(), reason="faster-whisper/sounddevice not installed")

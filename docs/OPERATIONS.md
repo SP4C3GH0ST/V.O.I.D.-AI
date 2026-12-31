@@ -1,10 +1,20 @@
 # Operations
 
+## Install on a PC
+
+Double-click `Install VOID.cmd`. It lists what is there and what is missing, asks before it installs a program (winget) or downloads a model, runs the setup below, and puts the icon on the desktop. It can be started again at any time and goes on where it stopped, for example after a restart that Docker asks for. To look without changing anything:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\install.ps1 -Check
+```
+
+Nothing personal is installed. Each owner's name, voice, app names, habits and scripts are learned on their own PC and stay in `%LOCALAPPDATA%\VOID`.
+
 ## Machine prerequisites (installed 23 Dec 2026)
 
 | Tool | Version | Notes |
 |---|---|---|
-| Node.js | 26.15.1 | Required by OpenClaw (>=26.1.0) and Hermes |
+| Node.js | 26.15.1 | OpenClaw runs on 24.16+ (not 25) and 26.1+ |
 | uv | 0.14.0 | Manages pinned Python 3.12 for project environments |
 | Git | 2.56.1 | |
 | Ollama | 0.40.25 | Models in `<models folder>` (`OLLAMA_MODELS`, user env) |
@@ -68,7 +78,7 @@ Ollama is started if it is not running. `gemma4:12b`, `qwen3:8b` and `qwen3:14b`
 - **Approvals screen:** every preview created, with risk, status (pending/approved/denied/consumed/revoked/expired) and expiry time. Approve or deny pending ones; revoke approved ones before they run. Approvals expire after five minutes and work once. Changing the arguments after approval invalidates it — that is the tamper defence (T17) working as designed.
 - **Voice:** the voice button starts a conversation: talk, pause, and V.O.I.D. acts and answers aloud, then listens again. Say goodbye, press End, or stay silent for three minutes to finish; Interrupt cuts a reply short and listens at once. The microphone button only dictates into the message box. Mute turns microphone and speech off. Install the natural voice with `scripts\setup_voice.py`. The face button on the brain tile, or Settings → Appearance → Show, switches between the brain and the face.
 - **Settings → Voice:** transcription engine and microphone status, current voice state, and the mute checkbox. The whisper model files live on `<models folder>\whisper` on this PC (`asr_model_root` setting).
-- **Volume pumping while it talks:** fixed — the reply is only lowered when your voice is clearly recognised, not on its own echo. Restart V.O.I.D. to pick that up. If it still pumps, run voice setup again or Forget my voice.
+- **Volume while it talks:** one level from the first word to the last. V.O.I.D. no longer gets quieter to listen for you.
 - **If V.O.I.D. answers itself:** it should not be able to, because it does not listen while it speaks. Please keep the log: look in `%LOCALAPPDATA%\VOID\logs` for lines with `after echo removal`. They give the level before and after and the measured delay of the speaker. Less than 15 dB of difference means the echo is not being found.
 - **Test account for broader desktop control:** UFO-style automation stays disabled until it can run in the separate standard account. The owner creates it once, elevated: `powershell -ExecutionPolicy RemoteSigned -File scripts\setup-test-account.ps1` (prompts for a password; the script stores nothing). Remove it later with `Remove-LocalUser -Name voidtest` in an elevated shell.
 
@@ -77,7 +87,7 @@ Ollama is started if it is not running. `gemma4:12b`, `qwen3:8b` and `qwen3:14b`
 Settings → Voice → **Start voice setup (1 minute)**. Sit where you usually sit, at your usual volume. Read the text aloud, then stay quiet while V.O.I.D. speaks. Repeat it after moving the microphone or speaker, or after changing either.
 
 - **Before setup:** V.O.I.D. does not listen while it talks. Press Interrupt to cut in.
-- **After setup:** talk over it and it stops within about a tenth of a second when it hears your voice. Strangers and its own echo do not count. Only one allowed person is heard at a time until they finish the sentence.
+- **After setup:** talk over it and it stops, usually a second or two after you begin, and answers what you said. "Stop" is faster. Its own echo does not count. Someone with a voice very much like yours can stop it too. If the speaker is much louder than you are at the microphone, turn it down or say "stop". Only one allowed person is heard at a time until they finish the sentence.
 - **Other voices:** after your setup, use **Add another voice** under Other voices. That person reads the same line once. **Forget** removes them; **Forget all voices** clears everyone including you.
 - **"The voices cannot be told apart":** move the microphone away from the speaker or lower the volume, then try again. Nothing is saved.
 - **It ignores you / will not interrupt:** run voice setup again in the room you use (required for mid-sentence cut-in), or choose "Forget my voice" and set up again.
@@ -89,15 +99,22 @@ Settings → **Gaming and notifications**.
 
 - **Low power, Automatic:** turns on when other programs use more than 35% of the graphics card for 8 seconds, or a full-screen game starts. It turns off after 45 seconds below 15%. The top bar shows "Low power". Measured: graphics memory in use fell from 10.4 GB to 0.9 GB. `qwen3:8b` takes about 6 GB while it answers and for a minute after.
 - **Slow first answers:** the models are on a USB hard drive (`E:`). Launch loads your last mode's model (`preferred-model.txt` — Deep is `qwen3:14b`) while the database comes up; the desktop also warms that model when it connects. The first boot after a reboot can still take one to two minutes from that disk; later answers are seconds. Moving `OLLAMA_MODELS` to the NVMe SSD (C: or D:) makes cold start much faster. Auto low-power waits 90 s after start so a GPU spike from the desktop does not unload the model.
-- **Long voice requests:** listening waits for a real pause (about 1.8 s, longer while you keep talking) and allows up to three minutes per turn. Say **stop**, **shut up**, **wait**, or **cancel** to cut a long reply — works even before voice setup. Quiet / low-pitch speech is boosted before recognition.
+- **Long voice requests:** listening waits for a real pause (about 4 s, longer while you keep talking) and allows up to three minutes per turn. Say **stop**, **shut up**, **wait**, or **cancel** to cut a long reply — works even before voice setup. Quiet / low-pitch speech is boosted before recognition.
 - **Loading screen:** until the chat model and speech recognition are warm, the desktop shows a loading gate instead of the chat window.
 - **Files:** project artifacts and chat files show the full drive path, Preview, Open, and Folder.
 - **Notifications:** every Windows toast (apps, Phone Link, Bluetooth, system, hardware) is watched. V.O.I.D. says which app it is from and asks before reading the text. If you are in a voice conversation, it waits until that ends, then announces. You can also press Show on the card. Toasts that were already there when V.O.I.D. started are listed but not spoken.
 - **Nothing is announced:** turn on Settings → Gaming and notifications → Announce; unmute voice; grant Windows access (Settings → Privacy & security → Notifications). Programs that never post a Windows toast cannot be seen.
 
-## Projects
+## Talking and chatting
 
-Projects → enter a topic → Create → Activate → Run now. The run waits at the approval step until you decide. The report is saved in the workspace under `projects\`. "Schedule weekly" runs it every Monday at 09:00; the checkbox under the project turns that off. Closing V.O.I.D. does not cancel a run: it goes on at the next start.
+- **Greeting:** a new chat and a new voice conversation open with a short greeting. Teach the name it uses once: "call me Captain".
+- **It keeps talking:** a reply may end with a question. "That will be all", "stop" or a goodbye ends the subject; V.O.I.D. then stays quiet and listens. "Goodbye" and "stop listening" close the voice link.
+- **How a reply was made:** while V.O.I.D. works, the chat shows its reasoning and each step as it happens. Afterwards one line sums it up; click it to read the steps, and a step to read what came back.
+- **Open window or a new one:** a search inside an app or on a website that is already open asks once which to use. After three equal answers, or after "Always use the open one", it no longer asks. The answers are in `%LOCALAPPDATA%\VOID\personal\habits.json`; deleting that file starts over.
+
+## Tasks
+
+Say or type "schedule a task" and answer the questions one at a time, or fill in the form on the Tasks tab. "Activate and run" does it now and stops when it is done; "Run again" repeats it. With a weekly schedule it runs at its time, and the checkbox under the task turns that off. A task you start yourself does not ask for approval again. Files are saved in the workspace under `projects\`, named after the task. Closing V.O.I.D. does not cancel a run: it goes on at the next start.
 
 ## Backups
 

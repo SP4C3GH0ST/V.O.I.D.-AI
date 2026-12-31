@@ -4,7 +4,7 @@ A personal assistant that runs on one Windows PC: chat and voice, a 3D brain or 
 
 ## Where the project stands
 
-**Phases 0 to 7 are pushed. Phase 8 is next.** Last updated 29 December 2026. Hardening through that date is on `main`; see [`docs/PROGRESS.md`](docs/PROGRESS.md).
+**Phases 0 to 7 are pushed. Phase 8 is next.** Last updated 30 December 2026. Hardening through that date is on `main`; see [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 | Phase | What it adds | Status |
 |---|---|---|
@@ -34,13 +34,17 @@ It does not log in to websites, pay, or act on messages. In your chat, with your
 
 ## Run
 
+On a new PC, double-click **`Install VOID.cmd`**. It shows what is there and what is missing, asks before it installs a program or downloads a model, and ends with an icon on the desktop. If it asks for a restart, start it again afterwards; it goes on where it was. Nothing personal comes with it: V.O.I.D. learns each owner's name, voice, apps and habits on their own PC and keeps them there.
+
+The same by hand:
+
 ```powershell
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\setup.ps1   # once
 .venv\Scripts\python.exe scripts\setup_voice.py                                # once: voice models
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1     # start V.O.I.D.
 ```
 
-Requires Windows 11, Node 26.15+, uv, Docker Desktop, an NVIDIA GPU, and Ollama with `gemma4:12b` (default), `qwen3:8b` (low power) and `qwen3:14b` (Deep).
+Requires Windows 11, Node 24.16+ or 26.1+, uv, Docker Desktop, an NVIDIA GPU, and Ollama with `gemma4:12b` (default), `qwen3:8b` (low power) and `qwen3:14b` (Deep).
 
 ## Documentation
 

@@ -37,6 +37,7 @@ from void.runtime.base import (
     RuntimeUnavailable,
     ToolFinished,
     ToolStarted,
+    reading,
 )
 from void.runtime.router import CloudBlockedError, ModelRouter, RouteRequest, RoutingError
 
@@ -271,21 +272,22 @@ class AgentService:
                     extra_instruction=definition.instruction,
                     max_steps=definition.max_steps,
                 )
-                async for chunk in stream:
-                    if isinstance(chunk, Delta):
-                        output.append(chunk.text)
-                    elif isinstance(chunk, ToolStarted | ToolFinished):
-                        await self._tool_event(run, chunk)
-                    elif isinstance(chunk, Completed):
-                        full = chunk.text or "".join(output)
-                        await self._finish(
-                            run,
-                            RunStatus.SUCCEEDED,
-                            output_text=full[:MAX_OUTPUT_CHARS],
-                            usage=chunk.usage,
-                        )
-                        self._router.record_usage(run.model, _total_tokens(chunk.usage))
-                        return
+                async with reading(stream) as chunks:
+                    async for chunk in chunks:
+                        if isinstance(chunk, Delta):
+                            output.append(chunk.text)
+                        elif isinstance(chunk, ToolStarted | ToolFinished):
+                            await self._tool_event(run, chunk)
+                        elif isinstance(chunk, Completed):
+                            full = chunk.text or "".join(output)
+                            await self._finish(
+                                run,
+                                RunStatus.SUCCEEDED,
+                                output_text=full[:MAX_OUTPUT_CHARS],
+                                usage=chunk.usage,
+                            )
+                            self._router.record_usage(run.model, _total_tokens(chunk.usage))
+                            return
             await self._finish(run, RunStatus.FAILED, error="runtime finished without a completion")
         except asyncio.CancelledError:
             await asyncio.shield(self._finish(run, RunStatus.CANCELLED))

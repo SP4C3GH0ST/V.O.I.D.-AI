@@ -12,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from void import aio
+from void.control import apps
 from void.persistence.db import make_engine, make_sessionmaker
 from void.personal.profile import clear_cache
 from void.settings import Settings
@@ -26,6 +27,7 @@ _PROFILE = {
     "music": {"app": "YouTube Music", "aliases": ["yt music"]},
     "tile_app": {"app": "Tile Board", "aliases": [], "heard_as": ["tile bored"]},
 }
+_APPS = ("Microsoft Store", "Spotify", "Notepad", "Excel", "Discord", "Settings", "Google Chrome")
 os.environ["VOID_PERSONAL_DIR"] = str(_PERSONAL)
 os.environ["VOID_WORKSPACE_ROOT"] = str(_PERSONAL.parent / "workspace")
 
@@ -37,6 +39,9 @@ def _made_up_pc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _PERSONAL.mkdir(parents=True, exist_ok=True)
     (_PERSONAL / "profile.json").write_text(json.dumps(_PROFILE), encoding="utf-8")
     clear_cache()
+    (_PERSONAL / "habits.json").unlink(missing_ok=True)
+    # The apps of the made-up PC. Nothing asks the real Start menu.
+    monkeypatch.setattr(apps, "_KNOWN", (float("inf"), {name: f"id-{name}" for name in _APPS}))
 
 
 def pytest_asyncio_loop_factories(

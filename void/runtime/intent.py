@@ -27,7 +27,13 @@ _MEMORY = re.compile(
     r"\b(remember|save (this|that|it)|note (that|this) for later|keep in mind|what do you recall|"
     r"what do you remember|list memories|in memory|routine|every (morning|day|week)|workflow habit|"
     r"update memory|that('?s| is) wrong|that('?s| is) not (right|what|correct)|not what i (asked|wanted|said)|"
-    r"incorrect|you got (it |that )?wrong|learn (this|that)|from now on)\b",
+    r"incorrect|you got (it |that )?wrong|learn (this|that)|from now on|"
+    r"address me( as)?|refer to me as|my name('?s| is)|call me (?!(later|back|when|if|at|on|in|a|an|the|crazy)\b))\b",
+    re.I,
+)
+_FORGET = re.compile(
+    r"\b(forget|delete|remove|erase)\b.{0,60}\b(memor(y|ies)|remember|taught|told you|saved)\b|"
+    r"\b(forget|unlearn)\s+(that\s+(i|my|we|the)|about|my)\b",
     re.I,
 )
 _LOCAL_PC = re.compile(
@@ -121,7 +127,7 @@ def wants_memory_write(text: str) -> bool:
         return False
     if re.search(r"\b(recall|remember what|what do you (recall|remember)|list memories)\b", text, re.I):
         return False
-    return True
+    return not _FORGET.search(text)
 
 
 def run_now(text: str) -> bool:
@@ -140,7 +146,7 @@ def tool_nudge(text: str, *, has_ops: bool) -> str | None:
             "If they correct a mishearing, call `correct_speech` with `heard` (wrong) and `meant` (right). "
             "Use `list_speech_corrections` if they ask what speech VOID has learned."
         )
-    if has_ops and _MEMORY.search(text):
+    if has_ops and _MEMORY.search(text) and not _FORGET.search(text):
         if re.search(r"\b(recall|remember what|what do you (recall|remember)|list memories)\b", text, re.I):
             notes.append(
                 "Call `recall_memory` or `list_memories` before answering from memory — include routines."
@@ -149,6 +155,10 @@ def tool_nudge(text: str, *, has_ops: bool) -> str | None:
             notes.append("Call `remember_routine` with the workflow in one or two clear sentences.")
         else:
             notes.append("Call `remember` with the fact to store. Confirm briefly after it succeeds.")
+    if has_ops and _FORGET.search(text):
+        notes.append(
+            "Call `forget_memory` with the words of the memory to remove. If several match, say which ones and ask."
+        )
     if has_ops and _LIST.search(text):
         notes.append(
             "Use `list_projects`, `list_workflows`, `list_agents`, or `list_memories` as fits the ask — "

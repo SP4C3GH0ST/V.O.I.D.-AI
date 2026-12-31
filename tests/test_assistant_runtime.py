@@ -1,7 +1,8 @@
 """The assistant loop against a scripted Ollama: no model and no network."""
 
+import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -9,9 +10,19 @@ from typing import Any
 import httpx
 import pytest
 
-from void.control import documents, search
+from void.control import access, app_search, desktop, documents, search
+from void.personal import habits
 from void.runtime.assistant import HARD_MAX_STEPS, AssistantRuntime, _unfinished, trim_history, with_time
-from void.runtime.base import Chunk, Completed, ModelNotAllowed, RuntimeError_, ToolFinished, ToolStarted
+from void.runtime.base import (
+    Chunk,
+    Completed,
+    ModelNotAllowed,
+    RuntimeError_,
+    Thinking,
+    ToolFinished,
+    ToolStarted,
+    reading,
+)
 
 MODEL = "ollama/qwen3:8b"
 NOTE = {"function": {"name": "create_note", "arguments": {"filename": "n", "text": "hi"}}}
@@ -230,6 +241,40 @@ def test_a_chatgpt_tile_ask_is_not_a_lighting_job() -> None:
     assert "set_lighting" not in (miss or "")
 
 
+async def test_a_reply_that_is_cut_short_is_closed_at_once() -> None:
+    """The model must not go on writing for nobody after an interruption."""
+    closed: list[str] = []
+
+    async def model() -> AsyncIterator[int]:
+        try:
+            for n in range(100):
+                yield n
+        finally:
+            closed.append("model")
+
+    async def runtime() -> AsyncIterator[int]:
+        try:
+            async with reading(model()) as parts:
+                async for part in parts:
+                    yield part
+        finally:
+            closed.append("runtime")
+
+    async def run() -> None:
+        async with reading(runtime()) as chunks:
+            async for _ in chunks:
+                await asyncio.sleep(
+                    30
+                )  # cut while a piece is being written down, not while waiting for the model
+
+    task = asyncio.create_task(run())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert closed == ["model", "runtime"]
+
+
 def test_a_click_is_not_enough_to_claim_the_theme_changed() -> None:
     lights = "change the lighting to winter"
     assert _unfinished(lights, ['screen_click_at({"x": 1, "y": 2}) → OK: Clicked']) is not None
@@ -244,3 +289,116 @@ def test_a_click_is_not_enough_to_claim_the_theme_changed() -> None:
         )
         is None
     )
+
+
+# Searching inside an app
+
+
+def _found(results: list[str], **kw: Any) -> Callable[..., app_search.Found]:
+    def search_in(app: str, queries: list[str], **_: Any) -> app_search.Found:
+        return app_search.Found(app, queries[0], app_search.LINK, app, results, **kw)
+
+    return search_in
+
+
+@pytest.fixture
+def _allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(access, "may_open", lambda _name: (True, ""))
+    monkeypatch.setattr(access, "block_interrupt", lambda: False)
+
+
+def _no_model(_n: int, _body: dict[str, Any]) -> httpx.Response:
+    raise AssertionError("the model was asked")
+
+
+@pytest.mark.usefixtures("_allowed")
+async def test_a_search_in_an_app_reports_what_its_window_shows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = ["Adobe Acrobat Reader DC, Free, 4.4 stars", "Adobe Express: Photos, Free", "Adobe Lightroom"]
+    monkeypatch.setattr(app_search, "search", _found(names))
+    chunks, _ = await _run(tmp_path, _no_model, text="open the Microsoft Store and search for adobe")
+    done = chunks[-1]
+    assert isinstance(done, Completed)
+    assert "Adobe Acrobat Reader DC, Adobe Express: Photos and Adobe Lightroom" in done.text
+    assert done.extra["options"][0] == "Open Adobe Acrobat Reader DC"
+    assert done.extra["dialogue"]["results"] == names
+    started = next(c for c in chunks if isinstance(c, ToolStarted))
+    assert (started.tool, started.target) == ("app_search", "adobe")
+
+
+@pytest.mark.usefixtures("_allowed")
+async def test_a_failed_search_in_an_app_goes_on_with_the_screen_and_claims_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fails(*_a: Any, **_k: Any) -> app_search.Found:
+        raise desktop.DesktopError("no search box is visible in Microsoft Store")
+
+    monkeypatch.setattr(app_search, "search", fails)
+    chunks, bodies = await _run(
+        tmp_path,
+        lambda _n, _b: _reply("I could not search there."),
+        text="search for adobe in the microsoft store",
+        max_steps=1,
+    )
+    first = next(c for c in chunks if isinstance(c, ToolFinished))
+    assert first.tool == "app_search" and not first.verified
+    asked = bodies[0]["messages"][-1]["content"]
+    assert "no search box is visible" in asked and "screen_see" in asked
+    offered = {t["function"]["name"] for t in bodies[0]["tools"]}
+    assert {"screen_see", "screen_click_at", "screen_scroll"} <= offered and "browser_search" not in offered
+
+
+@pytest.mark.usefixtures("_allowed")
+async def test_open_the_first_one_is_done_without_a_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pressed: list[str] = []
+    monkeypatch.setattr(app_search, "search", _found(["Figma, Free", "Figma Beta"]))
+
+    def press(_app: str, name: str) -> str:
+        pressed.append(name)
+        return "Opened it"
+
+    monkeypatch.setattr(app_search, "press", press)
+    chunks, _ = await _run(
+        tmp_path, _no_model, text="search figma in the microsoft store and open the first one"
+    )
+    assert pressed == ["Figma, Free"]
+    assert (
+        isinstance(chunks[-1], Completed)
+        and chunks[-1].text == "\u201cFigma\u201d is open in Microsoft Store."
+    )
+
+
+async def test_an_app_that_is_not_allowed_is_not_touched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(access, "may_open", lambda _name: (False, "NEEDS_PERMISSION"))
+    monkeypatch.setattr(app_search, "search", lambda *_a, **_k: pytest.fail("it was searched"))
+    ask = "search for adobe in the microsoft store"
+    chunks, _ = await _run(tmp_path, _no_model, text=ask)
+    done = chunks[-1]
+    assert isinstance(done, Completed) and "not allowed" in done.text
+    assert done.extra["permission"] == {"app": "Microsoft Store", "again": ask}
+
+
+async def test_what_worked_before_is_told_to_the_model_the_next_time(tmp_path: Path) -> None:
+    ask = "put my usual focus setup on the screen"
+    habits.note_task(ask, ["open_app 'Spotify': Spotify: opened", "set_volume: Volume 30%"])
+    _, bodies = await _run(tmp_path, lambda _n, _b: _reply("Done."), text=ask, max_steps=1)
+    assert "set_volume: Volume 30%" in bodies[0]["messages"][-1]["content"]
+
+
+async def test_thinking_is_passed_on_apart_from_the_answer(tmp_path: Path) -> None:
+    def answer(_n: int, _b: dict[str, Any]) -> httpx.Response:
+        lines = [
+            {"message": {"thinking": "They said hello."}, "done": False},
+            {"message": {"content": "Hello."}, "done": False},
+            {"message": {}, "done": True},
+        ]
+        return httpx.Response(200, text="\n".join(map(json.dumps, lines)))
+
+    chunks, _ = await _run(tmp_path, answer)
+    assert [c.text for c in chunks if isinstance(c, Thinking)] == ["They said hello."]
+    assert chunks[-1] == Completed("Hello.", {"prompt_tokens": 0, "completion_tokens": 0})

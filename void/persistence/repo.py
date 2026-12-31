@@ -180,16 +180,32 @@ async def chat_turns(s: AsyncSession, session_ref: str, limit: int = 60) -> list
     return [{"role": kinds[kind], "content": content or ""} for kind, content in reversed(rows.all())]
 
 
+async def last_reply(s: AsyncSession, conversation_id: UUID) -> dict[str, Any]:
+    """What V.O.I.D. last said here, with the state of a question it asked. Empty before the first reply."""
+    payload = await s.scalar(
+        select(EventRow.payload)
+        .where(
+            EventRow.conversation_id == conversation_id,
+            EventRow.type == EventType.MODEL_STREAM_COMPLETED.value,
+        )
+        .order_by(EventRow.seq.desc())
+        .limit(1)
+    )
+    return dict(payload or {})
+
+
 async def conversation_history(s: AsyncSession, conversation_id: UUID, limit: int) -> list[Event]:
-    """The newest `limit` events in order. Deltas of succeeded runs are left out: the completion has the text."""
+    """The newest `limit` events in order. Deltas of succeeded runs are left out: a later event has the text."""
     finished = select(RunRow.id).where(
         RunRow.conversation_id == conversation_id, RunRow.status == RunStatus.SUCCEEDED.value
     )
+    live = (EventType.MODEL_STREAM_DELTA.value, EventType.MODEL_THINKING_DELTA.value)
     rows = await s.scalars(
         select(EventRow)
         .where(
             EventRow.conversation_id == conversation_id,
-            or_(EventRow.type != EventType.MODEL_STREAM_DELTA.value, EventRow.run_id.not_in(finished)),
+            EventRow.type != EventType.RUN_STAGE.value,
+            or_(EventRow.type.not_in(live), EventRow.run_id.not_in(finished)),
         )
         .order_by(EventRow.seq.desc())
         .limit(limit)

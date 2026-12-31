@@ -13,6 +13,7 @@ import type {
   FileOpenOut,
   FilePreviewOut,
   FileRevealOut,
+  GreetingOut,
   Health,
   ImageOut,
   ModelWarmOut,
@@ -217,6 +218,8 @@ export interface VoidBridge {
       never_interrupt_fullscreen: boolean;
     }>
   >;
+  /** The words a new chat or a voice conversation opens with. */
+  greeting(): Promise<BridgeResult<GreetingOut>>;
   voiceStatus(): Promise<BridgeResult<VoiceStatusOut>>;
   speak(text: string): Promise<BridgeResult<VoiceActionOut>>;
   stopSpeaking(): Promise<BridgeResult<VoiceActionOut>>;
@@ -349,6 +352,7 @@ export const CHANNELS = {
   accessGrantsCreate: "void:access:create",
   accessGrantsRevoke: "void:access:revoke",
   accessPolicySet: "void:access:policy",
+  greeting: "void:greeting",
   voiceStatus: "void:voice:status",
   voiceSpeak: "void:voice:speak",
   voiceStop: "void:voice:stop",

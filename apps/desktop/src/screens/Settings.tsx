@@ -125,15 +125,16 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
             "Point each model type at the folder that holds its files. Use Browse to pick a folder, or Search to look on this PC."}
         </p>
         {models ? (
-          <div className="form-grid">
+          <div className="folder-grid">
             {models.folders.map((row) => (
-              <label key={row.kind} className="hud-field">
+              <div key={row.kind} className="folder-field">
                 <span className="hud-label">{row.kind}</span>
                 <span className="hint">{row.hint}</span>
-                <input className="hud-input" readOnly value={row.path || "not set"} />
+                <input className="hud-input" aria-label={`${row.kind} folder`} readOnly value={row.path || "not set"} title={row.path || undefined} />
                 <button
                   type="button"
                   className="hud-btn"
+                  aria-label={`Browse for the ${row.kind} folder`}
                   onClick={() => {
                     void window.void.pickFolder().then(async (picked) => {
                       if (!picked.ok || !picked.value) return;
@@ -147,7 +148,7 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
                 >
                   Browse
                 </button>
-              </label>
+              </div>
             ))}
             <button
               type="button"

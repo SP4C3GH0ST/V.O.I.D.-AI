@@ -8,9 +8,11 @@ import hmac
 import io
 import logging
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -24,8 +26,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from services.api import tasks
 from services.api.agent_service import AgentCapacity, AgentRunRejected, AgentService
 from services.api.companion import Companion, CompanionOut, Preferences
+from services.api.dialogue import Dialogue
 from services.api.events import EventBus, EventWriter, SubscriberOverflow
 from services.api.project_service import ProjectRunRejected, ProjectService
 from services.api.runs import ACTOR_VOID, ConversationGone, RunCapacity, RunConflict, RunManager
@@ -61,7 +65,6 @@ from void.domain.models import (
     MemoryItem,
     MemoryKind,
     MemoryPrivacy,
-    NodeKind,
     NodeStatus,
     PolicyDecisionKind,
     ProjectEdgeSpec,
@@ -77,10 +80,12 @@ from void.domain.models import (
     ToolTestReport,
     utcnow,
 )
-from void.memory import looks_like_secret
 from void.persistence import agent_repo, memory_repo, project_repo, repo, speech_repo, tool_repo
 from void.persistence.db import make_engine, make_sessionmaker
-from void.projects import ProjectPlanError, demo_report_plan, next_weekly_run, task_plan, validate_dag
+from void.personal import habits
+from void.personal.profile import address, learn_address
+from void.projects import ProjectPlanError, next_weekly_run, validate_dag
+from void.runtime import greeting
 from void.runtime.assistant import AssistantRuntime
 from void.runtime.base import AgentRuntime, RuntimeUnavailable
 from void.runtime.fixture import FixtureRuntime
@@ -97,6 +102,7 @@ log = logging.getLogger("void.api")
 
 API_VERSION = "0.1.0"
 MIN_TOKEN_CHARS = 32
+NEWS_FRESH = timedelta(hours=12)
 OWNER = Principal(id="owner", device_id="desktop", is_owner=True)
 LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1", "[::1]"]
 WS_POLICY_VIOLATION = 1008
@@ -114,6 +120,18 @@ class MessageIn(BaseModel):
     deep: bool = False
     # Deep: look things up with this model, then write the answer with `model`. Same model is fine.
     research_model: str | None = None
+    # The owner's time zone, for a schedule set in the conversation.
+    timezone: str | None = Field(default=None, max_length=64)
+
+
+class GreetingOut(BaseModel):
+    """How a new chat or a voice conversation opens."""
+
+    heading: str
+    hello: str
+    line: str
+    news: str | None = None
+    """One thing that really happened, such as a task that finished. None when there is nothing."""
 
 
 class ConversationPatch(BaseModel):
@@ -472,11 +490,14 @@ class AppState:
     broker: PolicyBroker
     voice: VoiceService
     companion: Companion
+    dialogue: Dialogue
     runtime_error: str | None = None
     warm_tasks: set[asyncio.Task[None]] = field(default_factory=set)
     warming_models: set[str] = field(default_factory=set)
     ready_models: set[str] = field(default_factory=set)
     boot_started_at: float = 0.0
+    greeted: deque[str] = field(default_factory=lambda: deque(maxlen=5))
+    """The lines used lately, so a new chat does not open with the same one."""
 
 
 def build_runtime(
@@ -548,6 +569,12 @@ def create_app(
             timeout_s=settings.run_timeout_s,
             voice=voice,
         )
+        projects = ProjectService(
+            writer,
+            rt,
+            default_model=settings.default_model,
+            workspace_dir=settings.workspace_dir,
+        )
         state = AppState(
             settings=settings,
             token=api_token,
@@ -566,12 +593,7 @@ def create_app(
                 router=ModelRouter(privacy_mode=settings.privacy_mode),
                 default_model=settings.default_model,
             ),
-            projects=ProjectService(
-                writer,
-                rt,
-                default_model=settings.default_model,
-                workspace_dir=settings.workspace_dir,
-            ),
+            projects=projects,
             tools_factory=ToolFactoryService(
                 writer,
                 sandbox=SandboxRunner(
@@ -583,6 +605,7 @@ def create_app(
             ),
             broker=PolicyBroker(),
             voice=voice,
+            dialogue=Dialogue(sm, writer, projects),
         )
         state.voice.attach_loop()
         voice.on_interrupt = state.runs.cancel_spoken
@@ -642,6 +665,7 @@ def create_app(
                     await mem_s.commit()
             except Exception:
                 log.exception("personal profile setup failed")
+        state.runs.talk = state.dialogue
         settings.workspace_dir.mkdir(parents=True, exist_ok=True)
         app.state.void = state
         warming: asyncio.Task[None] | None = None
@@ -788,6 +812,19 @@ async def _prepare_tool(
             f"invalid arguments: {str(e)[:200]}",
         )
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
+
+
+async def _task_news(st: AppState, principal_id: str) -> str | None:
+    """The newest task that finished while nobody was looking, told once."""
+    async with st.sm() as s:
+        runs = await project_repo.list_project_runs(s, principal_id=principal_id, limit=5)
+        done = next((r for r in runs if r.status is NodeStatus.SUCCEEDED and r.ended_at is not None), None)
+        if done is None or done.ended_at is None or utcnow() - done.ended_at > NEWS_FRESH:
+            return None
+        plan = await project_repo.get_plan(s, principal_id=principal_id, project_id=done.project_id)
+    if plan is None or not await asyncio.to_thread(habits.first_time_told, str(done.id)):
+        return None
+    return f"\u201c{plan.name}\u201d finished at {done.ended_at.astimezone():%H:%M}."
 
 
 async def _usable_models(st: AppState) -> set[str]:
@@ -1080,6 +1117,8 @@ def _routes(app: FastAPI) -> None:
         if len(body.text) > st.settings.max_message_chars:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "message too long")
         model = st.companion.model_for(model, body.spoken)
+        if body.timezone:
+            st.dialogue.use_timezone(body.timezone)
         deep = bool(body.deep) or (research is not None and research != model)
         if deep and research is None:
             research = model
@@ -1760,6 +1799,21 @@ def _routes(app: FastAPI) -> None:
         )
         return approval
 
+    @app.get("/v1/greeting", response_model=GreetingOut)
+    async def greet(
+        request: Request, p: Annotated[Principal, Depends(authorize(Action.CONVERSATION_READ))]
+    ) -> GreetingOut:
+        st = _state(request)
+        now = datetime.now().astimezone()
+        said = greeting.line(now, st.greeted)
+        st.greeted.append(said)
+        return GreetingOut(
+            heading=greeting.heading(now),
+            hello=greeting.hello(now, address()),
+            line=said,
+            news=await _task_news(st, p.id),
+        )
+
     @app.get("/v1/voice/status", response_model=VoiceStatusOut)
     async def voice_status(
         request: Request, _: Annotated[Principal, Depends(authorize(Action.VOICE_USE))]
@@ -2058,6 +2112,7 @@ def _routes(app: FastAPI) -> None:
             item = await st.writer.write(tx)
         except memory_repo.MemoryRejected as e:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
+        learn_address(item.content)
         await _audit(
             st,
             p.id,
@@ -2114,6 +2169,7 @@ def _routes(app: FastAPI) -> None:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
         if item is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "memory not found")
+        learn_address(item.content)
         await _audit(
             st,
             p.id,
@@ -2815,61 +2871,17 @@ def _routes(app: FastAPI) -> None:
     ) -> ProjectPlan:
         st = _state(request)
         try:
-            configured = body.online is not None or body.depth is not None or body.saves is not None
-            if configured:
-                name, desc, nodes, edges = task_plan(
-                    body.topic,
-                    online=True if body.online is None else body.online,
-                    depth=body.depth or "full",
-                    saves=body.saves,
-                )
-            else:
-                name, desc, nodes, edges = demo_report_plan(body.topic)
-            guide = body.guidelines.strip()
-            if guide:
-                if looks_like_secret(guide):
-                    raise ProjectPlanError("guidelines are invalid")
-                desc = f"{desc} Owner guidelines: {guide[:500]}"
-                rebuilt: list[ProjectNodeSpec] = []
-                for node in nodes:
-                    if node.kind is NodeKind.AGENT:
-                        room = max(0, 4_000 - len(node.prompt) - 24)
-                        rebuilt.append(
-                            ProjectNodeSpec(
-                                id=node.id,
-                                kind=node.kind,
-                                title=node.title,
-                                prompt=f"{node.prompt}\n\n# Owner guidelines\n{guide[:room]}",
-                                max_retries=node.max_retries,
-                                effect_key=node.effect_key,
-                            )
-                        )
-                    else:
-                        rebuilt.append(node)
-                nodes = rebuilt
-                validate_dag(nodes, edges)
-            custom = body.name.strip()
-            if custom:
-                if looks_like_secret(custom):
-                    raise ProjectPlanError("name is invalid")
-                name = custom
+            built = tasks.build_plan(
+                body.topic,
+                guidelines=body.guidelines,
+                name=body.name,
+                online=body.online,
+                depth=body.depth,
+                saves=body.saves,
+            )
         except ProjectPlanError as e:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
-
-        async def tx(s: AsyncSession) -> tuple[ProjectPlan, list[Event]]:
-            plan = await project_repo.create_plan(
-                s, principal_id=p.id, name=name, description=desc, nodes=nodes, edges=edges
-            )
-            ev = await repo.append_event(
-                s,
-                EventType.PROJECT_UPDATED,
-                actor=p.id,
-                correlation_id=plan.id,
-                payload={"project_id": str(plan.id), "name": plan.name, "status": plan.status.value},
-            )
-            return plan, [ev]
-
-        plan = await st.writer.write(tx)
+        plan = await tasks.create(st.writer, actor=p.id, plan=built)
         await _audit(
             st,
             p.id,
@@ -2965,11 +2977,14 @@ def _routes(app: FastAPI) -> None:
         request: Request,
         project_id: UUID,
         p: Annotated[Principal, Depends(authorize(Action.PROJECT_RUN))],
+        approved: Annotated[
+            bool, Query(description="The owner pressed Run: do not stop again for approval")
+        ] = False,
     ) -> ProjectRunRecord:
         st = _state(request)
         plan = await _owned_project(st, project_id, p)
         try:
-            run = await st.projects.start_run(principal_id=p.id, plan=plan)
+            run = await st.projects.start_run(principal_id=p.id, plan=plan, approved=approved)
         except ProjectRunRejected as e:
             raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
         await _audit(

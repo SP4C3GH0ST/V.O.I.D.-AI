@@ -128,3 +128,42 @@ def test_webpage_ask_writes_html_even_if_the_model_sends_python(tmp_path: Path) 
     path = Path(result.detail["file"]["location"])
     assert path.suffix == ".html"
     assert "<html" in path.read_text(encoding="utf-8").lower()
+
+
+class _Ops:
+    def __init__(self) -> None:
+        self.gone: list[str] = []
+
+    def forget(self, query: str) -> str:
+        self.gone.append(query)
+        return "Forgot it." if query != "nothing" else "FAILED: no saved memory says that."
+
+
+def test_a_memory_is_removed_only_when_the_owner_asks(tmp_path: Path) -> None:
+    ops = _Ops()
+    refused = Toolbox(tmp_path, "what do you know about jazz", ops=ops).run(
+        "forget_memory", {"query": "jazz"}
+    )
+    assert not refused.verified and ops.gone == []
+    asked = Toolbox(tmp_path, "forget that I like jazz", ops=ops)
+    assert asked.run("forget_memory", {"query": "jazz"}).verified and ops.gone == ["jazz"]
+    # "Not found" is never reported as done.
+    assert not asked.run("forget_memory", {"query": "nothing"}).verified
+
+
+def test_a_personal_script_needs_a_task_that_keeps_coming_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from void.personal import habits
+
+    def offered(text: str) -> bool:
+        names = {t["function"]["name"] for t in Toolbox(tmp_path, text, ops=_Ops()).specs()}
+        return "save_personal_script" in names
+
+    monkeypatch.setattr(habits, "is_repeated", lambda _text: False)
+    assert not offered("rename the photos in my camera folder")
+    assert offered("save a script for this")
+    result = Toolbox(tmp_path, "rename the photos").run("save_personal_script", {"name": "x", "body": "1"})
+    assert not result.verified and "keeps coming back" in result.for_model
+    monkeypatch.setattr(habits, "is_repeated", lambda _text: True)
+    assert offered("rename the photos in my camera folder")

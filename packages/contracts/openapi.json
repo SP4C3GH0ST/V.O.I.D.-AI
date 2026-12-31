@@ -1051,6 +1051,9 @@
           "conversation.user_submitted",
           "model.stream.delta",
           "model.stream.completed",
+          "model.thinking.delta",
+          "model.thinking",
+          "run.stage",
           "run.state.changed",
           "system.degraded",
           "system.stopped",
@@ -1072,6 +1075,7 @@
           "project.run.started",
           "project.node.updated",
           "project.run.finished",
+          "project.step",
           "tool.factory.updated",
           "tool.sandbox.finished",
           "skill.updated"
@@ -1278,6 +1282,41 @@
           "text"
         ],
         "title": "FileWriteIn",
+        "type": "object"
+      },
+      "GreetingOut": {
+        "description": "How a new chat or a voice conversation opens.",
+        "properties": {
+          "heading": {
+            "title": "Heading",
+            "type": "string"
+          },
+          "hello": {
+            "title": "Hello",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "string"
+          },
+          "news": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "News"
+          }
+        },
+        "required": [
+          "heading",
+          "hello",
+          "line"
+        ],
+        "title": "GreetingOut",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -1623,6 +1662,18 @@
             "minLength": 1,
             "title": "Text",
             "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
           }
         },
         "required": [
@@ -5168,6 +5219,24 @@
         "summary": "Write Workspace File"
       }
     },
+    "/v1/greeting": {
+      "get": {
+        "operationId": "greet_v1_greeting_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GreetingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Greet"
+      }
+    },
     "/v1/health": {
       "get": {
         "operationId": "health_v1_health_get",
@@ -6251,6 +6320,18 @@
               "format": "uuid",
               "title": "Project Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "The owner pressed Run: do not stop again for approval",
+            "in": "query",
+            "name": "approved",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "The owner pressed Run: do not stop again for approval",
+              "title": "Approved",
+              "type": "boolean"
             }
           }
         ],

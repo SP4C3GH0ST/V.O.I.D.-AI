@@ -1,6 +1,77 @@
 # Progress log
 
-**Current state:** Phases 0 to 7 pushed; hardening of 25, 28 and 29 Dec 2026 also on `main`. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+**Current state:** Phases 0 to 7 pushed; hardening of 25, 28, 29 and 30 Dec 2026 also on `main`. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+
+## Hardening: conversation, tasks, PC control, layout, install (30 Dec 2026)
+
+Not a numbered phase. Follows H11–H13.
+
+**Checks on the owner's PC:** 586 unit tests passed, 1 skipped; 68 database tests passed; 55 desktop unit tests passed;
+33 Playwright app tests passed, with every tab at three window sizes. `ruff`, `mypy` and `tsc` are clean. Three spoken
+conversations passed with real speech recognition, two of them with the real model. A clean copy without personal data
+installs, builds and passes the unit tests. The live tests that open Notepad or Excel, or look at the screen, were not
+run.
+
+### H14 Conversation (Phases 1 and 3)
+
+- Chat shows the work as it happens: reasoning, each tool with what it works on, what was said in between, and what
+  came back. When the reply is done this folds into one line, which opens again on a click.
+- An answer appears evenly while it is written, and half-written marks no longer flash as text.
+- V.O.I.D. can answer with a question, and offers quick answers as buttons. "That will be all", "stop" or a goodbye
+  ends the subject with a short word, and it goes back to listening.
+- A new chat and a new voice conversation open with a short greeting that fits the time of day and uses the name the
+  owner taught. "Call me …" is remembered, and "forget that …" removes exactly one memory.
+- "Latest" sits above the message box. In a new chat the heading and message box stay in place, and only the ideas
+  below scroll.
+
+### H15 Tasks (Phase 6)
+
+- "Schedule a task" by voice or in chat asks for the same things as the form, one question at a time. The name may be
+  left out.
+- A task the owner starts runs through to the end without a second approval. It used to be offered again as ready to
+  run. One with a schedule waits for its time.
+- The Tasks tab is split into Live now, Planned and Finished, with one button for the next thing to do.
+- Files are named after the task. Each used to be written three times with the same text; now it is written once.
+
+### H16 PC control (Phase 3)
+
+- V.O.I.D. searches inside apps: it finds the app's own search box, types, reads the results and opens one. It checks
+  that the app is in front before it types.
+- If the app, or the website, is already open, it asks whether to use that or a new one, and learns the usual answer.
+- Looking at the screen also gives a numbered list of buttons, fields and text, so it presses a named thing instead
+  of guessing pixels. It can scroll. Apps that name nothing are read by text recognition.
+- It keeps short notes of what worked for a task. A personal script is offered only for a task that keeps coming back.
+
+### H17 Voice and desktop (Phases 2 and 3)
+
+- Speech has one level. Sentences differed by up to 5 dB, and the voice dropped when it thought someone was talking.
+- Talking over a reply is noticed by adding up several looks instead of three strong ones in a row. In 134 simulated
+  rooms it noticed 49 of 72 interruptions, against 35 before, about 1.4 s after the first word. V.O.I.D. never
+  stopped for its own voice (32 cases). Someone else talking stopped it in 10 of 32, against 9. Beside a speaker 11 dB
+  louder than the owner, about half still goes unnoticed; "stop" is a separate check and was not changed.
+- The first words said over a reply are kept, and so is a quick answer given right after one. Both could be lost.
+- "Turn it on.", "Log in." and other sentences that end in a small word are answered at once. They used to be taken
+  for unfinished, which could cost 25 s.
+- A reply that is cut short stops at once in the model too. It could go on writing unseen for a minute.
+- "No thanks" is no longer heard as "Thank you", and "avoid" stays "avoid" unless V.O.I.D. is addressed.
+- Every tab is checked at three window sizes for parts that are cut off or overlap. Smaller windows are possible, from
+  1000 by 600.
+- Form fields, lists and buttons are aligned the same way on every tab, and keyboard focus is visible on them.
+
+### H18 Install and privacy (Phase 8, first part)
+
+- `Install VOID.cmd` installs V.O.I.D. on another PC. The speech-recognition models are now fetched at setup; one of
+  them was never downloaded on a new PC.
+- Page lookups no longer send a link to the owner's GitHub account.
+- More kinds of keys are recognised as secrets, so they are not stored or shown. A password field is never taken for
+  a search box.
+
+**Not tried:** the installer on a PC that has nothing installed; a search in the real Microsoft Store; a conversation
+with a real microphone. Conversations were tried with recorded speech in a simulated room: greeting to goodbye, talking
+over a reply, and a long story.
+
+**Dependency audit:** npm, none. Python, one: CVE-2026-137940 in Pillow 13.0.0 (`ImageMath` can crash on a crafted
+TIFF), as before. VOID does not use `ImageMath`, and no fixed version exists yet.
 
 ## Hardening: report pages, app checks, code checks (29 Dec 2026)
 

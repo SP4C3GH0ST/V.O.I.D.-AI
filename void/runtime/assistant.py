@@ -19,8 +19,10 @@ from uuid import uuid4
 import httpx
 
 from void.domain.models import ComponentHealth
-from void.personal.profile import lighting_app, names_own_app, tile_app
+from void.personal import habits
+from void.personal.profile import address, lighting_app, names_own_app, tile_app
 from void.runtime import research
+from void.runtime.app_search import AppSearch, on_this_pc, requested_result, shorten
 from void.runtime.base import (
     Chunk,
     Completed,
@@ -28,10 +30,14 @@ from void.runtime.base import (
     ModelNotAllowed,
     RuntimeError_,
     RuntimeUnavailable,
+    Stage,
+    Thinking,
     ToolFinished,
     ToolStarted,
+    reading,
 )
 from void.runtime.persona import SOUL
+from void.runtime.steps import finished, started, worked
 from void.runtime.toolbox import LABELS, Toolbox, ToolResult
 
 log = logging.getLogger("void.runtime")
@@ -116,7 +122,8 @@ Everything the tabs can do is available here as tools. When the owner asks for s
 call the tool — do not explain how they could click a tab, and do not only describe a plan.
 
 - Search / news / look up / research a topic: `web_search`, `news_search`, `read_page`, `read_article`.
-- Memory: `remember`, `remember_routine`, `recall_memory`, `list_memories`.
+- Memory: `remember`, `remember_routine`, `recall_memory`, `list_memories`, `forget_memory` (only when they ask to
+  forget something). How they want to be called is a memory too: use that name from then on.
 - Speech learning: `correct_speech` (heard → meant), `list_speech_corrections`. Auto-learns when they say
   "I said X not Y" aloud. Call the tool only when they correct what you heard. If they correct what you
   said, saw, or claimed, do not call `correct_speech`.
@@ -160,6 +167,9 @@ call the tool — do not explain how they could click a tab, and do not only des
   result and presses Play/Watch, checks Chrome reports playback), `browser_look` (numbered controls on the tab),
   `browser_click`, `browser_type`. For "search/play X on <site>" use these — not `open_website`. Opening a
   homepage is not a search and not playback. Resolve "it"/"the series" from the conversation into the real title.
+- Searching inside an app on this PC (Microsoft Store, Steam, Spotify, Settings, File Explorer): `app_search` with the
+  app and the words. It uses the window that is open, types into that app's own search box and returns what the app
+  lists. Then `app_open_result` with a name from that list. Opening an app is not a search.
 - Work like an agent: keep calling tools until the request is actually done or a real blocker only the owner can
   clear is reached (login, subscription, not on the site, permission). Never stop after one step to describe
   what you would do next — do it. If a step fails, look at the page and try another way.
@@ -202,7 +212,9 @@ call the tool — do not explain how they could click a tab, and do not only des
 - Basic peripherals: `read_peripherals` for screen brightness, speakers, and microphone. `set_brightness` changes one named monitor only. `set_microphone` changes the mic. `revert_peripheral` undoes the last of those changes. Do not make a research project for brightness or sound. Say in plain words what was read or changed.
 - Memories are grouped into folders. Use every standing memory that applies. Save a new memory into the folder that fits, or a new folder if none fit.
 - Before a project runs, tell the owner in plain words what it can access and what it can change. The owner can start, approve, or deny it from this chat.
-- Screen work: call `screen_see`, look at the picture, then `screen_click_at` / `screen_keys` / `screen_press`.
+- Screen work: call `screen_see`. It returns the picture and a numbered list of the controls that are really there.
+  Press one with `screen_click_at` and its `control` number; use x and y only for something without a number.
+  `screen_scroll` shows what is further down. Then `screen_keys` / `screen_press`.
   Do the task on screen. Do not search the web for how to use an app, and do not stop after opening it.
   After each click, look again. Keep going until the screen shows the request is done.
 - Other apps: `screen_read`, `screen_click`, `screen_type` read and operate a granted app's window without
@@ -687,6 +699,23 @@ class AssistantRuntime:
         from void.runtime.model_route import is_auto, pick_model, wants_code_model
 
         asked_early = text if owner_text is None else owner_text
+        app_ask: AppSearch | None = None
+        result_ask: tuple[str, str] | None = None
+        in_app: list[ToolResult] = []
+        if allowed_tools is None:
+            from void.runtime.intent import forbids_opening as keep_shut
+
+            if not keep_shut(asked_early):
+                result_ask = requested_result(asked_early)
+                app_ask = None if result_ask else await asyncio.to_thread(on_this_pc, asked_early)
+        if app_ask is not None or result_ask is not None:
+            # A search in an app needs no model: it starts at once and reports what the window shows.
+            settled = False
+            async for event in self._in_app(asked_early, app_ask, result_ask, in_app):
+                settled = settled or isinstance(event, Completed)
+                yield event
+            if settled:
+                return
         if is_auto(model):
             installed = await self.installed_ids()
             model = pick_model(
@@ -748,6 +777,10 @@ class AssistantRuntime:
         if no_open:
             needed_app = None
             needed_edge = None
+            site_action = None
+        if in_app:
+            # The app is already up and searched. Opening it again would only take the results away.
+            needed_app = None
             site_action = None
         if (
             need_run
@@ -826,6 +859,8 @@ class AssistantRuntime:
             force_notice_text=need_notice_text,
             force_folder_size=need_folder_size,
             force_move_risk=need_move_risk,
+            app_ask=app_ask,
+            result_ask=result_ask,
         )
         needed_forced = list(needed_pc)
         if need_notice_text:
@@ -995,6 +1030,27 @@ class AssistantRuntime:
                 "Do not open Google or Chrome for this.]"
             )
 
+        if in_app:
+            app_name = app_ask.app if app_ask is not None else result_ask[0] if result_ask is not None else ""
+            if in_app[-1].verified and app_ask is not None:
+                user_text += (
+                    f"\n\n[VOID: {app_name} is open and searched. {in_app[-1].for_model}\n"
+                    f"Now do the rest: {app_ask.then}. To work in it use `app_open_result`, or `screen_see` and then "
+                    "`screen_click_at`. If it only asks to tell or list something, answer from what is above.]"
+                )
+            else:
+                user_text += (
+                    f"\n\n[VOID: The quick way did not work in {app_name}: {in_app[-1].summary}. Do it on screen: "
+                    f"`screen_see` with app={app_name!r}, press its search box with `screen_click_at`, `screen_keys` "
+                    "the words, `screen_press` enter, then `screen_see` again. Say it is done only when the results "
+                    "are on that screenshot.]"
+                )
+        elif allowed_tools is None and (before := await asyncio.to_thread(habits.steps_for, asked)):
+            user_text += (
+                "\n\n[VOID: This was done before on this PC. What worked then, in order: "
+                + "; ".join(before)
+                + ". Take the same way, and check the result as always.]"
+            )
         if nudge := tool_nudge(asked, has_ops=self._ops is not None):
             user_text += nudge
         messages: list[Message] = [
@@ -1015,14 +1071,17 @@ class AssistantRuntime:
         screen_proofs = 0
         last_goal_next: str | None = None
         verified_tools: set[str] = set()
-        tool_log: list[str] = []
+        tool_log: list[str] = [
+            _log_line("app_search" if app_ask is not None else "app_open_result", {}, r) for r in in_app
+        ]
+        steps_done: list[str] = []
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
         planner = lookup or model
-        if (
-            allowed_tools is None
-            and not page_turn
-            and (plan := await self._plan(planner, messages, toolbox, asked, spoken))
-        ):
+        plan: research.Plan | None = None
+        if allowed_tools is None and not page_turn:
+            yield Stage("Working out what this needs")
+            plan = await self._plan(planner, messages, toolbox, asked, spoken)
+        if plan is not None:
             # PC / open / play / size tasks — do not substitute research for local tools.
             if (
                 need_browser
@@ -1044,9 +1103,9 @@ class AssistantRuntime:
         for step in range(step_cap + 1):
             if step == 0 and needed_close and "close_app" not in used_tools:
                 call_id = uuid4().hex
-                yield ToolStarted(call_id, "close_app", LABELS.get("close_app", "Closing an app"))
+                yield started(call_id, "close_app", {"name": needed_close})
                 result = await asyncio.to_thread(toolbox.run, "close_app", {"name": needed_close})
-                yield ToolFinished(call_id, "close_app", result.summary, result.verified, result.detail)
+                yield finished(call_id, "close_app", result)
                 done.append(result.summary)
                 used_tools.append("close_app")
                 tool_log.append(_log_line("close_app", {"name": needed_close}, result))
@@ -1057,18 +1116,16 @@ class AssistantRuntime:
             if step == 0 and needed_edge and "edge_search" not in used_tools:
                 if needed_app and "open_app" not in used_tools:
                     call_id = uuid4().hex
-                    yield ToolStarted(call_id, "open_app", LABELS.get("open_app", "Opening an app"))
+                    yield started(call_id, "open_app", {"name": needed_app})
                     opened = await asyncio.to_thread(toolbox.run, "open_app", {"name": needed_app})
-                    yield ToolFinished(call_id, "open_app", opened.summary, opened.verified, opened.detail)
+                    yield finished(call_id, "open_app", opened)
                     done.append(opened.summary)
                     used_tools.append("open_app")
                     tool_log.append(_log_line("open_app", {"name": needed_app}, opened))
                 call_id = uuid4().hex
-                yield ToolStarted(
-                    call_id, "edge_search", LABELS.get("edge_search", "Searching in Microsoft Edge")
-                )
+                yield started(call_id, "edge_search", {"query": needed_edge})
                 result = await asyncio.to_thread(toolbox.run, "edge_search", {"query": needed_edge})
-                yield ToolFinished(call_id, "edge_search", result.summary, result.verified, result.detail)
+                yield finished(call_id, "edge_search", result)
                 done.append(result.summary)
                 used_tools.append("edge_search")
                 tool_log.append(_log_line("edge_search", {"query": needed_edge}, result))
@@ -1103,18 +1160,21 @@ class AssistantRuntime:
                 or action_turn
             )
             try:
-                async for part in self._chat(model, messages, offered, reasoning):
-                    message = part.get("message") or {}
-                    if piece := message.get("content"):
-                        if said and not content and not hold_speech:
-                            piece = "\n\n" + piece.lstrip()
-                        content.append(piece)
-                        if not hold_speech:
-                            yield Delta(piece)
-                    calls.extend(message.get("tool_calls") or [])
-                    if part.get("done"):
-                        usage["prompt_tokens"] += int(part.get("prompt_eval_count") or 0)
-                        usage["completion_tokens"] += int(part.get("eval_count") or 0)
+                async with reading(self._chat(model, messages, offered, reasoning)) as parts:
+                    async for part in parts:
+                        message = part.get("message") or {}
+                        if thought := message.get("thinking"):
+                            yield Thinking(thought)
+                        if piece := message.get("content"):
+                            if said and not content and not hold_speech:
+                                piece = "\n\n" + piece.lstrip()
+                            content.append(piece)
+                            if not hold_speech:
+                                yield Delta(piece)
+                        calls.extend(message.get("tool_calls") or [])
+                        if part.get("done"):
+                            usage["prompt_tokens"] += int(part.get("prompt_eval_count") or 0)
+                            usage["completion_tokens"] += int(part.get("eval_count") or 0)
             except RuntimeError_ as e:
                 # Ollama often fails when a formula like =SUM(...) is not quoted in tool JSON.
                 if "invalid arguments" in str(e).lower() and arg_retries < 2:
@@ -1217,11 +1277,9 @@ class AssistantRuntime:
                     )
                 ):
                     call_id = uuid4().hex
-                    yield ToolStarted(call_id, "set_lighting", LABELS.get("set_lighting", "Setting lighting"))
+                    yield started(call_id, "set_lighting", {})
                     result = await asyncio.to_thread(toolbox.run, "set_lighting", {})
-                    yield ToolFinished(
-                        call_id, "set_lighting", result.summary, result.verified, result.detail
-                    )
+                    yield finished(call_id, "set_lighting", result)
                     done.append(result.summary)
                     used_tools.append("set_lighting")
                     if result.verified:
@@ -1241,9 +1299,9 @@ class AssistantRuntime:
                     for needed in missing_site:
                         args = {"site": site_action.site, "query": site_action.query}
                         call_id = uuid4().hex
-                        yield ToolStarted(call_id, needed, LABELS.get(needed, needed))
+                        yield started(call_id, needed, args)
                         result = await asyncio.to_thread(toolbox.run, needed, args)
-                        yield ToolFinished(call_id, needed, result.summary, result.verified, result.detail)
+                        yield finished(call_id, needed, result)
                         done.append(result.summary)
                         used_tools.append(needed)
                         if result.verified:
@@ -1265,9 +1323,9 @@ class AssistantRuntime:
                     lines = []
                     for needed in missing_pc:
                         call_id = uuid4().hex
-                        yield ToolStarted(call_id, needed, LABELS.get(needed, needed))
+                        yield started(call_id, needed, {})
                         result = await asyncio.to_thread(toolbox.run, needed, {})
-                        yield ToolFinished(call_id, needed, result.summary, result.verified, result.detail)
+                        yield finished(call_id, needed, result)
                         done.append(result.summary)
                         used_tools.append(needed)
                         lines.append(result.for_model if result.verified else f"FAILED: {result.summary}")
@@ -1282,9 +1340,9 @@ class AssistantRuntime:
                     continue
                 if needed_close and "close_app" not in used_tools:
                     call_id = uuid4().hex
-                    yield ToolStarted(call_id, "close_app", LABELS.get("close_app", "Closing an app"))
+                    yield started(call_id, "close_app", {"name": needed_close})
                     result = await asyncio.to_thread(toolbox.run, "close_app", {"name": needed_close})
-                    yield ToolFinished(call_id, "close_app", result.summary, result.verified, result.detail)
+                    yield finished(call_id, "close_app", result)
                     done.append(result.summary)
                     used_tools.append("close_app")
                     tool_log.append(_log_line("close_app", {"name": needed_close}, result))
@@ -1299,20 +1357,16 @@ class AssistantRuntime:
                 if needed_edge and "edge_search" not in used_tools:
                     if needed_app and "open_app" not in used_tools:
                         call_id = uuid4().hex
-                        yield ToolStarted(call_id, "open_app", LABELS.get("open_app", "Opening an app"))
+                        yield started(call_id, "open_app", {"name": needed_app})
                         opened = await asyncio.to_thread(toolbox.run, "open_app", {"name": needed_app})
-                        yield ToolFinished(
-                            call_id, "open_app", opened.summary, opened.verified, opened.detail
-                        )
+                        yield finished(call_id, "open_app", opened)
                         done.append(opened.summary)
                         used_tools.append("open_app")
                         tool_log.append(_log_line("open_app", {"name": needed_app}, opened))
                     call_id = uuid4().hex
-                    yield ToolStarted(
-                        call_id, "edge_search", LABELS.get("edge_search", "Searching in Microsoft Edge")
-                    )
+                    yield started(call_id, "edge_search", {"query": needed_edge})
                     result = await asyncio.to_thread(toolbox.run, "edge_search", {"query": needed_edge})
-                    yield ToolFinished(call_id, "edge_search", result.summary, result.verified, result.detail)
+                    yield finished(call_id, "edge_search", result)
                     done.append(result.summary)
                     used_tools.append("edge_search")
                     tool_log.append(_log_line("edge_search", {"query": needed_edge}, result))
@@ -1322,9 +1376,9 @@ class AssistantRuntime:
                     break
                 if missing_app and needed_app:
                     call_id = uuid4().hex
-                    yield ToolStarted(call_id, "open_app", LABELS.get("open_app", "Opening an app"))
+                    yield started(call_id, "open_app", {"name": needed_app})
                     result = await asyncio.to_thread(toolbox.run, "open_app", {"name": needed_app})
-                    yield ToolFinished(call_id, "open_app", result.summary, result.verified, result.detail)
+                    yield finished(call_id, "open_app", result)
                     done.append(result.summary)
                     used_tools.append("open_app")
                     if result.verified:
@@ -1356,13 +1410,11 @@ class AssistantRuntime:
                     for needed_file in missing_files:
                         args = default_args(needed_file, asked)
                         call_id = uuid4().hex
-                        yield ToolStarted(call_id, needed_file, LABELS.get(needed_file, needed_file))
+                        yield started(call_id, needed_file, args)
                         result = await asyncio.to_thread(
                             toolbox.run, needed_file, parse_tool_args(args) or args
                         )
-                        yield ToolFinished(
-                            call_id, needed_file, result.summary, result.verified, result.detail
-                        )
+                        yield finished(call_id, needed_file, result)
                         done.append(result.summary)
                         used_tools.append(needed_file)
                         tool_log.append(_log_line(needed_file, args, result))
@@ -1395,9 +1447,9 @@ class AssistantRuntime:
                     path_arg = ""
                     if toolbox._last_file is not None:
                         path_arg = toolbox._last_file.name
-                    yield ToolStarted(call_id, "run_script", LABELS.get("run_script", "Running the script"))
+                    yield started(call_id, "run_script", {"path": path_arg})
                     result = await asyncio.to_thread(toolbox.run, "run_script", {"path": path_arg})
-                    yield ToolFinished(call_id, "run_script", result.summary, result.verified, result.detail)
+                    yield finished(call_id, "run_script", result)
                     done.append(result.summary)
                     used_tools.append("run_script")
                     tool_log.append(_log_line("run_script", {"path": path_arg}, result))
@@ -1433,13 +1485,9 @@ class AssistantRuntime:
                             watch = None
                     target = watch or apps_mod.youtube_search_url(query)
                     call_id = uuid4().hex
-                    yield ToolStarted(
-                        call_id, "open_website", LABELS.get("open_website", "Opening a website")
-                    )
+                    yield started(call_id, "open_website", {"url": target})
                     result = await asyncio.to_thread(toolbox.run, "open_website", {"url": target})
-                    yield ToolFinished(
-                        call_id, "open_website", result.summary, result.verified, result.detail
-                    )
+                    yield finished(call_id, "open_website", result)
                     done.append(result.summary)
                     used_tools.append("open_website")
                     if result.verified:
@@ -1452,9 +1500,9 @@ class AssistantRuntime:
                 if need_memory and "remember" not in used_tools and self._ops is not None:
                     fact = re.sub(r"\s+", " ", asked).strip()[:400]
                     call_id = uuid4().hex
-                    yield ToolStarted(call_id, "remember", LABELS.get("remember", "Saving to memory"))
+                    yield started(call_id, "remember", {"text": fact})
                     result = await asyncio.to_thread(toolbox.run, "remember", {"text": fact})
-                    yield ToolFinished(call_id, "remember", result.summary, result.verified, result.detail)
+                    yield finished(call_id, "remember", result)
                     done.append(result.summary)
                     used_tools.append("remember")
                     tool_log.append(_log_line("remember", {"text": fact}, result))
@@ -1471,8 +1519,9 @@ class AssistantRuntime:
                     and allowed_tools is None
                 ):
                     goal_checks += 1
-                    finished, next_step = await self._achieved(planner, asked, tool_log, "".join(content))
-                    if finished and toolbox._screen_asked and APP_CHANGING & set(used_tools):
+                    yield Stage("Checking that it is really done")
+                    reached, next_step = await self._achieved(planner, asked, tool_log, "".join(content))
+                    if reached and toolbox._screen_asked and APP_CHANGING & set(used_tools):
                         shot = await asyncio.to_thread(toolbox.run, "screen_see", {})
                         picture = (shot.detail or {}).get("image_b64")
                         if isinstance(picture, str) and picture:
@@ -1490,7 +1539,7 @@ class AssistantRuntime:
                                     said = [honest]
                                     yield Delta(honest)
                                     break
-                                finished, next_step = (
+                                reached, next_step = (
                                     False,
                                     (
                                         f"The screen does not show it done: {wrong}. Look at the screenshot and fix it."
@@ -1505,7 +1554,7 @@ class AssistantRuntime:
                                         "images": [picture],
                                     }
                                 )
-                    if not finished:
+                    if not reached:
                         step_key = re.sub(r"\s+", " ", (next_step or "").strip().casefold())
                         # Same next step again means the model is stuck looping (e.g. reopening Spotify).
                         if step_key and last_goal_next == step_key:
@@ -1559,7 +1608,7 @@ class AssistantRuntime:
                     if not looks_like_title(given):
                         args = {**args, "query": site_action.query, "site": site_action.site}
                 call_id = uuid4().hex
-                yield ToolStarted(call_id, name, LABELS.get(name, name))
+                yield started(call_id, name, args)
                 if not args and raw_args not in (None, "", {}, []):
                     from void.runtime.toolbox import ToolResult
 
@@ -1569,18 +1618,19 @@ class AssistantRuntime:
                         "FAILED: tool arguments were not valid JSON. Retry with quoted strings only "
                         '(put formulas in quotes, e.g. "=SUM(B2:B4)").',
                     )
-                    yield ToolFinished(call_id, name, bad.summary, bad.verified, bad.detail)
+                    yield finished(call_id, name, bad)
                     done.append(bad.summary)
                     messages.append({"role": "tool", "tool_name": name, "content": bad.for_model})
                     continue
                 result = await asyncio.to_thread(toolbox.run, name, args)
-                detail = dict(result.detail or {})
-                image = detail.pop("image_b64", None)
-                yield ToolFinished(call_id, name, result.summary, result.verified, detail)
+                image = (result.detail or {}).get("image_b64")
+                yield finished(call_id, name, result)
                 done.append(result.summary)
                 used_tools.append(name)
                 if result.verified:
                     verified_tools.add(name)
+                    if line := worked(name, args, result.summary):
+                        steps_done.append(line)
                 tool_log.append(_log_line(name, args, result))
                 messages.append({"role": "tool", "tool_name": name, "content": result.for_model})
                 if isinstance(image, str) and image:
@@ -1609,13 +1659,15 @@ class AssistantRuntime:
                 if tool_name == "browser_search" and "browser_search" in verified_tools:
                     continue
                 call_id = uuid4().hex
-                yield ToolStarted(call_id, tool_name, label)
+                yield started(
+                    call_id, tool_name, {"site": site_action.site, "query": site_action.query}, label
+                )
                 result = await asyncio.to_thread(
                     toolbox.run,
                     tool_name,
                     {"site": site_action.site, "query": site_action.query},
                 )
-                yield ToolFinished(call_id, tool_name, result.summary, result.verified, result.detail)
+                yield finished(call_id, tool_name, result)
                 done.append(result.summary)
                 used_tools.append(tool_name)
                 if result.verified:
@@ -1637,7 +1689,7 @@ class AssistantRuntime:
             authored = bool(current) and not page_needs_rewrite(current)
             if not authored:
                 call_id = uuid4().hex
-                yield ToolStarted(call_id, "create_note", "Designing the page")
+                yield ToolStarted(call_id, "create_note", "Designing the page", "index.html")
                 from void.runtime.model_route import pick_model
 
                 installed = await self.installed_ids()
@@ -1652,7 +1704,7 @@ class AssistantRuntime:
                     else (current if current and not page_needs_rewrite(current) else fallback)
                 )
                 result = await asyncio.to_thread(toolbox.save_page, chosen)
-                yield ToolFinished(call_id, "create_note", result.summary, result.verified, result.detail)
+                yield finished(call_id, "create_note", result)
                 done.append(result.summary)
                 if "create_note" not in used_tools:
                     used_tools.append("create_note")
@@ -1668,6 +1720,10 @@ class AssistantRuntime:
         used_apps = list(getattr(toolbox, "_used_apps", []) or [])
         if needed_app:
             used_apps.append(needed_app)
+        if in_app or (needed_app and site_action is None and not local_pc):
+            # The owner asked to have this app open. It stays where they can see it.
+            shown = {needed_app, app_ask.app if app_ask else None, result_ask[0] if result_ask else None}
+            used_apps = [a for a in used_apps if a not in shown]
         if (
             local_pc
             and tile_app()
@@ -1705,18 +1761,27 @@ class AssistantRuntime:
                 pref = (
                     "After a task, minimize apps except " + ", ".join(keep) + "."
                     if keep
-                    else "After a task, minimize apps VOID used, except VOID and Cursor."
+                    else "After a task, minimize the apps VOID used, except VOID."
                 )
             if pref:
                 call_id = uuid4().hex
-                yield ToolStarted(call_id, "remember", LABELS.get("remember", "Saving to memory"))
+                yield started(call_id, "remember", {"content": pref, "kind": "preference"})
                 result = await asyncio.to_thread(
                     toolbox.run, "remember", {"content": pref, "kind": "preference"}
                 )
-                yield ToolFinished(call_id, "remember", result.summary, result.verified, result.detail)
+                yield finished(call_id, "remember", result)
                 done.append(result.summary)
                 used_tools.append("remember")
                 tool_log.append(_log_line("remember", {"content": pref}, result))
+        if (
+            action_turn
+            and steps_done
+            and allowed_tools is None
+            and not need_memory
+            and _unfinished(asked, tool_log) is None
+        ):
+            # A small cache of what works on this PC. A task that keeps coming back is quicker each time.
+            await asyncio.to_thread(habits.note_task, asked, steps_done)
         answer = "".join(said).strip()
         if needed_files and all(t in used_tools for t in needed_files) and not answer:
             file_bits = [line for line in done if line]
@@ -1759,6 +1824,92 @@ class AssistantRuntime:
                 answer = answer.rstrip() + "\n\n" + CITED_REPORT
                 yield Delta("\n\n" + CITED_REPORT)
         yield Completed(answer, usage)
+
+    async def _in_app(
+        self,
+        asked: str,
+        ask: AppSearch | None,
+        result: tuple[str, str] | None,
+        tried: list[ToolResult],
+    ) -> AsyncIterator[Chunk]:
+        """Search in an app, or open one of its results, and answer from what its window shows.
+
+        Ends without `Completed` when more is needed; `tried` then holds what happened so far.
+        """
+        toolbox = Toolbox(self._workspace, asked, None, ops=self._ops, app_ask=ask, result_ask=result)
+        name = address()
+        sir = f", {name}" if name else ""
+
+        async def step(tool: str, args: dict[str, Any], shown: dict[str, Any]) -> AsyncIterator[Chunk]:
+            call_id = uuid4().hex
+            yield started(
+                call_id, tool, shown, f"Searching in {shown['app']}" if tool == "app_search" else None
+            )
+            done = await asyncio.to_thread(toolbox.run, tool, args)
+            tried.append(done)
+            yield finished(call_id, tool, done)
+
+        def answer(text: str, **extra: Any) -> tuple[Delta, Completed]:
+            return Delta(text), Completed(text, extra=extra)
+
+        app = ask.app if ask is not None else result[0] if result is not None else ""
+        if ask is not None:
+            words = " or ".join(ask.queries)
+            shown = {"app": app, "query": words}
+            async for event in step(
+                "app_search", {**shown, "query": ask.queries[0], "queries": list(ask.queries)}, shown
+            ):
+                yield event
+        elif result is not None:
+            async for event in step(
+                "app_open_result", {"app": app, "name": result[1]}, {"app": app, "name": result[1]}
+            ):
+                yield event
+        last = tried[-1]
+        if last.detail.get("needs_permission"):
+            for part in answer(
+                f"I am not allowed to use {app} yet{sir}. Allow it, and I will carry on.",
+                permission={"app": app, "again": asked},
+            ):
+                yield part
+            return
+        if last.detail.get("deferred"):
+            for part in answer(
+                f"Something is running full screen{sir}, so I left {app} alone. Ask me again after it."
+            ):
+                yield part
+            return
+        if not last.verified:
+            return
+        await asyncio.to_thread(habits.note_task, asked)
+        if ask is None:
+            for part in answer(f"\u201c{last.detail.get('name') or app}\u201d is open in {app}{sir}."):
+                yield part
+            return
+        names = [str(n) for n in last.detail.get("results") or []]
+        found = str(last.detail.get("query") or ask.queries[0])
+        if ask.opens_first and names:
+            async for event in step(
+                "app_open_result", {"app": app, "name": names[0]}, {"app": app, "name": names[0]}
+            ):
+                yield event
+            if tried[-1].verified:
+                for part in answer(f"\u201c{shorten(names[0])}\u201d is open in {app}{sir}."):
+                    yield part
+            return
+        if ask.then:
+            return
+        titles = list(dict.fromkeys(shorten(n) for n in names))[:3]
+        listed = titles[0] if len(titles) == 1 else ", ".join(titles[:-1]) + " and " + titles[-1]
+        say = f"{app} shows {listed} for \u201c{found}\u201d{sir}."
+        if found != ask.queries[0]:
+            say = f"Nothing for \u201c{ask.queries[0]}\u201d{sir}, so I tried \u201c{found}\u201d: {listed}."
+        if last.detail.get("new_asked") and last.detail.get("reused"):
+            say += f" {app} keeps a single window, so I used that one."
+        say += " Shall I open it?" if len(titles) == 1 else " Shall I open one of them?"
+        state = {"kind": "results", "app": app, "query": found, "results": names[:8]}
+        for part in answer(say, dialogue=state, options=[f"Open {t}" for t in titles]):
+            yield part
 
     async def _achieved(self, model: str, asked: str, tool_log: list[str], draft: str) -> tuple[bool, str]:
         """Whether the owner's request is done per the tool log, and if not, the next step."""
@@ -1840,12 +1991,12 @@ class AssistantRuntime:
         calls: list[tuple[str, dict[str, Any]]] = list(plan.lookups)
         while calls:
             ids = [uuid4().hex for _ in calls]
-            for call_id, (tool, _args) in zip(ids, calls, strict=True):
-                yield ToolStarted(call_id, tool, LABELS[tool])
+            for call_id, (tool, args) in zip(ids, calls, strict=True):
+                yield started(call_id, tool, args)
             results = await asyncio.gather(*(one(tool, args) for tool, args in calls))
             pages: list[tuple[str, dict[str, Any]]] = []
             for call_id, (tool, args), result in zip(ids, calls, results, strict=True):
-                yield ToolFinished(call_id, tool, result.summary, result.verified, result.detail)
+                yield finished(call_id, tool, result)
                 texts.append((tool, args, result.for_model))
                 if tool == "web_search" and (
                     url := research.best_page(result.detail.get("sources", []), taken)

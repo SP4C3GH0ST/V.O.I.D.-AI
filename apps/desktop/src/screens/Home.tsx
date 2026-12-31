@@ -3,7 +3,6 @@ import type { Conversation } from "@void/contracts";
 import { activeRunId, addEvents, chatListChanged, foldMessages, removeConversation, toMarkdown, type EventStore } from "../chat";
 import { ArtifactRail } from "../conversation/ArtifactRail";
 import { ChatApprovals } from "../conversation/ChatApprovals";
-import { ChatPermissionsBar } from "../conversation/ChatPermissions";
 import { ChatProjectRuns } from "../conversation/ChatProjectRuns";
 import { Composer } from "../conversation/Composer";
 import { CopyButton } from "../conversation/CopyButton";
@@ -13,6 +12,7 @@ import { useMode } from "../conversation/modes";
 import { RenameField, Sidebar } from "../conversation/Sidebar";
 import { TalkPanel } from "../conversation/TalkPanel";
 import { Thread } from "../conversation/Thread";
+import { useGreeting } from "../conversation/useGreeting";
 import { useTalk } from "../conversation/useTalk";
 import { BrainPanel } from "../core/BrainPanel";
 import { usePaneWidth } from "../paneWidth";
@@ -44,13 +44,14 @@ const NEW = "new";
 const SEARCH_DELAY_MS = 200;
 const NO_MODELS: readonly string[] = [];
 
+/** The one way into a new task from here: V.O.I.D. asks for the rest, one question at a time. */
+const SCHEDULE = "Schedule a task";
 const STARTERS = [
   { title: "Write a document", text: "Write a one-page Word document that explains how solar panels work." },
   { title: "Today's news", text: "What are the most important technology news stories today?" },
   { title: "PC briefing", text: "List my open windows and notifications, then say what needs attention and what can wait." },
   { title: "Compare two options", text: "Compare two options I name. Use public sources, list the sources, and finish with a short brief of which fits better and why." },
   { title: "Make a spreadsheet", text: "Make a spreadsheet for a monthly budget with income, rent, food, savings, and what is left over. Open it when it is ready." },
-  { title: "Plan a cited project", text: "Create a cited report project on a topic I name. Include the steps, what it will access, and that saving waits for my approval. Do not start it until I say so." },
 ] as const;
 
 export function Home({ state, appearance, setAppearance, visible, request, onOpenProjects }: {
@@ -235,6 +236,7 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
 
   const sendSpoken = useCallback((text: string) => submit(text, true), [submit]);
   const talk = useTalk(state.subscribe, sendSpoken, setNotice);
+  const greeting = useGreeting(visible && selected === null && state.connection === "connected");
 
   const handled = useRef(request);
   useEffect(() => {
@@ -247,6 +249,10 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
   const lastUser = messages.findLast((m) => m.role === "user")?.text;
   const askAgain = useMemo(() => (lastUser ? () => void submit(lastUser) : undefined), [lastUser, submit]);
   const lastReply = messages.findLast((m) => m.role === "assistant")?.key;
+  const answer = useCallback((text: string) => void submit(text), [submit]);
+  const toTasks = useRef(onOpenProjects);
+  toTasks.current = onOpenProjects;
+  const openTasks = useCallback(() => toTasks.current(), []);
 
   const speak = useCallback(
     (text: string) => {
@@ -482,7 +488,6 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
           )}
           <ChatApprovals subscribe={state.subscribe} />
           <ChatProjectRuns subscribe={state.subscribe} />
-          <ChatPermissionsBar />
           <Composer
             inputRef={input}
             draft={draft}
@@ -532,32 +537,31 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
           <div className="home-empty">
             <div className="home-empty-top">
               <div className="hero">
-                <h1>What's on your mind?</h1>
-                <p className="muted">
-                  {chatAvailable
-                    ? "Ask anything in chat or by voice — search, memory, projects, agents, workflows, files, apps. Tabs browse; chat does the work."
-                    : "Waiting for the local model to be ready."}
-                </p>
+                <h1>{greeting.heading}</h1>
+                {!chatAvailable ? (
+                  <p className="muted">Waiting for the local model to be ready.</p>
+                ) : (
+                  greeting.hello && (
+                    <p className="greeting">
+                      <strong>{greeting.hello}</strong> {greeting.news ?? greeting.line}
+                    </p>
+                  )
+                )}
               </div>
             </div>
-            <div className="home-empty-stack">
-              {dock}
+            {dock}
+            <div className="home-empty-more" tabIndex={0} role="region" aria-label="Ideas to start with">
               <div className="starters">
+                <button type="button" className="starter" disabled={!chatAvailable || busy} onClick={() => void submit(SCHEDULE)}>
+                  <strong>{SCHEDULE}</strong>
+                  <span>I ask for the topic, the depth and the days, one question at a time. Answer here or by voice.</span>
+                </button>
                 {STARTERS.map((s) => (
                   <button key={s.title} type="button" className="starter" onClick={() => reuse(s.text)}>
                     <strong>{s.title}</strong>
                     <span>{s.text}</span>
                   </button>
                 ))}
-              </div>
-              <div className="home-projects">
-                <p>Tasks stay small here. Create a scheduled cited report, or open the tasks page.</p>
-                <button type="button" className="ghost small" onClick={onOpenProjects}>
-                  Create a scheduled task
-                </button>
-                <button type="button" className="ghost small" onClick={onOpenProjects}>
-                  Open tasks
-                </button>
               </div>
             </div>
           </div>
@@ -594,6 +598,9 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
                   onReuse={reuse}
                   onSpeak={m.role === "assistant" && m.text ? speak : undefined}
                   onAgain={m.key === lastReply && !runId ? askAgain : undefined}
+                  onAnswer={m.key === lastReply && !runId ? answer : undefined}
+                  subscribe={state.subscribe}
+                  onOpenTasks={openTasks}
                 />
               ))}
             </Thread>
@@ -656,6 +663,7 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
             duplex
             said={lastUser ?? ""}
             reply={messages.at(-1)?.role === "assistant" ? (messages.at(-1)?.text ?? "") : ""}
+            greeting={talk.greeting}
             onStart={startTalk}
             onInterrupt={talk.interrupt}
             onEnd={() => talk.end()}

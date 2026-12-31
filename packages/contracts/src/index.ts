@@ -22,6 +22,7 @@ export type ApprovalStatus = Schemas["ApprovalStatus"];
 export type ToolInfoOut = Schemas["ToolInfoOut"];
 export type ToolPreviewOut = Schemas["ToolPreviewOut"];
 export type ToolOutcomeOut = Schemas["ToolOutcomeOut"];
+export type GreetingOut = Schemas["GreetingOut"];
 export type VoiceStatusOut = Schemas["VoiceStatusOut"];
 export type VoiceActionOut = Schemas["VoiceActionOut"];
 export type CompanionOut = Schemas["CompanionOut"];

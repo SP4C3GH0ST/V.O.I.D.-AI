@@ -61,6 +61,7 @@ const bridge: VoidBridge = {
   grantAccess: (app, forever) => ipcRenderer.invoke(CHANNELS.accessGrantsCreate, app, forever),
   revokeAccess: (app) => ipcRenderer.invoke(CHANNELS.accessGrantsRevoke, app),
   setAccessPolicy: (policy) => ipcRenderer.invoke(CHANNELS.accessPolicySet, policy),
+  greeting: () => ipcRenderer.invoke(CHANNELS.greeting),
   voiceStatus: () => ipcRenderer.invoke(CHANNELS.voiceStatus),
   speak: (text) => ipcRenderer.invoke(CHANNELS.voiceSpeak, text),
   stopSpeaking: () => ipcRenderer.invoke(CHANNELS.voiceStop),

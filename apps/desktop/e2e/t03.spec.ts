@@ -69,7 +69,7 @@ test("Tools is gone from the rail and everyday jobs stay in chat", async () => {
   const { page } = main;
   await expect(page.getByRole("button", { name: "Tools", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Home" }).click();
-  await expect(page.getByRole("heading", { name: "What's on your mind?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^What's on your mind/ })).toBeVisible();
   await shot(page, "1080p-tools");
 });
 

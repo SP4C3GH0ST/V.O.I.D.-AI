@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Collection
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -18,6 +19,8 @@ class Delta:
 class Completed:
     text: str
     usage: dict[str, Any] | None = field(default=None)
+    extra: dict[str, Any] = field(default_factory=dict)
+    """Stored beside the text: a question's state and quick answers."""
 
 
 @dataclass(frozen=True)
@@ -27,6 +30,8 @@ class ToolStarted:
     call_id: str
     tool: str
     label: str
+    target: str = ""
+    """What it works on: the search words, the file name, the app."""
 
 
 @dataclass(frozen=True)
@@ -40,7 +45,21 @@ class ToolFinished:
     detail: dict[str, Any] = field(default_factory=dict)
 
 
-Chunk = Delta | Completed | ToolStarted | ToolFinished
+@dataclass(frozen=True)
+class Thinking:
+    """A piece of the model's reasoning before it answers. Shown folded in chat, never spoken."""
+
+    text: str
+
+
+@dataclass(frozen=True)
+class Stage:
+    """What is going on while there is no output, such as planning or checking the result."""
+
+    label: str
+
+
+Chunk = Delta | Completed | ToolStarted | ToolFinished | Thinking | Stage
 
 
 class RuntimeError_(Exception):
@@ -79,3 +98,18 @@ class AgentRuntime(Protocol):
         ...
 
     async def aclose(self) -> None: ...
+
+
+@asynccontextmanager
+async def reading[T](stream: AsyncIterator[T]) -> AsyncIterator[AsyncIterator[T]]:
+    """Read a reply, and close it at once when the reading stops early.
+
+    Left to itself, the connection of a cut reply stays open until Python tidies up, a minute or more later, and the
+    model goes on writing for nobody meanwhile.
+    """
+    try:
+        yield stream
+    finally:
+        close = getattr(stream, "aclose", None)
+        if close is not None:
+            await close()

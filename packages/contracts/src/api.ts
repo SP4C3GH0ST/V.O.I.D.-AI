@@ -633,6 +633,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/greeting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Greet */
+        get: operations["greet_v1_greeting_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/health": {
         parameters: {
             query?: never;
@@ -2078,7 +2095,7 @@ export interface components {
          * EventType
          * @enum {string}
          */
-        EventType: "conversation.user_submitted" | "model.stream.delta" | "model.stream.completed" | "run.state.changed" | "system.degraded" | "system.stopped" | "system.power" | "notice.arrived" | "approval.requested" | "approval.decided" | "tool.started" | "tool.executed" | "tool.denied" | "voice.state_changed" | "voice.mouth" | "memory.updated" | "agent.proposed" | "agent.updated" | "agent.run.started" | "agent.run.finished" | "project.updated" | "project.run.started" | "project.node.updated" | "project.run.finished" | "tool.factory.updated" | "tool.sandbox.finished" | "skill.updated";
+        EventType: "conversation.user_submitted" | "model.stream.delta" | "model.stream.completed" | "model.thinking.delta" | "model.thinking" | "run.stage" | "run.state.changed" | "system.degraded" | "system.stopped" | "system.power" | "notice.arrived" | "approval.requested" | "approval.decided" | "tool.started" | "tool.executed" | "tool.denied" | "voice.state_changed" | "voice.mouth" | "memory.updated" | "agent.proposed" | "agent.updated" | "agent.run.started" | "agent.run.finished" | "project.updated" | "project.run.started" | "project.node.updated" | "project.run.finished" | "project.step" | "tool.factory.updated" | "tool.sandbox.finished" | "skill.updated";
         /** FileImportIn */
         FileImportIn: {
             /** Data Base64 */
@@ -2147,6 +2164,20 @@ export interface components {
             path: string;
             /** Text */
             text: string;
+        };
+        /**
+         * GreetingOut
+         * @description How a new chat or a voice conversation opens.
+         */
+        GreetingOut: {
+            /** Heading */
+            heading: string;
+            /** Hello */
+            hello: string;
+            /** Line */
+            line: string;
+            /** News */
+            news?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2290,6 +2321,8 @@ export interface components {
             spoken: boolean;
             /** Text */
             text: string;
+            /** Timezone */
+            timezone?: string | null;
         };
         /** ModelCatalogOut */
         ModelCatalogOut: {
@@ -4340,6 +4373,26 @@ export interface operations {
             };
         };
     };
+    greet_v1_greeting_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GreetingOut"];
+                };
+            };
+        };
+    };
     health_v1_health_get: {
         parameters: {
             query?: never;
@@ -5162,7 +5215,10 @@ export interface operations {
     };
     start_project_run_v1_projects__project_id__runs_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The owner pressed Run: do not stop again for approval */
+                approved?: boolean;
+            };
             header?: never;
             path: {
                 project_id: string;

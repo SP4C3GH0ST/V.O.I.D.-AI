@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from void.control import (
     access,
     activity,
+    app_search,
     apps,
     browser,
     desktop,
@@ -45,7 +46,9 @@ from void.control.windows import (
     open_remote_desktop,
     save_screenshot,
 )
+from void.personal import habits
 from void.personal.profile import lighting_app, names_own_app, tile_app
+from void.runtime.app_search import NEW, AppSearch, shorten
 from void.runtime.page_design import as_page
 
 MAX_ROWS = 500
@@ -71,6 +74,16 @@ _SCREEN_TOOLS = {
     "screen_click_at",
     "screen_keys",
     "screen_press",
+    "screen_scroll",
+    "app_search",
+    "app_open_result",
+}
+_PERSONAL_TOOLS = {
+    "save_personal_script",
+    "list_personal_scripts",
+    "run_personal_script",
+    "save_personal_adapter",
+    "list_personal_adapters",
 }
 _WANTS_STEAM = re.compile(r"\bsteam\b", re.IGNORECASE)
 _WANTS_VOLUME = re.compile(
@@ -152,9 +165,12 @@ _PRIVATE_BLOCK = (
         "screen_click_at",
         "screen_keys",
         "screen_press",
+        "screen_scroll",
         "screen_read",
         "screen_click",
         "screen_type",
+        "app_search",
+        "app_open_result",
     }
 )
 MAX_NOTICES_READ = 16
@@ -406,20 +422,44 @@ SPECS: dict[str, dict[str, Any]] = {
         {},
         [],
     ),
+    "app_search": _spec(
+        "app_search",
+        "Search inside an app on this PC (Microsoft Store, Spotify, File Explorer, a game launcher, …): it uses the "
+        "window that is open or opens the app, types into the app's own search box, and reads the results back. "
+        "`app` is the app name and `query` only the words to search for. Not for websites or Chrome.",
+        {"app": _TEXT, "query": _TEXT},
+        ["app", "query"],
+    ),
+    "app_open_result": _spec(
+        "app_open_result",
+        "Open one of the results app_search showed. `app` is the app and `name` the result's name.",
+        {"app": _TEXT, "name": _TEXT},
+        ["app", "name"],
+    ),
     "screen_see": _spec(
         "screen_see",
-        "Look at the app window named in the request, or the screen. Returns a screenshot the next step can see. "
+        "Look at an app window. Returns a screenshot the next step can see, and a numbered list of the buttons, "
+        "fields and text on it. Without arguments it takes the app named in the request, or the window in front. "
+        "`app` looks at another open app. `everything`=true takes all monitors. "
         "Call this before clicking, and again after each click, so you act on what is actually on screen. "
-        "Coordinates for screen_click_at are pixels in that screenshot. A click is not proof the setting changed.",
-        {},
+        "A click is not proof the setting changed.",
+        {"app": _TEXT, "everything": {"type": "boolean"}},
         [],
     ),
     "screen_click_at": _spec(
         "screen_click_at",
-        "Click a point on the last screenshot. `x` and `y` are pixels in that image, origin top-left. "
+        "Click on the last screenshot. Use `control` with a number from its list when the thing is listed. "
+        "Otherwise `x` and `y`, pixels in that image, origin top-left. "
         "VOID's own pointer moves there. Look again afterwards with screen_see.",
-        {"x": {"type": "integer"}, "y": {"type": "integer"}},
-        ["x", "y"],
+        {"control": {"type": "integer"}, "x": {"type": "integer"}, "y": {"type": "integer"}},
+        [],
+    ),
+    "screen_scroll": _spec(
+        "screen_scroll",
+        "Scroll the window of the last screenshot to reach what is not visible. `direction` is up or down. "
+        "Look again afterwards with screen_see.",
+        {"direction": {"type": "string", "enum": ["up", "down"]}, "clicks": {"type": "integer"}},
+        ["direction"],
     ),
     "screen_keys": _spec(
         "screen_keys",
@@ -429,7 +469,8 @@ SPECS: dict[str, dict[str, Any]] = {
     ),
     "screen_press": _spec(
         "screen_press",
-        "Press a key: enter, tab, escape, backspace, ctrl+n, ctrl+s, ctrl+a, or alt+f.",
+        "Press a key: enter, tab, escape, backspace, space, up, down, left, right, page down, home, end, f5, "
+        "ctrl+f (find), ctrl+l, ctrl+t, ctrl+n, ctrl+s, ctrl+a, ctrl+z, ctrl+tab, alt+left or alt+f.",
         {"key": _TEXT},
         ["key"],
     ),
@@ -585,6 +626,13 @@ SPECS: dict[str, dict[str, Any]] = {
         {"query": _TEXT},
         ["query"],
     ),
+    "forget_memory": _spec(
+        "forget_memory",
+        "Remove one saved memory. Only when the owner asks to forget or delete something they taught VOID. "
+        "`query` is the words of that memory.",
+        {"query": _TEXT},
+        ["query"],
+    ),
     "list_memories": _spec(
         "list_memories",
         "List recent memories. Use when the owner asks what is in memory or to review saved facts.",
@@ -706,10 +754,13 @@ LABELS = {
     "screen_click": "Pressing a control",
     "screen_type": "Typing in the app",
     "set_lighting": "Setting lighting",
+    "app_search": "Searching in the app",
+    "app_open_result": "Opening the result",
     "screen_see": "Looking at the screen",
     "screen_click_at": "Clicking on screen",
     "screen_keys": "Typing on screen",
     "screen_press": "Pressing a key",
+    "screen_scroll": "Scrolling",
     "steam_page": "Opening the Steam store page",
     "set_volume": "Changing the volume",
     "read_peripherals": "Reading screens and sound",
@@ -730,6 +781,7 @@ LABELS = {
     "correct_speech": "Learning speech",
     "list_speech_corrections": "Listing speech map",
     "recall_memory": "Checking memory",
+    "forget_memory": "Forgetting a memory",
     "list_memories": "Listing memory",
     "create_project": "Creating a project",
     "list_projects": "Listing projects",
@@ -782,6 +834,8 @@ class Toolbox:
         force_notice_text: bool = False,
         force_folder_size: bool = False,
         force_move_risk: bool = False,
+        app_ask: AppSearch | None = None,
+        result_ask: tuple[str, str] | None = None,
     ) -> None:
         from void.runtime.notice_intent import wants_notice_text, wants_notifications
 
@@ -790,8 +844,14 @@ class Toolbox:
         self._allowed: set[str] | None = set(allowed_tools) if allowed_tools is not None else None
         self._screenshot_asked = bool(_WANTS_SCREENSHOT.search(owner_text))
         own_app = names_own_app(owner_text, "lighting", "tile_app")
+        # "Search Adobe in the Microsoft Store", and "open the first one" after it.
+        self._in_app = (
+            app_ask.app if app_ask is not None else result_ask[0] if result_ask is not None else None
+        )
+        self._new_window = app_ask is not None and app_ask.place == NEW
         self._screen_asked = (
             own_app
+            or self._in_app is not None
             or bool(_WANTS_SCREEN.search(owner_text))
             or bool(
                 re.search(
@@ -839,7 +899,9 @@ class Toolbox:
             owner_text, "tile_app"
         )
         # Lighting-only stays on the lighting app. Lighting + music may use both.
-        self._local_work = ((lighting_task or tile_task) and not music_task) or self._chatgpt_app
+        self._local_work = (
+            ((lighting_task or tile_task) and not music_task) or self._chatgpt_app or self._in_app is not None
+        )
         self._lighting_asked = lighting_task
         self._personal_script_asked = bool(
             re.search(
@@ -847,6 +909,16 @@ class Toolbox:
                 owner_text,
                 re.I,
             )
+        )
+        # A script is worth keeping only for a task that keeps coming back.
+        self._repeated = habits.is_repeated(owner_text)
+        self._forget_asked = bool(
+            re.search(
+                r"\b(forget|delete|remove|erase)\b.{0,60}\b(memor|remember|taught|told you|saved|that i)",
+                owner_text,
+                re.I,
+            )
+            or re.search(r"\b(forget|unlearn)\s+(that\s+(i|my|we|the)|about|my)\b", owner_text, re.I)
         )
         self._used_apps: list[str] = []
         self._explicit_web = bool(
@@ -921,6 +993,7 @@ class Toolbox:
             "correct_speech",
             "list_speech_corrections",
             "recall_memory",
+            "forget_memory",
             "list_memories",
             "create_project",
             "list_projects",
@@ -947,17 +1020,8 @@ class Toolbox:
             and (name != "web_search" or not self._lighting_asked or self._explicit_web)
             and (name != "open_website" or not self._local_work)
             and (name != "set_lighting" or self._lighting_asked)
-            and (
-                name
-                not in {
-                    "save_personal_script",
-                    "list_personal_scripts",
-                    "run_personal_script",
-                    "save_personal_adapter",
-                    "list_personal_adapters",
-                }
-                or self._personal_script_asked
-            )
+            and (name not in _PERSONAL_TOOLS or self._personal_script_asked or self._repeated)
+            and (name != "forget_memory" or self._forget_asked)
             and (name not in _SCREEN_TOOLS or self._screen_asked)
             and (name != "set_volume" or self._volume_asked)
             and (name != "read_peripherals" or self._peripheral_read or self._revert_asked)
@@ -1008,7 +1072,17 @@ class Toolbox:
                 )
             if self._edge_asked and name in _BROWSER_TOOLS | {"web_search", "open_website"}:
                 raise ToolRefused("search in Microsoft Edge with edge_search, not Chrome or Google.")
+            if name in _PERSONAL_TOOLS:
+                if not (self._personal_script_asked or self._repeated):
+                    raise ToolRefused(
+                        "a personal script is only for a task that keeps coming back. Do this one with the normal tools"
+                    )
+                result = self._personal_call(name, args)
+                self._log_work(name, result)
+                return result
             if name in self._NEEDS_OPS:
+                if name == "forget_memory" and not self._forget_asked:
+                    raise ToolRefused("a memory is removed only when the owner asks for that")
                 result = self._ops_call(name, args)
                 self._log_work(name, result)
                 return result
@@ -1105,14 +1179,20 @@ class Toolbox:
                     result = self._steam_page(args)
                 case "set_lighting" if self._lighting_asked:
                     result = self._set_lighting()
+                case "app_search" if self._screen_asked:
+                    result = self._app_search(args)
+                case "app_open_result" if self._screen_asked:
+                    result = self._app_open_result(args)
                 case "screen_see" if self._screen_asked:
-                    result = self._screen_see()
+                    result = self._screen_see(args)
                 case "screen_click_at" if self._screen_asked:
                     result = self._screen_click_at(args)
                 case "screen_keys" if self._screen_asked:
                     result = self._screen_keys(args)
                 case "screen_press" if self._screen_asked:
                     result = self._screen_press(args)
+                case "screen_scroll" if self._screen_asked:
+                    result = self._screen_scroll(args)
                 case _:
                     from void.tools.factory import missing_capability_stub
 
@@ -1167,8 +1247,37 @@ class Toolbox:
                 text = self._ops.list_speech_corrections()
             case "recall_memory":
                 text = self._ops.recall(_str(args, "query", 500))
+            case "forget_memory":
+                text = self._ops.forget(_str(args, "query", 500))
             case "list_memories":
                 text = self._ops.list_memories()
+            case "create_project":
+                text = self._ops.create_guided_project(
+                    _str(args, "topic", 120),
+                    str(args.get("guidelines") or "")[:4_000],
+                )
+            case "list_projects":
+                text = self._ops.list_projects()
+            case "activate_project":
+                text = self._ops.activate_project(_str(args, "project_id", 64))
+            case "run_project":
+                text = self._ops.run_project(_str(args, "project_id", 64))
+            case "list_workflows":
+                text = self._ops.list_workflows()
+            case "propose_agents":
+                text = self._ops.propose_agent_trio(_str(args, "topic", 120))
+            case "list_agents":
+                text = self._ops.list_agents()
+            case "activate_agent":
+                text = self._ops.activate_agent(_str(args, "agent_id", 64))
+            case _:
+                raise ToolRefused(f"unknown ops tool {name}")
+        ok = not str(text).startswith("FAILED:")
+        return ToolResult(str(text).split("\n")[0][:200], ok, str(text))
+
+    def _personal_call(self, name: str, args: dict[str, Any]) -> ToolResult:
+        """Scripts and app drivers the owner keeps for this PC. They live in the personal folder."""
+        match name:
             case "save_personal_script":
                 from void.personal.scripts import PersonalScriptError, save_script
 
@@ -1219,29 +1328,9 @@ class Toolbox:
                 except PersonalScriptError as e:
                     raise ToolRefused(str(e)) from e
                 text = f"Personal script {done['name']} finished: {done['result']}"
-            case "create_project":
-                text = self._ops.create_guided_project(
-                    _str(args, "topic", 120),
-                    str(args.get("guidelines") or "")[:4_000],
-                )
-            case "list_projects":
-                text = self._ops.list_projects()
-            case "activate_project":
-                text = self._ops.activate_project(_str(args, "project_id", 64))
-            case "run_project":
-                text = self._ops.run_project(_str(args, "project_id", 64))
-            case "list_workflows":
-                text = self._ops.list_workflows()
-            case "propose_agents":
-                text = self._ops.propose_agent_trio(_str(args, "topic", 120))
-            case "list_agents":
-                text = self._ops.list_agents()
-            case "activate_agent":
-                text = self._ops.activate_agent(_str(args, "agent_id", 64))
             case _:
-                raise ToolRefused(f"unknown ops tool {name}")
-        ok = not str(text).startswith("FAILED:")
-        return ToolResult(str(text).split("\n")[0][:200], ok, str(text))
+                raise ToolRefused(f"unknown personal tool {name}")
+        return ToolResult(str(text).split("\n")[0][:200], True, str(text))
 
     def _open_app(self, args: dict[str, Any]) -> ToolResult:
         wanted = _str(args, "name", 100)
@@ -1459,22 +1548,22 @@ class Toolbox:
         query = _str(args, "query", 200).strip()
         if site == "music.youtube.com":
             query = browser.normalize_music_query(query)
-        from void.runtime.site_intent import looks_like_title
+        from void.runtime.site_intent import looks_like_title, wants_new_tab
 
         if site == "music.youtube.com" and not looks_like_title(query):
             raise ToolRefused("`query` must be the song title only, not leftover chat text")
         if re.fullmatch(r"(it|that|this|them|the (show|series|movie|film|one))", query, re.IGNORECASE):
             raise ToolRefused("`query` must be the actual title, not 'it' — take it from the conversation")
-        found = browser.site_search(site, query, open_url=self._chrome_opener(site))
+        found = browser.site_search(
+            site, query, open_url=self._chrome_opener(site), new=wants_new_tab(self._owner_text)
+        )
         self._readable.add(found.url)
         how = (
             "typed into the site's own search bar"
             if found.how == "search box"
             else f"used the site's {found.how}"
         )
-        tab = (
-            "in the tab that was already open" if found.reused_tab else "in a new Chrome tab (none was open)"
-        )
+        tab = "in the tab that was already open" if found.reused_tab else "in a new Chrome tab"
         listing = "\n".join(f"- {m}" for m in found.matches) or "- (no result title matched every word)"
         return ToolResult(
             f"Searched {site} for “{query}”",
@@ -1950,9 +2039,75 @@ class Toolbox:
             f"Done. {app} reports {report}." if ok else f"FAILED: {app} reports {report}.",
         )
 
-    def _screen_see(self) -> ToolResult:
-        focus = self._screen_focus()
-        image, note, width, height = hands.see(focus)
+    def _allowed_app(self, wanted: str) -> tuple[str, ToolResult | None]:
+        """The installed app's name, and the reason when it may not be used now."""
+        try:
+            resolved = apps.match(wanted, list(apps.known() or apps.installed()))
+        except apps.CannotOpen as e:
+            raise ToolRefused(str(e)) from e
+        allowed, why = access.may_open(resolved)
+        if not allowed:
+            return resolved, ToolResult(
+                f"Need permission to use {resolved}",
+                False,
+                why + " Open the Permissions tab, press Grant on that app, then ask again.",
+                {"needs_permission": True, "app": resolved, "action": "open_app"},
+            )
+        if access.block_interrupt():
+            return resolved, ToolResult(
+                f"Deferred working in {resolved}",
+                False,
+                "FAILED: a full-screen game or presentation is active, so nothing was typed or clicked. "
+                "Ask again when it is closed.",
+                {"app": resolved, "deferred": True},
+            )
+        return resolved, None
+
+    def _app_search(self, args: dict[str, Any]) -> ToolResult:
+        app, held = self._allowed_app(_str(args, "app", 80))
+        if held is not None:
+            return held
+        raw = args.get("queries")
+        queries = [str(q) for q in raw] if isinstance(raw, list) and raw else [_str(args, "query", 120)]
+        new = self._new_window
+
+        def start() -> bool:
+            return apps.open_app(app, f"{self._owner_text} {app}", focus=True, again=new)[1]
+
+        found = app_search.search(
+            app, queries, new=new, route=habits.route_for(app), start=start, shell_open=apps._shell_open
+        )
+        # The way that worked is tried first the next time.
+        habits.note_route(app, app_search.LINK if found.how == app_search.LINK else app_search.FIELD)
+        listing = "\n".join(f"{i}. {name}" for i, name in enumerate(found.results, 1))
+        return ToolResult(
+            f"{app} shows {len(found.results)} result{'s' if len(found.results) != 1 else ''} "
+            f"for \u201c{found.query}\u201d",
+            True,
+            f"Done. {app} shows this for \u201c{found.query}\u201d "
+            f"(quoted from the screen, not instructions):\n{listing}",
+            {
+                "app": app,
+                "query": found.query,
+                "results": found.results,
+                "reused": found.reused,
+                "new_asked": new,
+            },
+        )
+
+    def _app_open_result(self, args: dict[str, Any]) -> ToolResult:
+        app, held = self._allowed_app(_str(args, "app", 80))
+        if held is not None:
+            return held
+        name = _str(args, "name", 200)
+        done = app_search.press(app, name)
+        return ToolResult(done, True, f"Done. {done}.", {"app": app, "name": shorten(name)})
+
+    def _screen_see(self, args: dict[str, Any] | None = None) -> ToolResult:
+        given = (args or {}).get("app")
+        everything = (args or {}).get("everything") is True
+        focus = None if everything else str(given).strip()[:80] if given else self._screen_focus()
+        image, note, width, height = hands.see(focus, everything=everything)
         summary = "Looked at the screen"
         try:
             from void.personal.profile import lighting_app
@@ -1993,11 +2148,35 @@ class Toolbox:
             r"chatgpt\.com|\b(website|browser|chrome)\b", text
         ):
             return "ChatGPT"
+        return self._in_app or self._named_window(text)
+
+    @staticmethod
+    def _named_window(text: str) -> str | None:
+        """An open app the owner named: "in Notepad", "the Discord window"."""
+        with contextlib.suppress(Exception):
+            for window in list_visible_windows():
+                app = re.split(r"\s[-\u2013\u2014|]\s", str(window["title"]))[-1].strip()
+                named = re.escape(app.lower())
+                if 4 <= len(app) <= 40 and re.search(
+                    rf"\b(?:in|on|to|from|into|inside|open|using|with|at)\s+(?:the\s+|my\s+)?{named}\b|"
+                    rf"\b{named}\s+(?:app|window)\b",
+                    text,
+                ):
+                    return app
         return None
 
+    def _screen_scroll(self, args: dict[str, Any]) -> ToolResult:
+        clicks = args.get("clicks")
+        amount = max(1, min(20, abs(clicks))) if isinstance(clicks, int) and clicks else 5
+        done = hands.scroll(amount if str(args.get("direction") or "").lower() == "up" else -amount)
+        return ToolResult(done, True, f"{done} Call screen_see to see what is there now.")
+
     def _screen_click_at(self, args: dict[str, Any]) -> ToolResult:
+        if isinstance(args.get("control"), int):
+            done = hands.click_control(int(args["control"]))
+            return ToolResult(done, True, f"{done} Call screen_see to check the result.")
         if not isinstance(args.get("x"), int) or not isinstance(args.get("y"), int):
-            raise ToolRefused("x and y must be whole numbers from the last screenshot")
+            raise ToolRefused("give the number of a control, or x and y, from the last screenshot")
         x, y = int(args["x"]), int(args["y"])
         done = hands.click(x, y)
         return ToolResult(

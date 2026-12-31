@@ -48,7 +48,7 @@ test("connects and shows idle with the fixture label", async () => {
 test("a run moves the core to working, shows a satellite, then returns to idle", async () => {
   const { page } = main;
   await page.getByRole("button", { name: "New conversation" }).click();
-  await expect(page.getByRole("heading", { name: "What's on your mind?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^What's on your mind/ })).toBeVisible();
   await recordStatuses(page);
   await startLongRun(page);
   await expect(core(page)).toHaveAttribute("data-status", "executing");
@@ -181,7 +181,7 @@ test("drafts, search, rename, pin and delete", async () => {
   await page.getByRole("button", { name: "Delete Marsupials" }).click();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(page.locator(".conversation", { hasText: "Marsupials" })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "What's on your mind?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^What's on your mind/ })).toBeVisible();
 });
 
 test("replies render as formatted text, copy works, and markup stays inert", async () => {

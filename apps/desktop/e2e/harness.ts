@@ -1,4 +1,4 @@
-import { _electron as electron, type ElectronApplication, type Page } from "@playwright/test";
+import { _electron as electron, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -151,6 +151,13 @@ export async function shot(page: Page, name: string): Promise<string> {
   const file = path.join(SCREENS_DIR, `${name}.png`);
   await page.screenshot({ path: file });
   return file;
+}
+
+/** Unfolds how a reply was made. The steps are open while V.O.I.D. works and folded away afterwards. */
+export async function openSteps(reply: Locator): Promise<void> {
+  const head = reply.locator("button.trail-head");
+  await head.waitFor({ timeout: 60_000 });
+  if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
 }
 
 /** Records every data-status the core stage takes, so short-lived states are not missed by polling. */

@@ -7,10 +7,24 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from void.domain.models import ComponentHealth
-from void.runtime.base import Chunk, Completed, Delta, ModelNotAllowed
+from void.runtime.base import (
+    Chunk,
+    Completed,
+    Delta,
+    ModelNotAllowed,
+    Stage,
+    Thinking,
+    ToolFinished,
+    ToolStarted,
+)
 from void.runtime.prompting import STYLE
 
 FIXTURE_PREFIX = "[FIXTURE] "
+SHOW_STEPS = "show the steps"
+_SOURCES = [
+    {"title": f"Made-up source {n}", "url": f"https://{host}.example/page"}
+    for n, host in enumerate(("panels", "energy", "grid", "roof", "sun", "battery"), start=1)
+]
 
 
 class FixtureRuntime:
@@ -40,6 +54,10 @@ class FixtureRuntime:
     ) -> AsyncIterator[Chunk]:
         if model != "auto" and model not in self._allowed:
             raise ModelNotAllowed(f"model {model!r} is not allowed in local_only mode")
+        if (owner_text or text).lower().startswith(SHOW_STEPS):
+            async for chunk in self._steps():
+                yield chunk
+            return
         reply = f"{FIXTURE_PREFIX}echo: {text.split(STYLE)[0].rstrip()}"
         parts = reply.split(" ")
         out: list[str] = []
@@ -49,6 +67,42 @@ class FixtureRuntime:
             await asyncio.sleep(self._delay)
             yield Delta(piece)
         yield Completed("".join(out), usage={"fixture": True})
+
+    async def _steps(self) -> AsyncIterator[Chunk]:
+        """A made-up piece of work with everything a reply can show: stages, reasoning, tools, sources, a question."""
+        pause = self._delay * 25
+        yield Stage("Working out what this needs")
+        await asyncio.sleep(pause)
+        for word in "The owner wants an overview. I look it up first, then write it down.".split(" "):
+            await asyncio.sleep(self._delay)
+            yield Thinking(word + " ")
+        yield ToolStarted("s1", "web_search", "Searching the web", "how solar panels work")
+        await asyncio.sleep(pause)
+        yield ToolFinished(
+            "s1",
+            "web_search",
+            "Found 6 results",
+            True,
+            {"sources": _SOURCES, "output": "1. Made-up source 1\n2. Made-up source 2"},
+        )
+        yield Delta("I read the best one.")
+        yield ToolStarted("s2", "read_page", "Reading a page", "panels.example/page")
+        await asyncio.sleep(pause)
+        yield ToolFinished("s2", "read_page", "The page did not answer", False)
+        yield ToolStarted("s3", "run_python", "Running code", "print(6 * 7)")
+        await asyncio.sleep(pause)
+        yield ToolFinished("s3", "run_python", "Finished", True, {"output": "42"})
+        reply = (
+            f"{FIXTURE_PREFIX}Light frees electrons in the cells, and the panel turns that into current.\n\n"
+            "**What matters**\n\n- The angle to the sun\n- The temperature of the cells\n- Shade, even a little\n\n"
+            "An inverter then makes it usable at home. Shall I write that down?"
+        )
+        for i, word in enumerate(reply.split(" ")):
+            await asyncio.sleep(self._delay)
+            yield Delta(word if i == 0 else " " + word)
+        yield Completed(
+            reply, usage={"fixture": True}, extra={"options": ["Yes, as a note", "No, thank you"]}
+        )
 
     async def aclose(self) -> None:
         return None
