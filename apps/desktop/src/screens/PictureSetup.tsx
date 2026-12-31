@@ -1,15 +1,14 @@
-import type { PicturesOut } from "@void/contracts";
+import type { PictureModelOut, PicturesOut } from "@void/contracts";
 import { useCallback, useEffect, useState } from "react";
 import type { BridgeResult } from "../../electron/bridge";
+import { size, Work } from "./work";
 
-const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
 const EVERY_MS = 1000;
 
-/** The picture model: whether it is ready, fetching what is missing, and bringing it into V.O.I.D.'s own folder. */
+/** The picture and video models: which are here, fetching one, and bringing it into V.O.I.D.'s own folder. */
 export function PictureSetup() {
   const [has, setHas] = useState<PicturesOut | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [target, setTarget] = useState("");
   const take = useCallback((r: BridgeResult<PicturesOut>) => {
     if (r.ok) setHas(r.value);
     setError(r.ok ? null : r.error);
@@ -23,97 +22,117 @@ export function PictureSetup() {
     return () => clearInterval(timer);
   }, [working, take]);
 
-  if (!has) return <p className="muted">{error ?? "Looking for the picture model\u2026"}</p>;
-  const { model, engine, work, targets } = has;
+  if (!has) return <p className="muted">{error ?? "Looking for the picture models\u2026"}</p>;
   if (!has.supported) return <p className="muted">Pictures are not available on this system yet.</p>;
-  const missing = (engine.installed ? 0 : engine.size) + model.to_fetch;
-  const to = targets.find((t) => t.path === target) ?? targets[0];
-  const needsPlace = model.to_fetch > 0 && !model.folder;
-  const canMove = model.to_fetch === 0 && !model.own && to !== undefined;
-  const done = running && running.total > 0 ? Math.min(100, Math.floor((running.done / running.total) * 100)) : 0;
+  const { engine } = has;
   return (
     <div className="picture-setup">
-      <dl className="kv">
-        <div className="kv-row">
-          <dt>Model</dt>
-          <dd>
-            {model.name} by {model.maker}. {model.about}{" "}
-            <a href={model.licence_url} target="_blank" rel="noreferrer">
-              {model.licence}
-            </a>
-          </dd>
-        </div>
-        <div className="kv-row">
-          <dt>Files</dt>
-          <dd>
-            {model.to_fetch > 0
-              ? `${size(model.to_fetch)} of ${size(model.size)} still to fetch`
-              : `${size(model.size)}, complete, in ${model.folder}${model.own ? "" : " (another program\u2019s folder)"}`}
-          </dd>
-        </div>
-        <div className="kv-row">
-          <dt>Engine</dt>
-          <dd>
-            <a href={engine.page} target="_blank" rel="noreferrer">
-              {engine.name}
-            </a>{" "}
-            {engine.version} ({engine.licence}), {engine.installed ? "ready" : `not here yet, ${size(engine.size)}`}
-          </dd>
-        </div>
-      </dl>
-      {model.slow && <p className="notice-inline">This drive is slow, so the first picture after a pause takes minutes to start.</p>}
-      {running ? (
-        <div className="picture-work">
-          <div className="bar" role="progressbar" aria-label={running.what} aria-valuemin={0} aria-valuemax={100} aria-valuenow={done}>
-            <i style={{ width: `${done}%` }} />
-          </div>
-          <span className="hint">
-            {running.what}: {size(running.done)} of {size(running.total)}
-          </span>
-          <button type="button" className="hud-btn" onClick={() => void window.void.cancelPictures().then(take)}>
-            Stop
-          </button>
-        </div>
-      ) : (
-        <>
-          {(needsPlace || canMove) && to && (
-            <label className="picture-place">
-              <span className="hud-label">{canMove ? "Move the model to" : "Keep the model in"}</span>
-              <select value={to.path} onChange={(e) => setTarget(e.target.value)}>
-                {targets.map((t) => (
-                  <option key={t.path} value={t.path}>
-                    {t.path} ({size(t.free)} free{t.slow ? ", slow drive" : ""})
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <div className="picture-acts">
-            {missing > 0 && (
-              <button type="button" className="hud-btn" onClick={() => void window.void.setUpPictures(needsPlace && to ? to.path : "").then(take)}>
-                Fetch what is missing ({size(missing)})
-              </button>
-            )}
-            {canMove && (
-              <button type="button" className="hud-btn" onClick={() => void window.void.movePictures(to.path).then(take)}>
-                Move it
-              </button>
-            )}
-            {has.ready && <span className="hint">Ready. Ask for a picture in the chat.</span>}
-          </div>
-          {canMove && (
-            <p className="hint">
-              Once the model is in V.O.I.D.&apos;s own folder, the program it came with is no longer needed for pictures and will no
-              longer find these files.
-            </p>
-          )}
-        </>
-      )}
-      {(error ?? work?.error) && (
+      <ul className="model-list">
+        {has.models.map((m) => (
+          <Model key={m.id} model={m} work={has.work?.model === m.id ? has.work : null} busy={working} engineSize={engine.installed ? 0 : engine.size} take={take} />
+        ))}
+      </ul>
+      <p className="hint">
+        All of them run on this PC with{" "}
+        <a href={engine.page} target="_blank" rel="noreferrer">
+          {engine.name}
+        </a>{" "}
+        {engine.version} ({engine.licence}), {engine.installed ? "which is ready" : `which is fetched with the first model, ${size(engine.size)}`}.
+        V.O.I.D. brings no model with it: you fetch it from its maker, under its maker&apos;s licence.
+      </p>
+      {error && (
         <p className="notice-inline" role="alert">
-          {error ?? work?.error}
+          {error}
         </p>
       )}
     </div>
+  );
+}
+
+interface ModelProps {
+  model: PictureModelOut;
+  work: PicturesOut["work"];
+  busy: boolean;
+  engineSize: number;
+  take: (r: BridgeResult<PicturesOut>) => void;
+}
+
+function state(m: PictureModelOut): string {
+  if (!m.allowed) return "Its licence leaves this country out";
+  if (m.ready) return m.used ? (m.kind === "video" ? "Ready, films your videos" : "Ready, paints your pictures") : "Ready";
+  if (!m.fits) return `Slow here: made for a graphics card with ${m.card_gb} GB or more`;
+  return m.to_fetch < m.size ? "Partly here" : "Not on this PC";
+}
+
+function Model({ model: m, work, busy, engineSize, take }: ModelProps) {
+  const [target, setTarget] = useState("");
+  const missing = m.to_fetch + engineSize;
+  const fast = m.slow ? m.targets.filter((t) => !t.slow) : [];
+  const places = m.to_fetch > 0 ? m.targets : m.own ? fast : m.targets;
+  const to = places.find((t) => t.path === target) ?? places[0];
+  const running = work && !work.finished ? work : null;
+  const canFetch = missing > 0 && m.allowed;
+  const canMove = m.to_fetch === 0 && !m.own && to !== undefined;
+  const canCopy = m.to_fetch === 0 && m.own && to !== undefined;
+  return (
+    <li className="model-row" aria-label={m.name}>
+      <div className="model-what">
+        <strong>{m.name}</strong>
+        <span className="muted">
+          {m.kind === "video" ? "Videos" : "Pictures"} {"\u00b7"} {m.maker} {"\u00b7"} {size(m.size)}
+        </span>
+        <p>{m.about}.</p>
+        <p className="hint">
+          <a href={m.licence_url} target="_blank" rel="noreferrer">
+            {m.licence}
+          </a>
+          {m.terms ? `. ${m.terms}` : ". Free for every use."}
+        </p>
+        {m.folder && <p className="hint">In {m.folder}</p>}
+        {m.slow && <p className="hint">This drive is slow, so every picture or video takes minutes to start.</p>}
+      </div>
+      <div className="model-do">
+        <span className={m.ready ? "model-state on" : "model-state"}>{state(m)}</span>
+        {running ? (
+          <Work work={running} stop={() => void window.void.cancelPictures().then(take)} />
+        ) : (
+          <>
+            {(canFetch || canMove || canCopy) && to && places.length > 0 && (m.to_fetch > 0 || canMove || canCopy) && (
+              <label className="picture-place">
+                <span className="hud-label">{canCopy ? "Second copy on" : canMove ? "Move it to" : "Keep it in"}</span>
+                <select value={to.path} aria-label={`Folder for ${m.name}`} onChange={(e) => setTarget(e.target.value)}>
+                  {places.map((t) => (
+                    <option key={t.path} value={t.path}>
+                      {t.path} ({size(t.free)} free{t.slow ? ", slow drive" : ""})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {canFetch && (
+              <button type="button" className="hud-btn" disabled={busy} aria-label={`Get ${m.name}`} onClick={() => void window.void.setUpPictures(m.id, target).then(take)}>
+                Get it ({size(missing)})
+              </button>
+            )}
+            {canMove && (
+              <button type="button" className="hud-btn" disabled={busy} onClick={() => void window.void.movePictures(m.id, to.path, false).then(take)}>
+                Move it
+              </button>
+            )}
+            {canCopy && (
+              <button type="button" className="hud-btn" disabled={busy} onClick={() => void window.void.movePictures(m.id, to.path, true).then(take)}>
+                Copy it to the fast drive
+              </button>
+            )}
+            {canMove && <span className="hint">The program it came with will no longer find these files.</span>}
+          </>
+        )}
+        {work?.finished && work.error && (
+          <p className="notice-inline" role="alert">
+            {work.error}
+          </p>
+        )}
+      </div>
+    </li>
   );
 }

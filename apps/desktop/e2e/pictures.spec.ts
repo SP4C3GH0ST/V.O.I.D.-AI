@@ -1,16 +1,17 @@
 import { expect, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { launchDesktop, setContentPixels, shot, TestApi, type Desktop } from "./harness";
+import { launchDesktop, ROOT, setContentPixels, shot, TestApi, type Desktop } from "./harness";
 
-// A finished picture in the chat, and the Settings page that sets pictures up. Nothing is fetched or painted.
+// A finished picture and a video in the chat, and the Settings pages for models. Nothing is fetched or made.
 test.describe.configure({ mode: "serial" });
 
 const local = fs.mkdtempSync(path.join(os.tmpdir(), "void-e2e-local-"));
 const workspace = path.join(local, "workspace");
 // Empty app data, so that a model another program has on this PC is not part of the test.
-const api = new TestApi(8775, "fixture", { env: { APPDATA: local, LOCALAPPDATA: local, VOID_WORKSPACE_ROOT: workspace } });
+const api = new TestApi(8775, "fixture", { env: { APPDATA: local, LOCALAPPDATA: local, VOID_WORKSPACE_ROOT: workspace, VOID_MODEL_DRIVES: "", OLLAMA_MODELS: "" } });
 let main: Desktop;
 
 test.beforeAll(async () => {
@@ -37,6 +38,14 @@ test.beforeAll(async () => {
   });
   fs.mkdirSync(path.join(workspace, "images"), { recursive: true });
   fs.writeFileSync(path.join(workspace, "images", "Green hill.png"), Buffer.from(png, "base64"));
+  // The clip of the stand-in engine, finished by the same code as a real one.
+  const film = path.join(workspace, "videos", "Slow waves.mp4");
+  fs.mkdirSync(path.dirname(film), { recursive: true });
+  const make = [
+    "import sys; from pathlib import Path; from tests.fake_painter import film; from void.pictures.reel import finish",
+    "finish(film({'width': 320, 'height': 192, 'video_frames': 48, 'fps': 24}), Path(sys.argv[1]), 'Slow waves', 'Test')",
+  ].join("; ");
+  execFileSync(path.join(ROOT, ".venv", "Scripts", "python.exe"), ["-c", make, film], { cwd: ROOT });
 });
 
 test.afterAll(async () => {
@@ -67,14 +76,59 @@ test("a picture is shown in the reply and opens large beside the chat", async ()
   await pane.getByRole("button", { name: "Close the artifact" }).click();
 });
 
-test("Settings says what pictures need before anything is fetched", async () => {
+test("a video plays in the reply, in its own player", async () => {
+  const { page } = main;
+  await page.getByRole("textbox", { name: /^Message/ }).fill("show a video");
+  await page.keyboard.press("Enter");
+  const reply = page.locator(".message.assistant").last();
+  await expect(reply.locator(".trail-head")).toContainText("Filming, step");
+  await expect(reply.locator(".trail-head")).toContainText("Filmed a video");
+  const film = reply.locator("video");
+  await expect(film).toBeVisible();
+  await expect(film).toHaveAttribute("aria-label", "Waves roll onto a dark beach");
+  // Read whole, with its length, and silent until the owner presses play.
+  await expect.poll(() => film.evaluate((v: HTMLVideoElement) => (v.readyState >= 2 ? Math.round(v.duration) : 0))).toBe(2);
+  expect(await film.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+  await film.evaluate(async (v: HTMLVideoElement) => {
+    v.muted = true;
+    await v.play();
+  });
+  await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.currentTime > 0.2)).toBe(true);
+  await film.evaluate((v: HTMLVideoElement) => v.pause());
+  await shot(page, "video-chat");
+
+  await reply.getByRole("button", { name: "Show Slow waves.mp4", exact: true }).click();
+  const pane = page.getByRole("complementary", { name: "Artifact" });
+  await expect(pane.frameLocator("iframe").locator("video")).toBeVisible();
+  await pane.getByRole("button", { name: "Close the artifact" }).click();
+});
+
+test("Settings says what each picture and video model is and needs before anything is fetched", async () => {
   const { page } = main;
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const section = page.getByRole("region", { name: "Pictures" });
-  await expect(section.getByRole("button", { name: /^Fetch what is missing \(18\.\d GB\)$/ })).toBeVisible();
-  await expect(section.getByRole("link", { name: "Krea 2 Community License" })).toBeVisible();
+  const section = page.getByRole("region", { name: "Pictures and videos" });
+  const krea = section.getByRole("listitem", { name: "Krea 2 Turbo" });
+  await expect(krea.getByRole("button", { name: "Get Krea 2 Turbo" })).toHaveText(/^Get it \(18\.\d GB\)$/);
+  await expect(krea.getByRole("link", { name: "Krea 2 Community License" })).toBeVisible();
+  await expect(krea.getByRole("combobox", { name: "Folder for Krea 2 Turbo" })).toBeVisible();
+  await expect(section.getByRole("listitem", { name: "Z-Image Turbo" })).toContainText("Free for every use");
+  await expect(section.getByRole("listitem", { name: "MiniMax H3" })).toContainText("Not for use in the European Union");
   await expect(section).toContainText("stable-diffusion.cpp");
-  await expect(section.getByRole("combobox")).toBeVisible();
-  await section.scrollIntoViewIfNeeded();
+  await krea.scrollIntoViewIfNeeded();
   await shot(page, "settings-pictures");
+});
+
+test("Settings shows who does what, and which other models suit this PC", async () => {
+  const { page } = main;
+  const section = page.getByRole("region", { name: "AI models" });
+  await expect(section.getByRole("combobox", { name: "Talking" })).toBeVisible();
+  await expect(section.getByRole("combobox", { name: "Pages and code" })).toBeVisible();
+  const gemma = section.getByRole("listitem", { name: "Gemma 4 12B" });
+  await expect(gemma.getByRole("link", { name: "Apache 2.0" })).toBeVisible();
+  // A name that is none is told at once, and nothing is fetched.
+  await section.getByLabel("Any other open model").fill("not a model name");
+  await section.locator("form").getByRole("button", { name: "Get it" }).click();
+  await expect(section.getByRole("alert")).toContainText("That is not a model name");
+  await section.scrollIntoViewIfNeeded();
+  await shot(page, "settings-models");
 });

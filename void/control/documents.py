@@ -36,6 +36,7 @@ OPENABLE = frozenset(
         ".json",
         ".pdf",
         ".png",
+        ".mp4",
         ".jpg",
         ".jpeg",
         ".webp",

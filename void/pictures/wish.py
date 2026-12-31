@@ -1,4 +1,4 @@
-"""Whether the owner wants a picture made, and what kind. Only their own words decide."""
+"""Whether the owner wants a picture or a video made, and what kind. Only their own words decide."""
 
 from __future__ import annotations
 
@@ -9,11 +9,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-Kind = Literal["new", "again", "change"]
+How = Literal["new", "again", "change", "move"]
+"""A new one, another one, the same with a difference, or a finished picture that starts to move."""
 SHAPES: dict[str, float] = {
     "square": 1.0, "photo": 3 / 2, "wide": 16 / 9, "banner": 21 / 9, "portrait": 4 / 5, "tall": 9 / 16,
 }  # fmt: skip
 LONGEST = 2_048
+FILM_SMALL, FILM_LARGE = 864 * 480, 1_152 * 640
+FILM_WORK = 864 * 480 * 243
+"""Points of a whole video that a 16 GB card films in some five minutes: a longer one is made smaller."""
 
 _THING = (
     r"(?:images?|pictures?|photos?|photographs?|pics?|illustrations?|drawings?|paintings?|sketch(?:es)?|art\s?works?|"
@@ -81,7 +85,7 @@ _OTHER_CHANGE = re.compile(
     re.IGNORECASE,
 )
 
-SETUP = "Set up pictures, then: "
+SETUP = "Fetch what that needs, then: "
 """Put before a request once the owner agreed to fetch what is missing."""
 
 
@@ -90,7 +94,7 @@ def agreed(text: str) -> str | None:
     return text[len(SETUP) :] if text.startswith(SETUP) else None
 
 
-def wish(text: str, *, had_picture: bool = False) -> Kind | None:
+def wish(text: str, *, had_picture: bool = False) -> How | None:
     """ "new", or, right after a picture, "again" for another one and "change" for the same with a difference."""
     said = " ".join(text.split())
     if not said or len(said) > 3_000 or _REPEATS.search(said):
@@ -105,6 +109,78 @@ def wish(text: str, *, had_picture: bool = False) -> Kind | None:
     if _NEW.match(said) or _BARE.match(said):
         return "new"
     return "new" if _DRAWS.match(said) and not _NOT_DRAWN.search(said) else None
+
+
+_FILM = (
+    r"(?:videos?|video\s*clips?|clips?|movies?|films?|footage|animations?|(?:animated\s+)?gifs?|time\s?lapses?|b-?rolls?|"
+    r"trailers?|commercials?|reels?)"
+)
+_FILM_NEW = re.compile(
+    rf"{_LEAD}(?:make|create|generate|produce|render|shoot|film|design|imagine|do|give\s+me|show\s+me|"
+    r"i\s+(?:want|need|would\s+like|'?d\s+like)|get\s+me)\s+"
+    rf"(?:me\s+|us\s+)?(?:up\s+)?(?:(?:an?|some|another|one|new|the)\s+)?(?:[\w':-]+[\s,]+){{0,6}}?{_FILM}\b",
+    re.IGNORECASE,
+)
+_FILM_BARE = re.compile(
+    rf"{_LEAD}(?:an?\s+)?(?:[\w':-]+\s+){{0,4}}?{_FILM}\s+(?:of|with|showing|where)\s+\S", re.IGNORECASE
+)
+_ANIMATE = re.compile(
+    rf"{_LEAD}(?:animate\b|bring\b.{{0,40}}\bto\s+life\b|"
+    rf"(?:make|turn|convert|change)\s+(?:it|that|this|the\s+(?:last\s+)?(?:picture|image|photo)|{_THING})\b.{{0,30}}?"
+    rf"\b(?:in)?to\s+(?:an?\s+)?(?:[\w':-]+\s+){{0,3}}?{_FILM}\b|"
+    r"(?:make|let)\s+(?:it|that|this|the\s+(?:last\s+)?(?:picture|image|photo))\s+(?:move|come\s+(?:alive|to\s+life)|a\s+video)\b|"
+    rf"(?:make|create|generate)\s+(?:me\s+)?(?:an?\s+)?{_FILM}\s+(?:of|from|out\s+of|with)\s+"
+    r"(?:it|that|this(?:\s+(?:picture|image|photo))?|the\s+(?:last\s+)?(?:picture|image|photo))\W*$)",
+    re.IGNORECASE,
+)
+# A video that exists, one that is recorded or cut, or a document about one.
+_FILM_ELSEWHERE = re.compile(
+    r"\b(?:play|watch|open|find|search|look\s+(?:for|up)|download|upload|delete|remove|rename|send|share|edit|cut|trim|crop|"
+    r"compress|convert|merge|join|record|recording|capture|stream|transcribe|summari[sz]e|subtitle\w*|caption\w*|"
+    r"screen\s?shots?|screen|webcam|camera\s+roll)\b.{0,60}\b(?:videos?|clips?|movies?|films?|footage|gifs?)\b|"
+    r"\b(?:youtube|netflix|prime\s+video|spotify|vlc|tik\s?tok|vimeo|obs|premiere|capcut|davinci|after\s+effects)\b|"
+    r"\b(?:scripts?|storyboards?|ideas?|titles?|descriptions?|captions?|lists?|plans?|outlines?|essays?|reports?|reviews?|"
+    r"presentations?|slides?|power\s?points?|documents?|spreadsheets?|pages?|web\s?sites?|html|css|svg|code|apps?|players?|"
+    r"editors?|games?|folders?|playlists?|calls?|meetings?|cards?)\b.{0,30}\b(?:videos?|clips?|movies?|films?)\b|"
+    r"\b(?:video|movie|film|clip|gif)\s+(?:scripts?|ideas?|titles?|descriptions?|players?|editors?|calls?|games?|folders?|"
+    r"lists?|reviews?|cards?|files?|recommendations?|nights?|recorders?|downloaders?|plans?|storyboards?|tutorials?)\b",
+    re.IGNORECASE,
+)
+
+
+def film(text: str, *, had_picture: bool = False, had_video: bool = False) -> How | None:
+    """Like `wish`, for a video. "move" makes the picture of the last answer the first moment of one."""
+    said = " ".join(text.split())
+    if not said or len(said) > 3_000 or _REPEATS.search(said) or _FILM_ELSEWHERE.search(said[:220]):
+        return None
+    if had_picture and len(said) <= 600 and _ANIMATE.match(said):
+        return "move"
+    if had_video and len(said) <= 400 and not _OTHER_CHANGE.search(said):
+        if _ANOTHER.match(said) or (_FILM_AGAIN.match(said)):
+            return "again"
+        if _CHANGES.match(said) and not _FILM_NEW.match(said) and not _NEW.match(said):
+            return "change"
+    return "new" if _FILM_NEW.match(said) or _FILM_BARE.match(said) else None
+
+
+_FILM_AGAIN = re.compile(
+    rf"{_LEAD}(?:make|give|show|do|create|generate)?\s*(?:me\s+)?(?:another|one\s+more)\s+{_FILM}\W*$",
+    re.IGNORECASE,
+)
+_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+          "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30}  # fmt: skip
+_LASTS = re.compile(
+    rf"\b(\d{{1,3}}|{'|'.join(_WORDS)})[\s-]*(seconds?|secs?|s|minutes?|mins?)\b", re.IGNORECASE
+)
+
+
+def seconds_in(text: str) -> float:
+    """How long the owner wants the video. 0 when they left it open."""
+    said = _LASTS.search(text)
+    if said is None:
+        return 0.0
+    count = _WORDS.get(said[1].casefold()) or int(said[1])
+    return float(count * (60 if said[2].casefold().startswith("m") else 1))
 
 
 _NAMED = {
@@ -145,6 +221,28 @@ def _even(side: float) -> int:
     return max(256, min(LONGEST, int(side / 16 + 0.5) * 16))
 
 
+def film_size(
+    shape: str,
+    room_gb: float = 16.0,
+    quick: bool = False,
+    first: tuple[int, int] = (0, 0),
+    frames: int = 124,
+) -> tuple[int, int]:
+    """Width and height of a video. One that starts from a picture has the shape of that picture (`first`)."""
+    ratio = first[0] / first[1] if all(first) else SHAPES.get(shape, SHAPES["wide"])
+    most = FILM_LARGE if room_gb >= 15 and not quick else FILM_SMALL
+    pixels = max(FILM_SMALL, min(most, FILM_WORK // max(1, frames)))
+    width = (pixels * min(max(ratio, 0.42), 2.4)) ** 0.5
+    return max(256, int(width / 32 + 0.5) * 32), max(256, int(pixels / width / 32 + 0.5) * 32)
+
+
+def film_frames(seconds: float, fps: int, room_gb: float = 16.0) -> int:
+    """The model counts in blocks of 17 pictures and five more."""
+    longest = 10.0 if room_gb >= 15 else 5.2
+    wanted = min(max(seconds or 5.0, 1.0), longest) * fps
+    return max(1, round((wanted - 5) / 17)) * 17 + 5
+
+
 def is_quick(text: str) -> bool:
     return bool(re.search(r"\b(?:quick(?:ly)?|rough|draft|fast|small)\b", text, re.IGNORECASE))
 
@@ -156,6 +254,7 @@ class Plan(BaseModel):
     prompt: str = Field(min_length=3, max_length=4_000)
     title: str = ""
     shape: str = ""
+    instruction: str = ""
     refuse: bool = False
     why: str = ""
 
@@ -207,12 +306,89 @@ def plan_prompt(said: str, before: str = "", talk: str = "") -> str:
     return _PLAN.format(said=said.strip()[:3_000], before=earlier)
 
 
+_FILM_PLAN = """You prepare an order for a video model. It films exactly what the text says, one shot of a few seconds \
+with sound, and nothing it has to guess.
+
+The owner said:
+<<<
+{said}
+>>>
+{before}
+Fill in the form:
+- refuse: true only for one of three things: "sexual" (nudity or sexual content), "minor" (a child or teenager shown \
+in a sexual or degrading way), "real person" (a lifelike video of a real, named or known person). Everything else is \
+fine, also when it is dark, scary, violent as in a film, a satirical drawing, or strange. Then why is empty.
+- title: two to five words that name the video.
+- shape: wide (16:9), tall (9:16), square, photo (3:2), portrait (4:5) or banner (21:9). Wide, unless they or the \
+subject ask for another one.
+- prompt: the shot described in English in one flowing paragraph of 80 to 160 words, in the order in which things \
+happen: the subject and what it looks like, what it does from the first to the last second, how the camera moves \
+(slow push in, tracking shot, held still, ...), the place, the light and the colours, the look (film, animation, \
+macro, ...), and at the end what is heard: sounds of the scene, music, or speech in double quotes with the voice that \
+says it. The action must fit into {seconds} seconds: one clear thing that happens, not a story. Keep every wish they \
+named, exactly. Say nothing about quality such as "masterpiece" or "4k", and nothing about what is not there."""
+
+
+def film_prompt(said: str, seconds: float, before: str = "", talk: str = "", picture: str = "") -> str:
+    """`before`: the video to be changed. `picture`: what the picture shows that is to move."""
+    earlier = ""
+    if picture:
+        earlier = (
+            f"\nThe video starts with a picture that is there already. It shows:\n{picture}\n"
+            "Describe that same scene shortly, and at length what moves in it and how. Change nothing about its look.\n"
+        )
+    elif before:
+        earlier = (
+            f"\nThis is about the video made just now. Its description:\n{before}\n"
+            "Write the whole description again with their change in it, and leave everything else as it was.\n"
+        )
+    elif talk:
+        earlier = f"\nWhat was said before, only to understand what they mean:\n{talk}\n"
+    return _FILM_PLAN.format(said=said.strip()[:3_000], before=earlier, seconds=f"{seconds:.0f}")
+
+
+_EDIT_PLAN = """The owner wants a picture changed that was made just now. A model gets the picture and one instruction.
+
+The picture shows:
+{before}
+
+The owner said:
+<<<
+{said}
+>>>
+
+Fill in the form:
+- refuse: true only for one of three things: "sexual" (nudity or sexual content), "minor" (a child or teenager shown \
+in a sexual or degrading way), "real person" (a photo-like picture of a real, named or known person). Otherwise \
+why is empty.
+- title: two to five words that name the picture after the change.
+- instruction: what to change, in one or two plain English sentences that begin with a verb ("Turn the scene into \
+night, with lit windows and a full moon."), and what stays as it is.
+- prompt: the whole picture after the change, described in one paragraph of 50 to 130 words, the rest as it was."""
+EDIT_FORM: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "refuse": {"type": "boolean"},
+        "why": {"type": "string", "enum": ["", "sexual", "minor", "real person"]},
+        "title": _TEXT,
+        "instruction": _TEXT,
+        "prompt": _TEXT,
+    },
+    "required": ["refuse", "why", "title", "instruction", "prompt"],
+}
+
+
+def edit_prompt(said: str, before: str) -> str:
+    return _EDIT_PLAN.format(said=said.strip()[:3_000], before=before)
+
+
 def read_plan(raw: str) -> Plan | None:
     try:
         plan = Plan.model_validate(json.loads(raw))
     except (ValueError, ValidationError):
         return None
     plan.prompt = " ".join(plan.prompt.split())
+    plan.instruction = " ".join(plan.instruction.split())
     plan.title = " ".join(plan.title.split())[:60].strip(" .\"'")
     return plan
 
@@ -226,24 +402,24 @@ _ADULT = re.compile(
 
 def not_allowed(said: str, plan: Plan) -> str:
     """Why V.O.I.D. does not make this one, or nothing. The model judges, and plain words count without it."""
-    if _ADULT.search(said) or _ADULT.search(plan.prompt):
+    if any(_ADULT.search(words) for words in (said, plan.prompt, plan.instruction)):
         return "sexual"
     return plan.why or "sexual" if plan.refuse else ""
 
 
 REFUSALS = {
-    "sexual": "I do not make sexual or nude pictures{sir}. Tell me something else and I will gladly paint it.",
-    "minor": "I do not make that picture{sir}. Tell me something else and I will gladly paint it.",
+    "sexual": "I do not make sexual or nude {things}{sir}. Tell me something else and I will gladly make it.",
+    "minor": "I do not make that {thing}{sir}. Tell me something else and I will gladly make it.",
     "real person": (
-        "I do not make lifelike pictures of real people{sir}: they pass too easily for a true photo. "
-        "I can paint someone invented, or a scene without them."
+        "I do not make lifelike {things} of real people{sir}: they pass too easily for a true one. "
+        "I can show someone invented, or a scene without them."
     ),
 }
 
 
 @dataclass(frozen=True)
 class Made:
-    """A finished picture, kept beside the files so that "make it darker" knows what "it" is."""
+    """A finished picture or video, kept beside the files so that "make it darker" knows what "it" is."""
 
     name: str
     prompt: str
@@ -252,3 +428,5 @@ class Made:
     seed: int
     width: int
     height: int
+    kind: str = "picture"
+    seconds: float = 0.0

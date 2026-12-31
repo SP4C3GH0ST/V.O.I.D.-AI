@@ -1,16 +1,25 @@
-"""What V.O.I.D. makes pictures with. Every file is pinned by size and SHA-256, wherever it comes from."""
+"""What V.O.I.D. makes pictures and videos with. V.O.I.D. ships none of it: the owner fetches what they want.
+
+Every file is pinned by its place, its size and its SHA-256, wherever it comes from.
+"""
 
 from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
+from typing import Literal
+
+Kind = Literal["picture", "video"]
+"""What it makes."""
+Role = Literal["diffusion_model", "llm", "vae", "audio_vae", "connector", "adapter"]
+"""What a file is for the engine. An adapter makes the model need fewer steps."""
 
 
 @dataclass(frozen=True)
 class Part:
     """One file of a model. `role` is the engine's name for it."""
 
-    role: str
+    role: Role
     folder: str
     name: str
     size: int
@@ -30,6 +39,17 @@ class PictureModel:
     steps: int
     guidance: float
     method: str
+    kind: Kind = "picture"
+    terms: str = ""
+    """What the licence asks of the owner, in one sentence. "" when every use is free."""
+    barred: frozenset[str] = frozenset()
+    """Countries whose people the licence leaves out, by their two letters."""
+    edits: bool = False
+    """It changes a picture it is given, instead of painting a new one from words."""
+    card_gb: float = 6.0
+    """The smallest graphics card on which it is worth the wait."""
+    fps: int = 0
+    """Pictures a second, for a video model."""
 
     @property
     def size(self) -> int:
@@ -50,7 +70,7 @@ class Build:
     program: str
 
 
-_KREA = "https://huggingface.co/Comfy-Org/Krea2/resolve/main"
+_KREA = "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71"
 
 KREA_2 = PictureModel(
     id="krea2-turbo",
@@ -88,9 +108,161 @@ KREA_2 = PictureModel(
     steps=8,
     guidance=1.0,
     method="euler",
+    terms="Free to use, and for business below 1 million US dollars of yearly revenue. The pictures are yours.",
+    card_gb=10.0,
 )
 
-MODEL = KREA_2
+_Z_IMAGE = "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files"
+_QWEN_4B = Part(
+    "llm",
+    "text_encoders",
+    "qwen_3_4b_fp8_mixed.safetensors",
+    5_631_994_051,
+    "72450b19758172c5a7273cf7de729d1c17e7f434a104a00167624cba94f68f15",
+    f"{_Z_IMAGE}/text_encoders/qwen_3_4b_fp8_mixed.safetensors",
+)
+Z_IMAGE = PictureModel(
+    id="z-image-turbo",
+    name="Z-Image Turbo",
+    maker="Alibaba",
+    about="Photos and lettering, free for every use, also on a small graphics card",
+    licence="Apache 2.0",
+    licence_url="https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
+    parts=(
+        Part(
+            "diffusion_model",
+            "diffusion_models",
+            "z_image_turbo-Q8_0.gguf",
+            6_577_440_704,
+            "df1c5baa86d1398c979495a6072dbcee79444fdb884a2445582ba0769c44e9a1",
+            "https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/"
+            "c61c0e422dc8b541b7548cf33a4ef8302b0f8085/z_image_turbo-Q8_0.gguf",
+        ),
+        _QWEN_4B,
+        Part(
+            "vae",
+            "vae",
+            "ae.safetensors",
+            335_304_388,
+            "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38",
+            f"{_Z_IMAGE}/vae/ae.safetensors",
+        ),
+    ),
+    steps=8,
+    guidance=1.0,
+    method="euler",
+)
+
+FLUX_2_KLEIN = PictureModel(
+    id="flux2-klein-4b",
+    name="FLUX.2 klein 4B",
+    maker="Black Forest Labs",
+    about="Changes a picture that is there and keeps the rest of it; paints in seconds",
+    licence="Apache 2.0",
+    licence_url="https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+    parts=(
+        Part(
+            "diffusion_model",
+            "diffusion_models",
+            "flux-2-klein-4b-Q8_0.gguf",
+            4_300_629_440,
+            "0bba6951258ec8f92d51114a8fa13e66828297bfff58a738f52729b3ef66fa28",
+            "https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF/resolve/"
+            "3b1f5a9dc3abb32238b053aeb3d823c30afdacbd/flux-2-klein-4b-Q8_0.gguf",
+        ),
+        _QWEN_4B,
+        Part(
+            "vae",
+            "vae",
+            "flux2-vae.safetensors",
+            336_211_292,
+            "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3",
+            "https://huggingface.co/Comfy-Org/flux2-klein-4B/resolve/"
+            "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965/split_files/vae/flux2-vae.safetensors",
+        ),
+    ),
+    steps=4,
+    guidance=1.0,
+    method="euler",
+    edits=True,
+)
+
+_H3 = "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/7361244d1a5a44bb6d1b3e72b9b2fe3d7bba968e"
+_EUROPEAN_UNION = "AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE"
+MINIMAX_H3 = PictureModel(
+    id="minimax-h3",
+    name="MiniMax H3",
+    maker="MiniMax",
+    about="Videos with their own sound, from words or from a picture",
+    licence="MiniMax H3 Community License",
+    licence_url="https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE",
+    parts=(
+        Part(
+            "diffusion_model",
+            "diffusion_models",
+            "minimax_h3_fl2va_pruned-Q4_K_M.gguf",
+            11_420_663_904,
+            "dd948e08ad0ba3c71bd42f368e283dd82e790f5122a63b276e22a3e0283d0c10",
+            "https://huggingface.co/leejet/MiniMax-H3-GGUF/resolve/"
+            "eee1dd2f05b755b28bd1b785925cbfeebfcba9d9/minimax_h3_fl2va_pruned-Q4_K_M.gguf",
+        ),
+        KREA_2.parts[1],
+        Part(
+            "connector",
+            "text_encoders",
+            "mmh3-4b-ClipProj-v3.1.safetensors",
+            26_256_128,
+            "0184e5c8d666a131962506d21949c2d8a8c6f33445b7b5e347e9a7e0a5baa819",
+            "https://huggingface.co/NicoLab28/ClipProj-MiniMax-H3/resolve/"
+            "2ebdbcdc27a29a9607efdb221a9afcb9a0cdd808/mmh3-4b-ClipProj-v3.1.safetensors",
+        ),
+        Part(
+            "vae",
+            "vae",
+            "minimax_h3_video_vae_int8_convrot.safetensors",
+            2_811_065_184,
+            "52a2c8c73583c86e4f41cdcce3a6ad0ea562987bc0bf3d60a0cef5f5c8e60c0e",
+            f"{_H3}/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+        ),
+        Part(
+            "audio_vae",
+            "vae",
+            "minimax_h3_audio_vae_fp32.safetensors",
+            605_254_808,
+            "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48",
+            f"{_H3}/vae/minimax_h3_audio_vae_fp32.safetensors",
+        ),
+        Part(
+            "adapter",
+            "loras",
+            "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors",
+            1_956_192_992,
+            "c396a9a06f58399e9df9754b18299818d84a2ddd371724ba48fe4a41221437dc",
+            f"{_H3}/loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors",
+        ),
+    ),
+    steps=4,
+    guidance=1.0,
+    method="euler",
+    kind="video",
+    terms=(
+        "Not for use in the European Union, the United Kingdom, South Korea or the United States. Elsewhere free, "
+        "also for business below 20 million US dollars of yearly revenue. When you publish a video, say AI made it."
+    ),
+    barred=frozenset({*_EUROPEAN_UNION.split(), "GB", "KR", "US"}),
+    card_gb=12.0,
+    fps=24,
+)
+
+MODELS: tuple[PictureModel, ...] = (KREA_2, Z_IMAGE, FLUX_2_KLEIN, MINIMAX_H3)
+"""Best first among those that do the same."""
+OFFERED = (Z_IMAGE, MINIMAX_H3)
+"""What a PC without any is offered: for pictures one that is free for every use."""
+
+
+def model_named(name: str) -> PictureModel | None:
+    return next((m for m in MODELS if m.id == name), None)
+
 
 _RELEASE = "master-1352-400a530"
 

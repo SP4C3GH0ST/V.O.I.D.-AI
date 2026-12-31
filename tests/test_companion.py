@@ -259,3 +259,28 @@ def test_notification_text_is_read_only_when_asked_for_and_then_nothing_goes_onl
 
 def test_specialists_never_get_notifications() -> None:
     assert "check_notifications" not in KNOWN_TOOLS
+
+
+@pytest.mark.parametrize(
+    ("program", "own"),
+    [
+        ("engines/pictures/v1/sd-server.exe", True),
+        ("games/tank.exe", False),
+    ],
+)
+def test_the_picture_engine_is_not_taken_for_a_game(
+    program: str, own: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Process:
+        def __init__(self, pid: int) -> None:
+            self.pid = pid
+
+        def name(self) -> str:
+            return Path(program).name
+
+        def exe(self) -> str:
+            return str(tmp_path / program)
+
+    monkeypatch.setattr(activity, "get_settings", lambda: Settings(data_dir=tmp_path))
+    monkeypatch.setattr("psutil.Process", Process)
+    assert activity.others({-5: 90.0}) == ((None, 0.0) if own else ("tank.exe", 90.0))

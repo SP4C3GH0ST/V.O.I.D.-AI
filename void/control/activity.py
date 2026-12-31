@@ -16,6 +16,8 @@ from typing import Any
 
 import psutil
 
+from void.settings import get_settings
+
 if sys.platform == "win32":
     import winreg
 
@@ -89,7 +91,8 @@ def _is_own(process: psutil.Process) -> bool:
     try:
         if process.pid == os.getpid() or process.name().lower() in _NOT_OTHERS:
             return True
-        return _ROOT in Path(process.exe()).parents
+        # The picture engine is a program of its own, but it paints for V.O.I.D.
+        return not {_ROOT, get_settings().data_dir / "engines"}.isdisjoint(Path(process.exe()).parents)
     except (psutil.Error, OSError):
         return False
 

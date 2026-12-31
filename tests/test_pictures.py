@@ -1,4 +1,4 @@
-"""Pictures: the wish, where the model lies, fetching, and painting, run against a small stand-in engine."""
+"""Pictures and videos: the wish, where the models lie, fetching, and making them with a small stand-in engine."""
 
 from __future__ import annotations
 
@@ -17,9 +17,10 @@ import httpx
 import pytest
 from PIL import Image
 
+from void.models import pc
 from void.personal import models
-from void.pictures import library, studio, wish
-from void.pictures.catalog import Build, Part, PictureModel
+from void.pictures import catalog, library, reel, studio, wish
+from void.pictures.catalog import MODELS, Build, Part, PictureModel, Role
 from void.pictures.engine import Engine, EngineError, Job, Painted, Step, fetch
 from void.pictures.library import LibraryError
 from void.pictures.studio import Studio, make
@@ -141,59 +142,70 @@ def test_what_is_not_painted(said: str, plan: Plan, why: str) -> None:
 # Files
 
 
-def _part(role: str, folder: str, content: bytes) -> Part:
+def _part(role: Role, folder: str, content: bytes) -> Part:
     digest = hashlib.sha256(content).hexdigest()
     return Part(role, folder, f"{role}.bin", len(content), digest, f"https://files.test/{role}.bin")
 
 
-CONTENT = {"diffusion_model": b"d" * 900, "llm": b"l" * 500, "vae": b"v" * 100}
+CONTENT: dict[Role, bytes] = {"diffusion_model": b"d" * 900, "llm": b"l" * 500, "vae": b"v" * 100}
 SMALL = PictureModel(
     "small", "Small", "Nobody", "For tests", "Test licence", "https://files.test/licence",
     tuple(_part(role, f"{role}s", content) for role, content in CONTENT.items()), 8, 1.0, "euler",
+)  # fmt: skip
+EDITOR = PictureModel(
+    "editor", "Editor", "Nobody", "Changes pictures", "Test licence", "https://files.test/licence",
+    (*SMALL.parts[1:], _part("connector", "text_encoders", b"c" * 70)), 4, 1.0, "euler", edits=True,
+)  # fmt: skip
+REEL = PictureModel(
+    "reel", "Reel", "Nobody", "Films", "Film licence", "https://files.test/licence",
+    (*SMALL.parts, _part("audio_vae", "vaes", b"a" * 60), _part("adapter", "loras", b"p" * 40)), 4, 1.0, "euler",
+    kind="video", terms="Not for use on the moon.", barred=frozenset({"XM"}), fps=24,
 )  # fmt: skip
 
 
 @pytest.fixture
 def shelf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A PC whose model folders all lie in the test's own folder."""
-    for module in (library, studio):
-        monkeypatch.setattr(module, "MODEL", SMALL)
     monkeypatch.setattr(library, "SPARE", 0)
-    for name in ("places", "find", "look_in", "targets", "bring"):
-        function = getattr(library, name)
-        if function.__defaults__:
-            monkeypatch.setattr(function, "__defaults__", (SMALL,))
     monkeypatch.setattr(models, "candidates", lambda: [tmp_path / "ollama"])
     monkeypatch.setattr(models, "_data_dir", lambda: tmp_path / "data")
     monkeypatch.setattr(library, "_from_comfy", lambda: iter([tmp_path / "comfy"]))
     monkeypatch.setattr(library, "slow", lambda _folder: False)
+    monkeypatch.setattr(pc, "slow", lambda _folder: False)
+    monkeypatch.setattr(pc, "country", lambda: "XX")
     monkeypatch.setattr(library, "fixed_drives", list)
+    monkeypatch.setattr(studio, "load_choices", dict)
     saved: dict[str, str] = {}
     monkeypatch.setattr(models, "load_models", lambda: dict(saved))
     monkeypatch.setattr(models, "save_models", lambda more: saved.update(more))
     return tmp_path
 
 
-def _fill(folder: Path, *roles: str) -> None:
-    for part in SMALL.parts:
+def _studio(shelf: Path, engine: Engine | None = None, *more: PictureModel) -> Studio:
+    return Studio(shelf / "data", engine, (SMALL, *more), (SMALL, *more))
+
+
+def _fill(folder: Path, *roles: str, model: PictureModel = SMALL) -> None:
+    letters = {"connector": b"c" * 70, "audio_vae": b"a" * 60, "adapter": b"p" * 40, **CONTENT}
+    for part in model.parts:
         if part.role in roles or not roles:
             path = folder / part.folder / part.name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(CONTENT[part.role])
+            path.write_bytes(letters[part.role])
 
 
 def test_the_complete_copy_is_the_one_used(shelf: Path) -> None:
-    assert library.find() is None
+    assert library.find(SMALL) is None
     _fill(shelf / "ollama" / "image", "vae")
     _fill(shelf / "comfy")
-    found = library.find()
+    found = library.find(SMALL)
     assert found is not None and found.complete and found.folder == shelf / "comfy"
 
 
 def test_a_file_of_the_wrong_size_does_not_count(shelf: Path) -> None:
     _fill(shelf / "comfy")
     (shelf / "comfy" / "vaes" / "vae.bin").write_bytes(b"half")
-    found = library.find()
+    found = library.find(SMALL)
     assert found is not None and not found.complete and set(found.parts) == {"diffusion_model", "llm"}
 
 
@@ -204,7 +216,7 @@ def test_every_drive_with_room_is_offered_once_and_the_fast_one_first(
     monkeypatch.setattr(library, "fixed_drives", lambda: [shelf / "ollama", shelf / "fast", shelf / "full"])
     monkeypatch.setattr(library, "free", lambda folder: 0 if "full" in folder.parts else 10**9)
     monkeypatch.setattr(library, "slow", lambda folder: "fast" not in folder.parts)
-    offered = [p.relative_to(shelf).as_posix() for p in library.targets(None)]
+    offered = [p.relative_to(shelf).as_posix() for p in library.targets(None, SMALL)]
     assert offered == ["fast/VOID models/image", "ollama/image", "data/models/image"]
 
 
@@ -215,9 +227,9 @@ def test_moving_leaves_one_whole_copy(shelf: Path, monkeypatch: pytest.MonkeyPat
     if not same_drive:
         monkeypatch.setattr(library, "_volume", lambda path: "x" if "own" in path.parts else "y")
     seen: list[int] = []
-    found = library.find()
+    found = library.find(SMALL)
     assert found is not None
-    moved = library.bring(found, to, lambda done, _total: seen.append(done))
+    moved = library.bring(found, to, lambda done, _total: seen.append(done), SMALL)
     assert moved.complete and moved.folder == to and library.own_folder() == to
     assert seen[-1] == SMALL.size and seen == sorted(seen)
     assert not list((shelf / "comfy").rglob("*.bin")) and not list(to.rglob("*.part"))
@@ -227,11 +239,11 @@ def test_a_bad_copy_never_costs_the_original(shelf: Path, monkeypatch: pytest.Mo
     _fill(shelf / "comfy")
     monkeypatch.setattr(library, "_volume", lambda path: "x" if "own" in path.parts else "y")
     monkeypatch.setattr(library, "digest", lambda *_: "something else")
-    found = library.find()
+    found = library.find(SMALL)
     assert found is not None
     with pytest.raises(LibraryError, match="nothing was removed"):
-        library.bring(found, shelf / "own", lambda *_: None)
-    assert library.look_in(shelf / "comfy").complete and not list((shelf / "own").rglob("*.*"))
+        library.bring(found, shelf / "own", lambda *_: None, SMALL)
+    assert library.look_in(shelf / "comfy", SMALL).complete and not list((shelf / "own").rglob("*.*"))
 
 
 # Fetching
@@ -341,19 +353,19 @@ def painter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _StandIn:
     return engine
 
 
-PARTS = {"diffusion_model": Path("d"), "llm": Path("l"), "vae": Path("v")}
+PARTS: dict[Role, Path] = {"diffusion_model": Path("d"), "llm": Path("l"), "vae": Path("v")}
 
 
 async def test_a_picture_from_start_to_end(painter: _StandIn) -> None:
-    seen = [s async for s in painter.paint(Job("a fox", 64, 48, 7), PARTS)]
+    seen = [s async for s in painter.paint(Job(SMALL, "a fox", 64, 48, 7), PARTS)]
     steps = [s for s in seen if isinstance(s, Step) and s.stage == "sampling"]
     assert steps and steps[-1] == Step("sampling", 8, 8)
-    assert isinstance(seen[-1], Painted) and Image.open(io.BytesIO(seen[-1].png)).size == (64, 48)
+    assert isinstance(seen[-1], Painted) and Image.open(io.BytesIO(seen[-1].data)).size == (64, 48)
     assert painter._proc is None and not list(painter._root.glob("key-*"))
 
 
 async def test_the_engine_ends_when_nobody_waits_any_more(painter: _StandIn) -> None:
-    painting = painter.paint(Job("a fox", 64, 48, 7), PARTS)
+    painting = painter.paint(Job(SMALL, "a fox", 64, 48, 7), PARTS)
     async for step in painting:
         if isinstance(step, Step) and step.stage == "sampling":
             break
@@ -365,9 +377,9 @@ async def test_the_engine_ends_when_nobody_waits_any_more(painter: _StandIn) -> 
 
 async def test_why_it_failed_is_said(painter: _StandIn) -> None:
     with pytest.raises(EngineError, match="out of memory"):
-        [s async for s in painter.paint(Job("fail", 64, 48, 7), PARTS)]
+        [s async for s in painter.paint(Job(SMALL, "fail", 64, 48, 7), PARTS)]
     with pytest.raises(EngineError, match="could not find the graphics card"):
-        [s async for s in painter.paint(Job("a fox", 64, 48, 7), PARTS | {"vae": Path("broken")})]
+        [s async for s in painter.paint(Job(SMALL, "a fox", 64, 48, 7), {**PARTS, "vae": Path("broken")})]
 
 
 # The whole way, as the chat sees it
@@ -398,10 +410,10 @@ async def test_a_picture_lands_in_the_chat_and_can_be_changed(
     shelf: Path, painter: _StandIn, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(library, "screen", lambda: (1920, 1080))
-    monkeypatch.setattr(library, "graphics_memory_gb", lambda: 8.0)
+    monkeypatch.setattr(pc, "graphics_memory_gb", lambda: 8.0)
     monkeypatch.setattr(studio, "size_for", lambda shape, *_: (128, 64) if shape == "wide" else (64, 64))
     _fill(shelf / "comfy")
-    painting, workspace = Studio(shelf / "data", painter), shelf / "work"
+    painting, workspace = _studio(shelf, painter), shelf / "work"
     ask, prompts = _asks(FOX, FOX | {"prompt": "A red fox in fresh snow at night", "title": "Other"})
     freed: list[bool] = []
 
@@ -454,7 +466,7 @@ async def test_a_failed_picture_is_told_and_leaves_nothing(shelf: Path, painter:
     workspace = shelf / "work"
     seen = await _all(
         make(
-            "new", "a fox", studio=Studio(shelf / "data", painter), ask=ask, room=_no_room, workspace=workspace,
+            "new", "a fox", studio=_studio(shelf, painter), ask=ask, room=_no_room, workspace=workspace,
             key="c", history=[], address="sir",
         )
     )  # fmt: skip
@@ -468,12 +480,12 @@ async def test_what_is_refused_never_reaches_the_engine(shelf: Path) -> None:
     ask, _ = _asks(FOX | {"refuse": True, "why": "real person"})
     seen = await _all(
         make(
-            "new", "a photo of a known singer", studio=Studio(shelf, None), ask=ask, room=_no_room,
+            "new", "a photo of a known singer", studio=_studio(shelf), ask=ask, room=_no_room,
             workspace=shelf / "work", key="c", history=[],
         )
     )  # fmt: skip
     assert not [e for e in seen if isinstance(e, ToolStarted)]
-    assert "someone invented" in "".join(e.text for e in seen if isinstance(e, Delta))
+    assert "I do not make lifelike pictures" in "".join(e.text for e in seen if isinstance(e, Delta))
 
 
 # Setting up
@@ -485,8 +497,8 @@ async def _finish(painting: Studio) -> None:
 
 
 async def test_the_offer_names_what_is_fetched_and_from_where(shelf: Path) -> None:
-    painting = Studio(shelf / "data", Engine(shelf / "data", _build(b"x")))
-    offer = studio.offer(painting.missing(), painting, "a fox", ", sir")
+    painting = _studio(shelf, Engine(shelf / "data", _build(b"x")))
+    offer = studio.offer(painting.missing(SMALL), painting, "a fox", ", sir")
     assert "from GitHub" in offer.text and "Test licence" in offer.text and offer.text.endswith("Shall I?")
     assert offer.extra["options"] == ["Yes", "No"]
     assert wish.agreed(offer.extra["dialogue"]["ask"]) == "a fox" and wish.agreed("a fox") is None
@@ -495,41 +507,39 @@ async def test_the_offer_names_what_is_fetched_and_from_where(shelf: Path) -> No
 async def test_setting_up_fetches_only_what_is_missing(shelf: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     packed = _archive({"painter.py": b"pass"})
     engine = Engine(shelf / "data", _build(packed))
-    painting = Studio(shelf / "data", engine)
+    painting = _studio(shelf, engine)
     _fill(shelf / "ollama" / "image", "llm")
     served: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
         served.append(request.url.path)
         name = request.url.path.strip("/").removesuffix(".bin")
-        return httpx.Response(200, content=packed if name == "e.zip" else CONTENT[name])
+        kept = {"e.zip": packed, **{str(role): content for role, content in CONTENT.items()}}
+        return httpx.Response(200, content=kept[name])
 
     real = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(answer), **kw))
-    assert painting.status()["model"]["to_fetch"] == 1000 and not painting.status()["ready"]
-    work = painting.set_up()
+    before = painting.status()["models"][0]
+    assert before["to_fetch"] == 1000 and not before["ready"] and before["folder"] == ""
+    work = painting.set_up(SMALL)
     with pytest.raises(LibraryError, match="still being"):
-        painting.set_up()
+        painting.set_up(SMALL)
     await _finish(painting)
     assert not work.error and work.done == work.total == len(packed) + 1000
     assert served == ["/e.zip", "/diffusion_model.bin", "/vae.bin"]
-    status = painting.status()
-    assert (
-        status["ready"]
-        and status["model"]["own"]
-        and status["model"]["folder"] == str(shelf / "ollama" / "image")
-    )
+    now = painting.status()["models"][0]
+    assert now["ready"] and now["own"] and now["used"] and now["folder"] == str(shelf / "ollama" / "image")
 
 
 async def test_moving_goes_only_into_a_folder_that_was_offered(shelf: Path) -> None:
-    painting = Studio(shelf / "data", Engine(shelf / "data", _build(b"x")))
+    painting = _studio(shelf, Engine(shelf / "data", _build(b"x")))
     _fill(shelf / "comfy")
-    work = painting.move(shelf / "elsewhere")
+    work = painting.move(SMALL, shelf / "elsewhere")
     await _finish(painting)
-    assert "cannot take" in work.error and library.look_in(shelf / "comfy").complete
-    work = painting.move(shelf / "ollama" / "image")
+    assert "cannot take" in work.error and library.look_in(shelf / "comfy", SMALL).complete
+    work = painting.move(SMALL, shelf / "ollama" / "image")
     await _finish(painting)
-    assert not work.error and library.look_in(shelf / "ollama" / "image").complete
+    assert not work.error and library.look_in(shelf / "ollama" / "image", SMALL).complete
 
 
 def test_a_made_picture_is_a_png(painter: _StandIn, tmp_path: Path) -> None:
@@ -562,6 +572,8 @@ async def test_the_chat_asks_first_then_paints_and_gives_the_card_back(
         said.append((request.url.path, body.get("keep_alive")))
         if request.url.path == "/api/ps":
             return httpx.Response(200, json={"models": [{"name": "m:1", "size_vram": 5}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(404)
         answer = {
             "message": {"content": json.dumps(FOX) if "refuse" in str(body.get("format")) else "Hello."},
             "done": True,
@@ -574,7 +586,7 @@ async def test_the_chat_asks_first_then_paints_and_gives_the_card_back(
     rt = AssistantRuntime(
         "http://127.0.0.1:1", ("ollama/m:1",), shelf / "work", history, transport=httpx.MockTransport(handle)
     )
-    painting = Studio(shelf / "data", painter)
+    painting = _studio(shelf, painter)
     rt.bind_pictures(painting)
 
     async def turn(text: str) -> list[Chunk]:
@@ -594,3 +606,292 @@ async def test_the_chat_asks_first_then_paints_and_gives_the_card_back(
         assert not [c for c in seen if isinstance(c, ToolStarted) and c.tool == "make_picture"]
     finally:
         await rt.aclose()
+
+
+# Several models
+
+
+def test_the_real_catalogue_is_in_order() -> None:
+    assert len({m.id for m in MODELS}) == len(MODELS) and {m.kind for m in MODELS} == {"picture", "video"}
+    seen: dict[str, str] = {}
+    for model in MODELS:
+        roles = [p.role for p in model.parts]
+        assert len(set(roles)) == len(roles) and {"diffusion_model", "llm", "vae"} <= set(roles)
+        assert model.licence and model.licence_url.startswith("https://")
+        assert (model.fps > 0) == (model.kind == "video")
+        for part in model.parts:
+            assert len(part.sha256) == 64 and part.size > 0
+            assert part.url.startswith("https://huggingface.co/") and part.url.endswith("/" + part.name)
+            # Two files of one name would overwrite each other.
+            assert seen.setdefault(f"{part.folder}/{part.name}", part.sha256) == part.sha256
+    assert any("Apache" in m.licence for m in catalog.OFFERED if m.kind == "picture")
+    assert (
+        catalog.MINIMAX_H3.barred >= {"US", "GB", "KR", "DE", "FR"} and "IN" not in catalog.MINIMAX_H3.barred
+    )
+
+
+def test_a_part_two_models_share_is_fetched_once(shelf: Path) -> None:
+    _fill(shelf / "ollama" / "image")
+    painting = _studio(shelf, Engine(shelf / "data", _build(b"x")), REEL)
+    assert {p.role for p in painting.missing(REEL).parts} == {"audio_vae", "adapter"}
+    _fill(shelf / "ollama" / "video", "audio_vae", "adapter", model=REEL)
+    assert painting.complete(REEL)
+    found = library.find(REEL)
+    assert found is not None and {p.parent.parent.name for p in found.parts.values()} == {"image", "video"}
+
+
+def test_the_owner_s_pick_goes_first_then_what_fits(shelf: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    painting = _studio(shelf, None, EDITOR, REEL)
+    assert painting.pick("picture") is SMALL and painting.editor() is None and not painting.ready("picture")
+    _fill(shelf / "comfy", model=EDITOR)
+    assert painting.pick("picture") is EDITOR and painting.editor() is EDITOR
+    _fill(shelf / "comfy")
+    assert painting.pick("picture") is SMALL
+    monkeypatch.setattr(studio, "load_choices", lambda: {"picture": "editor"})
+    assert painting.pick("picture") is EDITOR
+    assert painting.pick("video") is REEL
+
+
+def test_a_licence_that_leaves_the_country_out_is_kept(shelf: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _fill(shelf / "comfy", model=REEL)
+    painting = _studio(shelf, None, REEL)
+    assert painting.pick("video") is REEL
+    monkeypatch.setattr(pc, "country", lambda: "XM")
+    assert painting.pick("video") is None and not painting.ready("video")
+    assert [m["allowed"] for m in painting.status()["models"]] == [True, False]
+
+
+async def test_a_copy_on_a_fast_drive_is_a_second_one(shelf: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _fill(shelf / "comfy")
+    painting = _studio(shelf)
+    monkeypatch.setattr(library, "slow", lambda folder: "comfy" in folder.parts)
+    work = painting.move(SMALL, shelf / "ollama" / "image", keep=True)
+    await _finish(painting)
+    assert not work.error and library.look_in(shelf / "comfy", SMALL).complete
+    found = library.find(SMALL)
+    assert found is not None and found.folder == shelf / "ollama" / "image" and library.own_folder() is None
+
+
+# Videos
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "make a video of a dragon flying over a city",
+        "Create a 5-second clip of waves at sunset",
+        "hey void, can you generate a cinematic video of a robot walking in the rain?",
+        "a video of a cat playing piano",
+        "animation of a paper boat",
+        "make me a short movie about a lighthouse keeper",
+    ],
+)
+def test_a_video_is_wanted(said: str) -> None:
+    assert wish.film(said) == "new" and wish.wish(said) is None
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "play a video of a cat on youtube",
+        "download this video",
+        "record a video of my screen",
+        "write a video script about coffee",
+        "make a list of videos to watch",
+        "make a web page with a video of a fox",
+        "find a video about welding",
+        "draw a dragon",
+        "make a video every morning",
+        "what is a video codec?",
+        "cut the video at ten seconds",
+        "",
+    ],
+)
+def test_other_things_are_no_video(said: str) -> None:
+    assert wish.film(said) is None
+
+
+@pytest.mark.parametrize(
+    ("said", "how"),
+    [
+        ("animate it", "move"),
+        ("make it move", "move"),
+        ("turn this picture into a video", "move"),
+        ("make a video of it", "move"),
+        ("bring the picture to life", "move"),
+        ("make a video of a fox", "new"),
+        ("make it darker", None),
+        ("another one", None),
+    ],
+)
+def test_a_finished_picture_can_start_to_move(said: str, how: str | None) -> None:
+    assert wish.film(said, had_picture=True) == how
+
+
+@pytest.mark.parametrize(
+    ("said", "how"),
+    [
+        ("another one", "again"),
+        ("make it slower", "change"),
+        ("make the music louder", None),
+        ("draw a horse", None),
+    ],
+)
+def test_right_after_a_video_short_words_mean_it(said: str, how: str | None) -> None:
+    assert wish.film(said, had_video=True) == how
+
+
+def test_the_length_that_was_named_counts() -> None:
+    assert [wish.seconds_in(s) for s in ("a ten second clip", "an 8-second video", "half a day")] == [
+        10,
+        8,
+        0,
+    ]
+    assert [wish.film_frames(s, 24) for s in (0, 5, 8, 60)] == [124, 124, 192, 243]
+    assert wish.film_frames(60, 24, 12.0) <= 125
+    assert all((wish.film_frames(s, 24) - 5) % 17 == 0 for s in range(1, 20))
+
+
+@pytest.mark.parametrize("shape", [*wish.SHAPES, "unknown"])
+@pytest.mark.parametrize("room", [12.0, 16.0])
+def test_video_sizes_fit_the_model(shape: str, room: float) -> None:
+    width, height = wish.film_size(shape, room)
+    assert width % 32 == 0 and height % 32 == 0 and width * height <= wish.FILM_LARGE * 1.1
+
+
+def test_a_long_video_is_smaller_so_that_it_takes_no_longer() -> None:
+    short, long = (wish.film_size("wide", frames=wish.film_frames(s, 24)) for s in (5, 10))
+    assert short[0] > long[0] and long[0] * long[1] * 243 <= wish.FILM_WORK * 1.1
+
+
+def test_a_video_from_a_picture_has_its_shape() -> None:
+    width, height = wish.film_size("wide", first=(1000, 1500))
+    assert width / height == pytest.approx(2 / 3, rel=0.06)
+
+
+WAVES = {
+    "refuse": False,
+    "why": "",
+    "title": "Slow Waves",
+    "shape": "wide",
+    "prompt": "Waves roll in at dusk",
+}
+
+
+@pytest.fixture
+def filming(shelf: Path, painter: _StandIn, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setattr(library, "screen", lambda: (1920, 1080))
+    monkeypatch.setattr(pc, "graphics_memory_gb", lambda: 16.0)
+    monkeypatch.setattr(studio, "size_for", lambda *_: (64, 64))
+    monkeypatch.setattr(studio, "film_size", lambda *_: (128, 64))
+    monkeypatch.setattr(studio, "film_frames", lambda *_: 22)
+    _fill(shelf / "comfy")
+    _fill(shelf / "comfy", model=REEL)
+    return {
+        "studio": _studio(shelf, painter, EDITOR, REEL),
+        "room": _no_room,
+        "workspace": shelf / "work",
+        "key": "c",
+    }
+
+
+def _ordered(painter: _StandIn) -> dict[str, Any]:
+    order: dict[str, Any] = json.loads((painter.home / "order.json").read_text(encoding="utf-8"))
+    return order
+
+
+async def test_a_video_lands_in_the_chat(filming: dict[str, Any], painter: _StandIn) -> None:
+    ask, prompts = _asks(WAVES)
+    seen = await _all(make("new", "a video of waves", kind="video", ask=ask, history=[], **filming))
+    started = next(e for e in seen if isinstance(e, ToolStarted))
+    assert (started.tool, started.label) == ("make_video", "Filming with Reel")
+    done = next(e for e in seen if isinstance(e, ToolFinished))
+    file = filming["workspace"] / done.detail["file"]["path"]
+    assert done.verified and done.detail["video"] is True and file.suffix == ".mp4"
+    assert file.parent.name == "videos" and "one shot of a few seconds" in prompts[0]
+    clip = reel.look(file)
+    assert (clip.width, clip.height, clip.sound) == (128, 64, True)
+    assert clip.seconds == pytest.approx(22 / 24, abs=0.05)
+    assert b"Made with AI: Reel" in file.read_bytes()
+    order = _ordered(painter)
+    assert order["path"] == "/sdcpp/v1/vid_gen" and order["video_frames"] == 22 and order["fps"] == 24
+    assert order["lora"] == [{"path": "adapter.bin", "multiplier": 1.0}] and "init_image" not in order
+    command = json.loads((painter.home / "command.json").read_text(encoding="utf-8"))
+    assert Path(command[command.index("--lora-model-dir") + 1]).name == "loras" and "--audio-vae" in command
+    end = seen[-1]
+    assert isinstance(end, Completed) and "**Slow Waves**" in end.text and "with sound" in end.text
+    after = studio.last(filming["workspace"], "c", [{"role": "assistant", "content": end.text}])
+    assert after is not None and after.kind == "video" and after.seconds > 0
+
+
+async def test_a_picture_starts_to_move(filming: dict[str, Any], painter: _StandIn) -> None:
+    ask, prompts = _asks(FOX, WAVES)
+    painted = await _all(make("new", "a fox", ask=ask, history=[], **filming))
+    end = painted[-1]
+    assert isinstance(end, Completed) and "Make it move" in end.extra["options"]
+    before = studio.last(filming["workspace"], "c", [{"role": "assistant", "content": end.text}])
+    assert before is not None and before.kind == "picture"
+    seen = await _all(make("move", "animate it", kind="video", ask=ask, history=[], before=before, **filming))
+    assert next(e for e in seen if isinstance(e, ToolFinished)).verified
+    source = base64.b64decode(_ordered(painter)["init_image"])
+    assert source == (filming["workspace"] / "images" / before.name).read_bytes()
+    assert "It shows:\nA red fox in fresh snow" in prompts[-1]
+
+
+async def test_a_model_that_edits_changes_the_picture_itself(
+    shelf: Path, filming: dict[str, Any], painter: _StandIn
+) -> None:
+    _fill(shelf / "comfy", model=EDITOR)
+    night = {
+        "refuse": False,
+        "why": "",
+        "title": "x",
+        "instruction": "Make it night.",
+        "prompt": "A fox at night",
+    }
+    ask, prompts = _asks(FOX, night)
+    painted = (await _all(make("new", "a fox", ask=ask, history=[], **filming)))[-1]
+    assert isinstance(painted, Completed)
+    before = studio.last(filming["workspace"], "c", [{"role": "assistant", "content": painted.text}])
+    seen = await _all(make("change", "make it night", ask=ask, history=[], before=before, **filming))
+    assert next(e for e in seen if isinstance(e, ToolStarted)).label == "Painting with Editor"
+    order = _ordered(painter)
+    assert order["prompt"] == "Make it night." and len(order["ref_images"]) == 1
+    assert "one instruction" in prompts[-1]
+    after = studio.last(filming["workspace"], "c", [{"role": "assistant", "content": "**Red Fox**"}])
+    assert after is not None and after.prompt == "A fox at night"
+    # A new format needs a new picture.
+    ask, _ = _asks(FOX)
+    seen = await _all(make("change", "make it wider", ask=ask, history=[], before=after, **filming))
+    assert next(e for e in seen if isinstance(e, ToolStarted)).label == "Painting with Small"
+
+
+async def test_a_refused_video_never_reaches_the_engine(filming: dict[str, Any], painter: _StandIn) -> None:
+    ask, _ = _asks(WAVES | {"refuse": True, "why": "real person"})
+    seen = await _all(make("new", "a video of a singer", kind="video", ask=ask, history=[], **filming))
+    assert not [e for e in seen if isinstance(e, ToolStarted)] and not (painter.home / "order.json").exists()
+    assert "lifelike videos of real people" in "".join(e.text for e in seen if isinstance(e, Delta))
+
+
+def test_a_broken_video_is_told(tmp_path: Path) -> None:
+    with pytest.raises(reel.ReelError):
+        reel.finish(b"\x1a\x45\xdf\xa3 nothing", tmp_path / "a.mp4", "A", "n")
+
+
+def test_a_slow_drive_is_read_by_one_reader(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    engine = Engine(tmp_path, _build(b""))
+    for slow in (True, False):
+        monkeypatch.setattr(pc, "slow", lambda _path, slow=slow: slow)
+        assert ("--threads" in engine._command(Path("p"), PARTS, 1, Path("k"))) is slow
+
+
+@pytest.mark.parametrize(
+    ("card", "in_use", "limit"),
+    [(16.0, 2.25, ["--max-vram", "13.0"]), (4.0, 3.5, ["--max-vram", "2.0"]), (0.0, 0.0, [])],
+)
+def test_the_engine_takes_only_what_is_free_on_the_card(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, card: float, in_use: float, limit: list[str]
+) -> None:
+    monkeypatch.setattr(pc, "graphics_memory_gb", lambda: card)
+    monkeypatch.setattr(pc, "card_in_use_gb", lambda: in_use)
+    assert Engine(tmp_path, _build(b""))._limit() == limit

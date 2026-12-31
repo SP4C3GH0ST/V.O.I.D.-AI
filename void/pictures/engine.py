@@ -1,7 +1,7 @@
-"""Runs the picture engine: a program of its own that listens on this PC only, and only while a picture is made.
+"""Runs the picture engine: a program of its own that listens on this PC only, and only while it paints or films.
 
 It is fetched once, when the owner agrees, and used only when its checksum is the pinned one. Its process belongs to
-V.O.I.D.: it ends with it, also after a crash, and gives the graphics card back after every picture.
+V.O.I.D.: it ends with it, also after a crash, and gives the graphics card back after every order.
 """
 
 from __future__ import annotations
@@ -27,7 +27,8 @@ from typing import IO, Any
 
 import httpx
 
-from void.pictures.catalog import MODEL, Build, Part, engine_for
+from void.models import pc
+from void.pictures.catalog import Build, Part, PictureModel, Role, engine_for
 from void.pictures.library import LibraryError, Progress, digest
 from void.winjob import CREATE_SUSPENDED, KillOnCloseJob
 
@@ -37,6 +38,16 @@ START_S = 90.0
 STUCK_S = 900.0
 """Nothing new from the engine for this long means it hangs. Reading a model from a slow drive takes minutes."""
 ASK_EVERY_S = 0.4
+SPARE_GB = 0.75
+"""Left free on the graphics card."""
+LEAST_GB = 2.0
+_FLAGS: dict[Role, str] = {
+    "diffusion_model": "--diffusion-model",
+    "llm": "--llm",
+    "vae": "--vae",
+    "audio_vae": "--audio-vae",
+    "connector": "--embeddings-connectors",
+}
 
 
 class EngineError(Exception):
@@ -45,15 +56,20 @@ class EngineError(Exception):
 
 @dataclass(frozen=True)
 class Job:
+    model: PictureModel
     prompt: str
     width: int
     height: int
     seed: int
+    source: bytes = b""
+    """A finished picture: the one to change, or the first moment of a video."""
+    frames: int = 0
+    """How many pictures a video has."""
 
 
 @dataclass(frozen=True)
 class Step:
-    """How far a picture is. `done` of `total` steps while it is painted."""
+    """How far it is. `done` of `total` steps while it is painted."""
 
     stage: str
     done: int = 0
@@ -62,7 +78,8 @@ class Step:
 
 @dataclass(frozen=True)
 class Painted:
-    png: bytes
+    data: bytes
+    """A PNG picture, or a WebM video."""
 
 
 async def fetch(
@@ -168,16 +185,33 @@ class Engine:
 
     # Running
 
-    def _command(self, program: Path, parts: Mapping[str, Path], port: int, key_file: Path) -> list[str]:
+    def _command(self, program: Path, parts: Mapping[Role, Path], port: int, key_file: Path) -> list[str]:
+        files = [word for role, flag in _FLAGS.items() if role in parts for word in (flag, str(parts[role]))]
+        if (adapter := parts.get("adapter")) is not None:
+            files += ["--lora-model-dir", str(adapter.parent)]
+        # Many readers at once make a hard disk jump about, and it then gives a twentieth of its speed.
+        readers = ["--threads", "1"] if any(pc.slow(path) for path in parts.values()) else []
         return [
             str(program),
             *("--listen-ip", "127.0.0.1", "--listen-port", str(port), "--api-key-file", str(key_file)),
-            *("--diffusion-model", str(parts["diffusion_model"])),
-            *("--llm", str(parts["llm"]), "--vae", str(parts["vae"])),
+            *files,
+            *self._limit(),
+            *readers,
             "--no-media-view",
         ]
 
-    async def _start(self, parts: Mapping[str, Path]) -> httpx.AsyncClient:
+    def _limit(self) -> list[str]:
+        """How much of the graphics card it may take: what is really free there, less a little.
+
+        The engine takes the whole card for itself otherwise, and Windows then moves part of the model out of it
+        again: a picture that takes half a minute takes eight. It hands over parts of a model that does not fit.
+        """
+        whole = pc.graphics_memory_gb()
+        if not whole:
+            return []
+        return ["--max-vram", f"{max(LEAST_GB, whole - pc.card_in_use_gb() - SPARE_GB):.1f}"]
+
+    async def _start(self, parts: Mapping[Role, Path]) -> httpx.AsyncClient:
         program = await asyncio.to_thread(self.program)
         if program is None:
             raise EngineError("The picture engine is not set up yet.")
@@ -230,25 +264,14 @@ class Engine:
         telling = [line for line in lines if "error" in line.casefold()] or lines
         return telling[-1].strip()[:200] if telling else ""
 
-    async def paint(self, job: Job, parts: Mapping[str, Path]) -> AsyncGenerator[Step | Painted]:
-        """One picture. The engine is gone again afterwards, whatever happened."""
+    async def paint(self, job: Job, parts: Mapping[Role, Path]) -> AsyncGenerator[Step | Painted]:
+        """One picture or video. The engine is gone again afterwards, whatever happened."""
         try:
             yield Step("starting")
             client = await self._start(parts)
-            body = {
-                "prompt": job.prompt,
-                "width": job.width,
-                "height": job.height,
-                "seed": job.seed,
-                "batch_count": 1,
-                "sample_params": {
-                    "sample_method": MODEL.method,
-                    "sample_steps": MODEL.steps,
-                    "guidance": {"txt_cfg": MODEL.guidance},
-                },
-                "output_format": "png",
-            }
-            asked = await client.post("/sdcpp/v1/img_gen", json=body)
+            films = job.model.kind == "video"
+            order = _order(job, parts.get("adapter"))
+            asked = await client.post(f"/sdcpp/v1/{'vid' if films else 'img'}_gen", json=order)
             if asked.status_code != 202:
                 raise EngineError(f"The picture engine refused the order ({asked.status_code}).")
             url = f"/sdcpp/v1/jobs/{asked.json()['id']}"
@@ -258,7 +281,7 @@ class Engine:
                 answer.raise_for_status()
                 state: dict[str, Any] = answer.json()
                 if state["status"] == "completed":
-                    yield Painted(_picture(state))
+                    yield Painted(_video(state) if films else _picture(state))
                     return
                 if state["status"] in ("failed", "cancelled"):
                     why = str((state.get("error") or {}).get("message") or "no reason given")[:200]
@@ -304,6 +327,29 @@ def _step(progress: Mapping[str, Any]) -> Step:
     )
 
 
+def _order(job: Job, adapter: Path | None) -> dict[str, Any]:
+    model = job.model
+    order: dict[str, Any] = {
+        "prompt": job.prompt,
+        "width": job.width,
+        "height": job.height,
+        "seed": job.seed,
+        "sample_params": {
+            "sample_method": model.method,
+            "sample_steps": model.steps,
+            "guidance": {"txt_cfg": model.guidance},
+        },
+    }
+    if adapter is not None:
+        order["lora"] = [{"path": adapter.name, "multiplier": 1.0}]
+    source = base64.b64encode(job.source).decode() if job.source else ""
+    if model.kind == "video":
+        order |= {"video_frames": job.frames, "fps": model.fps, "output_format": "webm"}
+        return order | ({"init_image": source} if source else {})
+    order |= {"batch_count": 1, "output_format": "png"}
+    return order | ({"ref_images": [source]} if source else {})
+
+
 def _picture(state: Mapping[str, Any]) -> bytes:
     try:
         png = base64.b64decode(state["result"]["images"][0]["b64_json"], validate=True)
@@ -312,6 +358,16 @@ def _picture(state: Mapping[str, Any]) -> bytes:
     if not png.startswith(b"\x89PNG"):
         raise EngineError("The picture engine finished without a picture.")
     return png
+
+
+def _video(state: Mapping[str, Any]) -> bytes:
+    try:
+        webm = base64.b64decode(state["result"]["b64_json"], validate=True)
+    except (KeyError, TypeError, binascii.Error) as e:
+        raise EngineError("The picture engine finished without a video.") from e
+    if not webm.startswith(b"\x1a\x45\xdf\xa3"):
+        raise EngineError("The picture engine finished without a video.")
+    return webm
 
 
 async def fetch_parts(
