@@ -18,7 +18,7 @@ function Check([string]$Name, [scriptblock]$Test, [string]$Fix, [switch]$Optiona
 }
 
 Write-Step 'Toolchain'
-Check 'node' { $v = [version]((node --version).TrimStart('v')); if ($v -ge $script:NodeMin) { "$v" } } "install Node >= $script:NodeMin"
+Check 'node' { if (Test-NodeVersion) { (node --version) } } 'install Node 24.16+ or 26.1+'
 Check 'uv' { (uv --version) } 'install uv'
 Check 'python venv (3.12)' { if (Test-Path $script:Python) { (& $script:Python --version) } } 'run scripts\setup.ps1'
 Check 'electron binary' { Test-Path 'node_modules\electron\dist\electron.exe' } 'run scripts\setup.ps1'

@@ -17,6 +17,13 @@ function Write-Bad([string]$Text) { Write-Host "  FAIL  $Text" -ForegroundColor 
 
 function Test-Command([string]$Name) { [bool](Get-Command $Name -ErrorAction SilentlyContinue) }
 
+# What the pinned OpenClaw runtime runs on: Node 24 from 24.16, or 26.1 and newer. Node 25 is not supported.
+function Test-NodeVersion {
+    if (-not (Test-Command 'node')) { return $false }
+    $v = [version]((node --version).TrimStart('v'))
+    return ($v -ge $script:NodeMin -and $v.Major -eq 24) -or $v -ge [version]'26.1.0'
+}
+
 function Get-VoidSecret([string]$Name) {
     $value = & $script:Python -m void.secrets get $Name 2>$null
     if ($LASTEXITCODE -ne 0 -or -not $value) { throw "Secret '$Name' is missing; run scripts\setup.ps1" }
@@ -79,7 +86,7 @@ function Start-OllamaIfNeeded {
 }
 
 # Load the owner's preferred model into VRAM while the database and API come up.
-# Models live on a USB disk here, so the first Deep chat otherwise waits minutes.
+# From a slow disk the first chat otherwise waits minutes.
 function Get-PreferredModel([string]$Fallback = 'gemma4:12b') {
     $pref = Join-Path $env:LOCALAPPDATA 'VOID\preferred-model.txt'
     if (-not (Test-Path -LiteralPath $pref)) { return $Fallback }

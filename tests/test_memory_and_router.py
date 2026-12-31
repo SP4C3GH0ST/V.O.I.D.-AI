@@ -17,6 +17,14 @@ def test_secret_detection_blocks_credentials() -> None:
     assert looks_like_secret("my api_key = sk-1234567890abcdef1234")
     assert looks_like_secret("password: supersecretvalue")
     assert looks_like_secret("-----BEGIN RSA PRIVATE KEY-----")
+    for key in (
+        "sk-proj-" + "a1B2" * 8,
+        "github_pat_" + "a1B2" * 8,
+        "AKIA" + "A1B2" * 4,
+        "xoxb-" + "12ab" * 5,
+    ):
+        assert looks_like_secret(f"use {key} for it")
+    assert not looks_like_secret("the sk-learn-contrib-examples-folder on my desk")
     assert not looks_like_secret("I prefer dark mode and concise answers.")
     assert not looks_like_secret("The project uses Postgres 17 with pgvector.")
 

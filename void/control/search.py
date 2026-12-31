@@ -30,7 +30,7 @@ _TODAY = re.compile(r"\b(today|tonight|this morning|this afternoon|this evening)
 
 MAX_ARTICLE_CHARS = 9_000
 _WIKIPEDIA = "https://en.wikipedia.org"
-_AGENT = "VOID/0.1 (personal assistant; https://github.com/SP4C3GH0ST/V.O.I.D.-AI)"
+_AGENT = "VOID/0.1 (personal assistant)"
 _STORY = re.compile(
     r"^== ?(Plot|Plot summary|Synopsis|Story|Premise)[^=\n]*==\n(.*?)(?=^== ?[^=]|\Z)", re.M | re.S
 )

@@ -10,7 +10,8 @@ EMBEDDING_DIM = 384
 
 _SECRET_PATTERNS = (
     re.compile(
-        r"\b(sk-[a-zA-Z0-9]{16,}|ghp_[a-zA-Z0-9]{20,}|gho_[a-zA-Z0-9]{20,}|AIza[0-9A-Za-z\-_]{20,})\b"
+        r"\b(sk-[a-zA-Z0-9]{16,}|sk-(?=[\w-]*\d)[a-zA-Z0-9][\w-]{15,}|gh[opsur]_[a-zA-Z0-9]{20,}|github_pat_\w{20,}|"
+        r"AIza[0-9A-Za-z\-_]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[\w-]{10,})\b"
     ),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
     re.compile(

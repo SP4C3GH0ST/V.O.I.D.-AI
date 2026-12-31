@@ -15,8 +15,8 @@ Write-Step 'Prerequisites'
 foreach ($cmd in 'node', 'npm', 'uv', 'docker', 'ollama') {
     if (-not (Test-Command $cmd)) { throw "Missing prerequisite: $cmd (see docs\OPERATIONS.md)" }
 }
-$node = [version]((node --version).TrimStart('v'))
-if ($node -lt $script:NodeMin) { throw "Node $script:NodeMin or newer is required; found $node" }
+$node = (node --version).TrimStart('v')
+if (-not (Test-NodeVersion)) { throw "Node 24.16+ or 26.1+ is required; found $node" }
 docker info --format '{{.ServerVersion}}' *> $null
 if ($LASTEXITCODE -ne 0) { throw 'Docker is not running. Start Docker Desktop and retry.' }
 Write-Ok "node $node, uv, docker, ollama"

@@ -1,4 +1,5 @@
-"""Download the speech and voice-recognition models (Apache-2.0, about 370 MB), checked against pinned hashes."""
+"""Download the speech, voice-recognition and speech-recognition models. The first two are checked against pinned
+hashes; the Whisper models come from Hugging Face, which checks each file it downloads."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ import urllib.request
 from pathlib import Path
 
 from void.settings import get_settings
+from void.voice import spotter
 from void.voice.voiceprint import MODEL_FILE
 
 BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
@@ -46,6 +48,21 @@ def main() -> None:
         elif digest(target) != expected:
             raise SystemExit(f"{name}: file on disk does not match the pinned hash")
         print(f"{name}: ok")
+    for name in (settings.asr_model, settings.asr_low_power_model, spotter.MODEL):
+        fetch_whisper(name, settings.asr_root)
+
+
+def fetch_whisper(name: str, root: Path) -> None:
+    """Fetch a speech-recognition model now, so the first spoken sentence does not wait for it."""
+    from faster_whisper.utils import download_model
+
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        download_model(name, local_files_only=True, cache_dir=str(root))
+    except Exception:
+        print(f"downloading whisper {name} ...")
+        download_model(name, cache_dir=str(root))
+    print(f"whisper {name}: ok")
 
 
 if __name__ == "__main__":
