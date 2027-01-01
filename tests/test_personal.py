@@ -58,6 +58,43 @@ def test_personal_script_refuses_system_access(tmp_path: Path, monkeypatch: pyte
     assert run_script("hello_task")["result"] == "ready"
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "RESULT = json.codecs.builtins.open('x')",
+        "RESULT = re.enum.sys.modules",
+        "RESULT = ().__class__.__base__.__subclasses__()",
+        "RESULT = (x for x in [1]).gi_frame.f_back.f_globals",
+        "RESULT = __builtins__",
+        "import json\nRESULT = json.codecs",
+        "from json import codecs\nRESULT = codecs",
+        "import typing\ndef f(x: 'pri' 'nt(1)'): pass\nRESULT = typing.get_type_hints(f, {}, {})",
+    ],
+)
+def test_a_personal_script_finds_no_way_out(source: str) -> None:
+    with pytest.raises(PersonalScriptError):
+        save_script("way_out", source)
+        run_script("way_out")
+
+
+def test_a_personal_script_calculates_with_what_it_may_use() -> None:
+    save_script(
+        "average",
+        "import statistics\nfrom datetime import date\n\n"
+        "def mean(rows):\n    return round(statistics.mean(rows), 1)\n\n"
+        "for _ in range(2):\n    print('working')\n"
+        "RESULT = f\"{mean([1, 2, 4])} on {date(2026, 1, 2).isoformat()} {json.dumps(sorted('ba'))}\"",
+    )
+    assert run_script("average")["result"] == '2.3 on 2026-01-02 ["a", "b"]'
+
+
+def test_a_personal_script_that_never_ends_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("void.personal.scripts.TIMEOUT_S", 1)
+    save_script("forever", "while True:\n    pass")
+    with pytest.raises(PersonalScriptError, match="stopped after 1 second"):
+        run_script("forever")
+
+
 def test_seed_writes_only_under_the_personal_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VOID_PERSONAL_DIR", str(tmp_path / "personal"))
     clear_cache()

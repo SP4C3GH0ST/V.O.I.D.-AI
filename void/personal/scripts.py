@@ -1,10 +1,17 @@
-"""Owner-specific task scripts. VOID may write them; they cannot touch VOID, Windows, or the wider PC."""
+"""Owner-specific task scripts. VOID may write them; they cannot touch VOID, Windows, or the wider PC.
+
+Two things hold that up. `scan` refuses what leads out of plain calculating, and each run has a process of its own
+(script_runner.py) without V.O.I.D.'s secrets, which ends after TIMEOUT_S.
+"""
 
 from __future__ import annotations
 
 import ast
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +19,11 @@ from void.personal.profile import personal_dir
 
 MAX_SCRIPT_CHARS = 20_000
 TIMEOUT_S = 15
+_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 _NAME = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
+_RUNNER = Path(__file__).with_name("script_runner.py")
+# Names beginning with "_", and those of frames and code objects, lead from any value to the whole of Python.
+_INSIDES = re.compile(r"^(_.*|(gi|cr|ag|tb|co|func)_\w+|f_(back|builtins|code|globals|locals)|mro)$")
 _BANNED = (
     "subprocess",
     "socket",
@@ -70,6 +81,11 @@ def scan(source: str) -> None:
             for name in names:
                 if name not in {"json", "re", "math", "datetime", "statistics", "typing"}:
                     raise PersonalScriptError(f"personal scripts cannot import {name}")
+        named = (
+            node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
+        )
+        if named != "_" and _INSIDES.match(named):
+            raise PersonalScriptError(f"personal scripts cannot use {named}")
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
@@ -114,12 +130,23 @@ def run_script(name: str) -> dict[str, Any]:
         raise PersonalScriptError(f"no personal script named {key}")
     source = path.read_text(encoding="utf-8")
     scan(source)
-    # Run in-process with a tiny allowed namespace. No files, no PC control, no network.
-    allowed = {"json": json, "re": re, "print": print}
-    local: dict[str, Any] = {}
     try:
-        exec(compile(source, str(path), "exec"), {"__builtins__": allowed}, local)  # noqa: S102
-    except Exception as e:
-        raise PersonalScriptError(f"the script failed: {type(e).__name__}") from e
-    result = local.get("RESULT", local.get("result", "done"))
-    return {"ok": True, "name": key, "result": str(result)[:2000]}
+        done = subprocess.run(  # noqa: S603
+            [sys.executable, "-I", str(_RUNNER)],
+            input=source,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=TIMEOUT_S,
+            env={"SYSTEMROOT": os.environ.get("SYSTEMROOT", ""), "PYTHONUTF8": "1"},
+            creationflags=_NO_WINDOW,
+            check=False,
+        )
+        answer = json.loads(done.stdout)
+    except subprocess.TimeoutExpired as e:
+        raise PersonalScriptError(f"the script was stopped after {TIMEOUT_S} seconds") from e
+    except (OSError, ValueError) as e:
+        raise PersonalScriptError("the script could not be run") from e
+    if "error" in answer:
+        raise PersonalScriptError(f"the script failed: {answer['error']}")
+    return {"ok": True, "name": key, "result": str(answer["result"])}

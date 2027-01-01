@@ -1,7 +1,7 @@
 """The tools a chat turn may use, and the rules the model cannot change.
 
 The owner's message authorizes a turn. Within it: files are only ever created, never overwritten; a screenshot
-is offered only when the owner's own words ask for one; apps and sites are opened only if he named them;
+is offered only when the owner's own words ask for one; apps and sites are opened only if they were named;
 pages are read only if the owner gave the address or a search in this turn returned it, so text on a page
 cannot send data to an address of its choosing.
 """
@@ -192,6 +192,22 @@ _WANTS_FOLDER_SIZE = re.compile(
 )
 _GOES_ONLINE = {"web_search", "news_search", "read_article", "read_page", "open_website", "download_file"}
 _WORKBENCH = {"run_python", "run_shell", "download_file", "view_image"}
+# What these give back was written by somebody else, and may be meant for the model instead of the owner.
+_BY_OTHERS = {
+    "web_search",
+    "news_search",
+    "read_article",
+    "read_page",
+    "browser_look",
+    "browser_search",
+    "browser_click",
+}
+_STARTS_CODE = {"run_script", "save_personal_script", "run_personal_script", "save_personal_adapter"}
+_ABOUT_CODE = re.compile(
+    r"\b(codes?|coding|scripts?|programs?|python|run|execute|tests?|tested|try\s+it|bugs?|functions?|simulat\w+|"
+    r"calculat\w+|comput(e|es|ed|ing|ations?)|adapters?)\b|\.py\b",
+    re.IGNORECASE,
+)
 _PRIVATE_BLOCK = (
     _GOES_ONLINE
     | _WORKBENCH
@@ -944,6 +960,8 @@ class Toolbox:
             or (self._notices_asked and bool(_WANTS_NOTICE_TEXT.search(owner_text)))
         )
         self._private = False
+        self._read_others = False
+        """Text from the internet came into this turn. It must not get code started that the owner did not ask for."""
         self._owner_text = owner_text
         self._chatgpt_app = bool(
             re.search(r"chat\s*gpt", owner_text, re.IGNORECASE)
@@ -1061,6 +1079,9 @@ class Toolbox:
         """Screen tools are there when they were asked for, or while the app V.O.I.D. just worked in is still open."""
         return self._screen_asked or self._place is not None
 
+    def _may_start_code(self) -> bool:
+        return self._run_asked or self._personal_script_asked or bool(_ABOUT_CODE.search(self._owner_text))
+
     def stop(self) -> None:
         """The turn was cut short. A tool that is still running tidies up behind itself, and no other one starts."""
         self._stopped = True
@@ -1131,6 +1152,8 @@ class Toolbox:
         if self._stopped:
             return ToolResult("stopped", False, "FAILED: the owner stopped this.")
         result = self._run(name, args)
+        if name in _BY_OTHERS:
+            self._read_others = True
         if result.verified and name not in _READS and not name.startswith("screen_"):
             self.changes += 1
         if self._stopped:
@@ -1145,6 +1168,10 @@ class Toolbox:
                 raise ToolRefused(
                     "nothing goes online, and no code runs, "
                     "for the rest of a turn that has read private notifications"
+                )
+            if name in _STARTS_CODE and self._read_others and not self._may_start_code():
+                raise ToolRefused(
+                    "no code is started or kept in a reply that has read web pages, unless the owner asked for code"
                 )
             if name in _WORKBENCH and not (self._screen_asked or self._local_work):
                 raise ToolRefused("code, shell, downloads and image checks are only for a PC or app task")
