@@ -19,6 +19,8 @@ from urllib.parse import quote, quote_plus, urlsplit
 
 import psutil
 
+from void.control.apps import on_site
+
 _LOCK = threading.RLock()
 _DESCENDANTS = 4  # UIA TreeScope_Descendants
 
@@ -504,10 +506,10 @@ def _pick_window(auto: Any, site: str | None) -> tuple[Any, Any | None]:
                     return window, tab
             if host_key:
                 try:
-                    url = (_url(auto, window) or "").lower()
+                    host = (urlsplit(_url(auto, window)).hostname or "").lower()
                 except Exception:
-                    url = ""
-                if host_key in url or (host_key == "music.youtube.com" and "music.youtube.com" in url):
+                    host = ""
+                if on_site(host, host_key):
                     return window, None
         if host_key == "music.youtube.com":
             raise BrowserError(
@@ -697,7 +699,7 @@ def type_text(target: int | str | None, text: str, submit: bool = True) -> Page:
         window = windows[0]
         page = _page(auto, window)
         host = (urlsplit(page.url).hostname or "").lower()
-        if host.startswith("music.") or "music.youtube.com" in (page.url or "").lower():
+        if host.startswith("music."):
             from void.runtime.site_intent import looks_like_title
 
             if not looks_like_title(text):
@@ -1051,7 +1053,7 @@ def play(query: str, site: str | None = None) -> PlayResult:
         music = site == "music.youtube.com" or host.startswith("music.")
         if music:
             query = normalize_music_query(query)
-        if site == "music.youtube.com" and host.endswith("youtube.com") and not host.startswith("music."):
+        if site == "music.youtube.com" and on_site(host, "youtube.com") and not host.startswith("music."):
             raise BrowserError(
                 f"wrong tab for YouTube Music (on {host}) — open music.youtube.com or the YouTube Music app"
             )

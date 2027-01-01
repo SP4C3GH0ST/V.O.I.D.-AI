@@ -255,6 +255,11 @@ def _browser_window_seen(timeout_s: float = 8.0) -> bool:
     return False
 
 
+def on_site(host: str, site: str) -> bool:
+    """`host` is `site` or belongs to it. "notyoutube.com" only looks like "youtube.com"."""
+    return host == site or host.endswith(f".{site}")
+
+
 def first_youtube_watch(urls: list[str] | set[str] | tuple[str, ...]) -> str | None:
     """First YouTube watch / youtu.be / shorts URL, or None."""
     for raw in urls:
@@ -264,7 +269,7 @@ def first_youtube_watch(urls: list[str] | set[str] | tuple[str, ...]) -> str | N
             vid = (parts.path or "/").strip("/").split("/")[0]
             if vid:
                 return f"https://www.youtube.com/watch?v={vid}"
-        if host.endswith("youtube.com"):
+        if on_site(host, "youtube.com"):
             path = parts.path or "/"
             if path.startswith("/watch"):
                 return (
@@ -421,7 +426,7 @@ def open_app(
 def _host_named(host: str, owner_text: str) -> bool:
     labels = [p for p in host.split(".")[:-1] if p not in ("www", "co", "com", "music")]
     # music.youtube.com → also accept "youtube" + "music" from the owner.
-    if host.endswith("youtube.com") or host == "youtu.be":
+    if on_site(host, "youtube.com") or host == "youtu.be":
         spoken = "".join(_WORD.findall(owner_text.lower()))
         return (
             "youtube" in spoken
@@ -429,7 +434,7 @@ def _host_named(host: str, owner_text: str) -> bool:
             or bool(_BROWSER_TASK.search(owner_text))
             or bool(re.search(r"\b(video|videos)\b", owner_text, re.IGNORECASE))
         )
-    if host.endswith("google.com"):
+    if on_site(host, "google.com"):
         return "google" in "".join(_WORD.findall(owner_text.lower()))
     spoken = "".join(_WORD.findall(owner_text.lower()))
     return bool(labels) and all(re.sub("-", "", p) in spoken for p in labels)

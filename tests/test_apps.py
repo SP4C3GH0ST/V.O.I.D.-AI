@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from void.agents.factory import KNOWN_TOOLS
-from void.control import apps
+from void.control import apps, browser
 from void.control.apps import CannotOpen, match
 from void.runtime.toolbox import Toolbox
 
@@ -95,11 +95,35 @@ def test_a_site_opens_only_when_named_and_deep_links_need_search_intent(
     cat = "https://www.youtube.com/results?search_query=cat+videos"
     assert search.run("open_website", {"url": cat}).verified
     assert opened[-1] == cat
-    for url in ("https://evil.example/", "http://youtube.com", "file:///C:/x", "https://youtube.evil.com/"):
+    for url in (
+        "https://evil.example/",
+        "http://youtube.com",
+        "file:///C:/x",
+        "https://youtube.evil.com/",
+        "https://notyoutube.com/",
+    ):
         assert not Toolbox(tmp_path, "Open YouTube").run("open_website", {"url": url}).verified, url
     given = "https://example.com/a?b=1"
     assert Toolbox(tmp_path, f"open {given}").run("open_website", {"url": given}).verified
     assert opened[-1] == given
+
+
+def test_a_site_is_told_from_one_that_only_looks_like_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    for host in ("youtube.com", "www.youtube.com", "m.youtube.com"):
+        assert apps.on_site(host, "youtube.com"), host
+    for host in ("notyoutube.com", "youtube.com.evil.example", ""):
+        assert not apps.on_site(host, "youtube.com"), host
+    assert apps.first_youtube_watch(["https://notyoutube.com/watch?v=Aw6GkiCvcWs"]) is None
+
+    shown = {
+        "netflix": "https://www.netflix.com/browse",
+        "other": "https://evil.example/?next=x.com",
+        "x": "https://x.com/home",
+    }
+    monkeypatch.setattr(browser, "_chrome_windows", lambda _auto: list(shown))
+    monkeypatch.setattr(browser, "_chrome_tabs", lambda _auto, _window: [])
+    monkeypatch.setattr(browser, "_url", lambda _auto, window: shown[window])
+    assert browser._pick_window(None, "x.com") == ("x", None)
 
 
 def test_agents_cannot_open_anything() -> None:

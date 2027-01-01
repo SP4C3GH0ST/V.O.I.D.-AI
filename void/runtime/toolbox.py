@@ -1594,7 +1594,7 @@ class Toolbox:
             (self._site_action and self._site_action.site == "music.youtube.com")
             or re.search(r"\byoutube\s*music\b|\byt\s*music\b", self._owner_text, re.I)
         )
-        if music_ask and host.endswith("youtube.com") and not host.startswith("music."):
+        if music_ask and apps.on_site(host, "youtube.com") and not host.startswith("music."):
             raise ToolRefused(
                 "YouTube Music only — open music.youtube.com and use browser_search / browser_play. "
                 "Do not open youtube.com watch pages."
@@ -1604,7 +1604,7 @@ class Toolbox:
             if watch:
                 target = watch
                 self._readable.add(watch)
-            elif host.endswith("youtube.com") and not (parts.path or "/").startswith("/watch"):
+            elif apps.on_site(host, "youtube.com") and not (parts.path or "/").startswith("/watch"):
                 # Prefer a watch URL from prior search; else keep the given deep link / search page.
                 from_search = apps.first_youtube_watch(self._readable)
                 if from_search:
