@@ -70,7 +70,7 @@ The UI harness (`apps/desktop/e2e`) drives the built Electron app with Playwrigh
 - **Cancelled reply showed "waiting for the model..."**; fixed.
 - Accessibility: the message list was not keyboard-focusable; the Activity tablist contained a non-tab button; planned-screen labels used `aria-label` on a plain span. All fixed; axe is clean.
 - `dev.ps1` treated Vite's bundle-size warning on stderr as a failure; the limit is raised for this local app.
-- The harness originally used the owner's database and could pollute the conversation list; it now uses `void_test`. Test conversations created before that fix remain in the owner's `void` database (dated 24 Dec, 04:16–04:22 local, text `word0 word1 ...` and `[FIXTURE] echo`); they can now be deleted from the chat list.
+- The harness originally used the owner's database and could pollute the conversation list; it now uses `void_test`.
 
 ## Changes after the owner's review (24 Dec 2026)
 

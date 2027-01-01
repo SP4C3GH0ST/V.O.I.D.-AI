@@ -108,7 +108,7 @@ Default policy since 24 Dec 2026: gemma4:12b at 32K context (about 11.9 GiB in u
 
 ## Whose voice is it
 
-Echo removal alone failed in the owner's room: his microphone stands beside a loud Bluetooth speaker, and what was left was garbled enough to pass as someone else's words. So the question is now who is speaking, not what was said.
+Echo removal alone failed in a real room: the microphone stood beside a loud speaker, and what was left was garbled enough to pass as someone else's words. So the question is now who is speaking, not what was said.
 
 - **Without a profile** the microphone is ignored while V.O.I.D. speaks. This cannot fail, but the owner has to press Interrupt. Speech is still cleaned (high-pass, gate, level) before Whisper.
 - **With a profile** each turn is checked against allowed voiceprints (owner plus any people you added) and V.O.I.D.'s own as this microphone hears it. Talking over a reply with a clear allowed voice cuts it in about 100 ms (two looks); Whisper is not required for that cut. One allowed person holds the floor until their sentence ends. A CAM++ model does the voice check on the processor in about 21 ms.
@@ -119,13 +119,9 @@ Echo removal alone failed in the owner's room: his microphone stands beside a lo
 
 ## Models
 
-`void/models` knows this PC (`pc.py`: card and its memory, ordinary memory, drives and whether they are slow) and each model (`facts.py`: what Ollama reports about it: size, longest conversation, tools, sight, thinking, its maker's settings). From both, `tune.py` decides how a model runs: the window, whether it needs the card for itself, and which of its own settings stay. Nothing in it depends on the name of a model, except V.O.I.D.'s own tone, which is set only for the models it was measured with.
+Nothing here is made for one PC or one model. `void/models` knows this PC (`pc.py`: card and its memory, ordinary memory, drives and whether they are slow) and each model (`facts.py`: what Ollama reports about it: size, longest conversation, tools, sight, thinking, its maker's settings). From both, `tune.py` decides how a model runs: the window, whether it needs the card for itself, and which of its own settings stay. Nothing in it depends on the name of a model, except V.O.I.D.'s own tone, which is set only for the models it was measured with.
 
-`shelf.py` lists open models worth having and, for each kind of work, the order in which they do it well. A model that is not listed is judged by what it says about itself. The order of choice is: what the owner picked, then the best installed one that this PC runs well. `python -m void.models` prints the advice for this PC; the installer and the doctor use it.
-
-## Models
-
-`void/models` knows nothing of one PC or one model. Each file has one job:
+`shelf.py` lists open models worth having and, for each kind of work, the order in which they do it well. A model that is not listed is judged by what it says about itself. The order of choice is: what the owner picked, then the best installed one that this PC runs well. `python -m void.models` prints the advice for this PC; the installer and the doctor use it. Each file has one job:
 
 | File | Job |
 |---|---|

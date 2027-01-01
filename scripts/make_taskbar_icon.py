@@ -1,7 +1,7 @@
 """Build taskbar / shortcut icons from the shipping neural-brain PNG.
 
-Source: VOID/pngtree-digital-neural-network-brain-structure-png-image_16209524.png
-(or apps/desktop/assets/_taskbar_source.png after first run).
+Source: apps/desktop/assets/_taskbar_source.png, or the picture it was copied from. It is a stock picture that may not
+be passed on as a file, so it is not in the repository: see docs/THIRD_PARTY.md.
 
 Fits the full picture in the square — never crops the sides.
 Does not touch the in-app yellow window brand (icon.png) — only void.ico + tray.png.

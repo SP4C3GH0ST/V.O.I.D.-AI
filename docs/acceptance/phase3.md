@@ -37,7 +37,7 @@
 
 ## Known limits (owner decisions at this gate)
 
-- **UFO / broad desktop control: disabled and labelled.** The planned separate standard Windows test account could not be created by the agent — the owner account (`desktop-9a7oaee\pc`) is not an administrator. `scripts\setup-test-account.ps1` is ready: elevated, prompts for the password via `Get-Credential`, stores nothing, creates standard user `voidtest`. Until the owner runs it, `desktop_control` stays false in capabilities and only the narrow allowlisted bridge operates.
+- **UFO / broad desktop control: disabled and labelled.** The planned separate standard Windows test account could not be created by the agent — the owner's account is not an administrator. `scripts\setup-test-account.ps1` is ready: elevated, prompts for the password via `Get-Credential`, stores nothing, creates standard user `voidtest`. Until the owner runs it, `desktop_control` stays false in capabilities and only the narrow allowlisted bridge operates.
 - **Playwright in a separate browser profile: deferred.** No browser binaries are installed on this machine, so public-page reading uses the SSRF-guarded direct fetch instead. Installing browsers is a deliberate, separate step.
 - **Wake-word: not implemented.** The microphone is open only during dictation or a voice conversation the owner started, while "Listening" shows.
 - **Web reader TOCTOU residual:** the host is validated before fetch and per redirect, but a hostile DNS could rebind between check and connect. Recorded in `SECURITY.md`; validated-IP pinning is the future fix.

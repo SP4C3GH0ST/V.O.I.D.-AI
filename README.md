@@ -323,9 +323,10 @@ After a change to the API, run `npm run contracts`. GitHub runs the checks on ev
 | [`docs/SECURITY.md`](docs/SECURITY.md) | Safeguards and known risks |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Parts, boundaries and design decisions |
 | [`docs/API.md`](docs/API.md) | The local API |
+| [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md) | Parts made by others, and their licences |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | Phases, gates and test results |
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | Every change, with measurements and known gaps |
 | [`docs/acceptance/`](docs/acceptance/), [`docs/adr/`](docs/adr/) | Evidence for each phase, and decisions |
 | [`VOID_BUILD_SPEC.md`](VOID_BUILD_SPEC.md) | The full plan |
 
-V.O.I.D. builds on open source, among others FastAPI, PostgreSQL, Electron, React, Three.js, Monaco, Ollama, faster-whisper, Kokoro and stable-diffusion.cpp. [`docs/UPSTREAM_AUDIT.md`](docs/UPSTREAM_AUDIT.md) and the end of the H32 section in [`docs/PROGRESS.md`](docs/PROGRESS.md) name their licences. This repository has no licence of its own yet, so all rights stay with its owner.
+V.O.I.D. builds on open source, among others FastAPI, PostgreSQL, Electron, React, Three.js, Monaco, Ollama, faster-whisper, Kokoro and stable-diffusion.cpp. [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md) names the parts made by others and their licences. This repository has no licence of its own yet: you may look at it and fork it on GitHub, and all other rights stay with its owner.

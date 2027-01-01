@@ -1,26 +1,26 @@
 # Requirements map (F01–F20)
 
-Source: [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §1.1. Status reflects evidence, not intent. "Verified basis" means an upstream capability the requirement depends on was demonstrated in Phase 0; no VOID feature exists yet.
+Source: [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §1.1. What is there on 1 January 2027. Results of each acceptance test: [`ROADMAP.md`](ROADMAP.md#acceptance-tests).
 
-| ID | Requirement | Phase | Phase 0 status | Acceptance tests |
+| ID | Requirement | Phase | State | Acceptance tests |
 |---|---|---|---|---|
-| F01 | Natural language interaction | 1 | Verified basis: OpenClaw chat, streaming, sessions, disconnect-cancel | T01 |
-| F02 | Reactive 3D identity | 2, 9 | Verified basis: original particle core renders at 30–240 fps under inference | T02, T22 |
-| F03 | Voice | 3 | Local Kokoro speech (`bm_george`, Windows voices as fallback) and faster-whisper `large-v3-turbo`, on the GPU when Ollama's CUDA libraries can be used, otherwise the CPU; hands-free turns, streamed speech, mute and interrupt button verified. Interrupting by voice works with simulated echo and is not yet measured on real speakers. A wake word is not implemented | T03 |
-| F04 | Computer perception | 3 | Phase 3: `windows.screenshot` (whole screen into workspace; only size/metadata returned, image never leaves the PC) and `web.read_public_page` text-as-data. No general vision model yet | T04, T14 |
-| F05 | Windows control | 3 | Phase 3: narrow allowlisted bridge shipped (list windows, open Notepad, workspace-confined writes, verified postconditions). UFO still disabled — needs the separate standard account (setup script ready, owner-run) | T04, T05, T11 |
-| F06 | Web and research | 3, 6 | Phase 3: `web.read_public_page` — HTTPS-only, port 443, SSRF-guarded (globally-routed IPs only, re-validated per redirect), 512 KB cap, HTML→text. Playwright separate-profile browsing deferred (no browser binaries installed) | T14, T19 |
-| F07 | Dynamic agent factory | 5 | Model-driven spawn failed with local models; VOID-driven runs planned | T06, T07 |
-| F08 | Process factory | 6 | Not started | T08 |
-| F09 | Tool factory | 7 | Not started; Docker installed, engine pending reboot | T15, T16 |
-| F10 | Persistent personal intelligence | 4 | Not started | T13 |
-| F11 | Shared intelligence | 4 | Not started | T13 |
-| F12 | Hybrid intelligence | 4 | Local-only verified; no cloud providers configured | T12, T18 |
-| F13 | Continuous projects | 6 | Not started | T09, T10 |
-| F14 | Background execution | 6 | Not started | T21 |
-| F15 | Self-evaluation | 7 | Not started | T15, T18 |
+| F01 | Natural language interaction | 1 | Built | T01 |
+| F02 | Reactive 3D identity | 2, 9 | Built: brain, face and orb. Loading an avatar of one's own is not | T02, T22 |
+| F03 | Voice | 3 | Built: hands-free conversation, talking over a reply, several known voices. No wake word | T03 |
+| F04 | Computer perception | 3 | Built: looks at the screen or one window with a local model when asked | T04, T14 |
+| F05 | Windows control | 3 | Built for apps that the owner granted. Broad control through UFO stays off until it has an account of its own | T04, T05, T11 |
+| F06 | Web and research | 3, 6 | Built | T14, T19 |
+| F07 | Dynamic agent factory | 5 | Built. V.O.I.D. starts specialists, not the model | T06, T07 |
+| F08 | Process factory | 6 | Partly: steps run one after the other, not side by side | T08 |
+| F09 | Tool factory | 7 | Built, with one template | T15, T16 |
+| F10 | Persistent personal intelligence | 4 | Built | T13 |
+| F11 | Shared intelligence | 4 | Built | T13 |
+| F12 | Hybrid intelligence | 4 | Local models only. No cloud provider is connected | T12, T18 |
+| F13 | Continuous projects | 6 | Built. An uncertain effect cannot be resolved in the app yet | T09, T10 |
+| F14 | Background execution | 6 | Built, while V.O.I.D. is open | T21 |
+| F15 | Self-evaluation | 7 | Built for generated tools | T15, T18 |
 | F16 | Remote access | 8 | Not started | T20 |
-| F17 | Research and deliverables | 6 | Not started | T19 |
-| F18 | Control centre | 2 | Not started | T02 |
-| F19 | Installer and maintenance | 8 | Not started | T23, T24 |
-| F20 | Privacy and security | all | Gateway loopback + token + tool denial verified | T05, T11–T17, T20 |
+| F17 | Research and deliverables | 6 | Built: reports, Word, slides, workbooks, PDF and pages | T19 |
+| F18 | Control centre | 2 | Built | T02 |
+| F19 | Installer and maintenance | 8 | Partly: an installer and backups. Not tried on a PC without the programs it needs, and no backup was restored | T23, T24 |
+| F20 | Privacy and security | all | See [`SECURITY.md`](SECURITY.md) | T05, T11–T17, T20 |

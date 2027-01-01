@@ -10,7 +10,9 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\install.ps1 
 
 Nothing personal is installed. Each owner's name, voice, app names, habits and scripts are learned on their own PC and stay in `%LOCALAPPDATA%\VOID`.
 
-## Machine prerequisites (installed 23 Dec 2026)
+## What has to be installed
+
+The versions V.O.I.D. was built and tested with. The installer fetches what is missing.
 
 | Tool | Version | Notes |
 |---|---|---|
@@ -18,10 +20,10 @@ Nothing personal is installed. Each owner's name, voice, app names, habits and s
 | uv | 0.14.0 | Manages pinned Python 3.12 for project environments |
 | Git | 2.56.1 | |
 | Ollama | 0.40.25 | Models in `<models folder>` (`OLLAMA_MODELS`, user env) |
-| Docker Desktop | 29.10.2 | Needs a reboot after WSL install before first start |
-| WSL | 3.0.5 | No Linux distribution installed |
+| Docker Desktop | 29.10.2 | May need a restart of the PC before its first start |
+| WSL | 3.0.5 | Comes with Docker Desktop; no Linux distribution is needed |
 
-System Python 3.14 is untouched; project code uses uv-managed Python.
+A Python that is already on the PC is not touched: uv brings the one V.O.I.D. uses.
 
 ## Running V.O.I.D.
 
@@ -70,7 +72,7 @@ What `dev.ps1` does, in order:
 6. Opens the desktop window with the token in its environment.
 7. When the window closes (or Ctrl+C), asks the API to shut down gracefully (20 s), then force-stops it. The gateway exits with the API.
 
-Ollama is started if it is not running. `gemma4:12b`, `qwen3:8b` and `qwen3:14b` must have been pulled.
+Ollama is started if it is not running. Any model will do; `python -m void.models` names the ones that suit this PC.
 
 ## Using voice and tools
 
@@ -97,7 +99,7 @@ Settings → Voice → **Teach me your voice (about 2 minutes)**. Sit where you 
 Settings → **Gaming and notifications**.
 
 - **Low power, Automatic:** turns on when another program uses more than 35% of the graphics card for 8 seconds and holds at least 700 MB of its memory, or a full-screen game starts. A moving wallpaper or a web page draws busily too, but needs hardly any of that memory, so the models stay. It turns off after 45 seconds below 15%. The top bar shows "Low power". Measured: graphics memory in use fell from 10.4 GB to 0.9 GB. `qwen3:8b` takes about 6 GB while it answers and for a minute after.
-- **Slow first answers:** the models are on a USB hard drive (`E:`). Launch loads your last mode's model (`preferred-model.txt` — Deep is `qwen3:14b`) while the database comes up; the desktop also warms that model when it connects. The first boot after a reboot can still take one to two minutes from that disk; later answers are seconds. Moving `OLLAMA_MODELS` to the NVMe SSD (C: or D:) makes cold start much faster. Auto low-power waits 90 s after start so a GPU spike from the desktop does not unload the model.
+- **Slow first answers:** this happens when the models are on a USB hard drive. Launch loads your last mode's model (`preferred-model.txt` — Deep is `qwen3:14b`) while the database comes up; the desktop also warms that model when it connects. The first boot after a reboot can still take one to two minutes from that disk; later answers are seconds. Moving `OLLAMA_MODELS` to an SSD makes cold start much faster. Auto low-power waits 90 s after start so a GPU spike from the desktop does not unload the model.
 - **Long voice requests:** listening waits for a real pause (about 0.7 to 1 s after a finished sentence, longer when it sounds unfinished) and allows up to three minutes per turn. Say anything over a long reply to cut it, also before voice setup. Quiet / low-pitch speech is boosted before recognition.
 - **Loading screen:** until a model that can talk is loaded, and for eight seconds at most, the desktop shows a loading gate instead of the chat window.
 - **Files:** project artifacts and chat files show the full drive path, Preview, Open, and Folder.

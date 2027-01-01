@@ -1,6 +1,6 @@
 """Live web search without an API key. The query leaves this PC; nothing else does.
 
-Results are untrusted data. Providers are tried in the order that answered reliably from the owner's PC
+Results are untrusted data. Providers are tried in the order that answered reliably when it was measured
 (measured 2026-12-24); a provider that fails or returns nothing falls through to the next.
 """
 

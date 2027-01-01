@@ -1,6 +1,13 @@
 # Progress log
 
-**Current state:** Phases 0 to 7 pushed; hardening of 25, 28, 29, 30 and 31 Dec 2026 on top. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+**Current state:** Phases 0 to 7 pushed; hardening of 25, 28, 29, 30 and 31 Dec 2026 on top, and the public release (H33) on 1 Jan 2027. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+
+## H33 Public release (1 Jan 2027, Phase 8)
+
+- **Two weak spots closed.** A personal script could reach Python's own file functions by a detour; it now runs alone, without V.O.I.D.'s secrets and with a time limit. And text from a web page can no longer get a script started or kept that the owner did not ask for. Details: [`SECURITY.md`](SECURITY.md#h33--public-release-1-january-2027).
+- Personal scripts can do more than before: lists, loops, functions and the modules they were always meant to have.
+- **Looked through for the public:** every file for keys and personal details, all earlier versions for keys, all packages for known faults, and the places where V.O.I.D. touches the PC, the network and the disk by reading them. Details of the PC it was built on are out of the documents.
+- **Licences of parts made by others** are now in the repository, with a list: [`THIRD_PARTY.md`](THIRD_PARTY.md). The stock picture behind the taskbar icon is no longer included as a file.
 
 ## Hardening: hearing, documents, Code, learning, pictures (30 and 31 Dec 2026)
 
@@ -448,7 +455,7 @@ still reports lint findings, so CI is red. Database and live tests were not run 
 
 **NOT RUN as a full gate:** owner microphone voice setup end-to-end after this push; live YouTube watch-click inside the player (URL open is verified; in-page click is still out of scope).
 
-## Phase 7: tool factory, sandbox, skills, evaluator (25 Mar 2026)
+## Phase 7: tool factory, sandbox, skills, evaluator (25 Dec 2026)
 
 **Status:** implemented and gated; owner review pending. Evidence: [`acceptance/phase7.md`](acceptance/phase7.md).
 
@@ -636,7 +643,7 @@ Original Three.js / React Three Fiber neural core driven by the real event strea
 ### Done
 
 - Renamed the project from NEXUS to **V.O.I.D.** (Virtual Orchestration Intelligence Daemon); spec saved as `VOID_BUILD_SPEC.md`.
-- Installed prerequisites with owner approval (Git, uv, Ollama, Node 26.15.1, Docker Desktop, WSL). Models stored on `E:`.
+- Installed prerequisites with owner approval (Git, uv, Ollama, Node 26.15.1, Docker Desktop, WSL).
 - Cloned and pinned five upstreams (`upstreams.lock.json`); OpenClaw pinned to release `v2026.12.17`.
 - Audited licenses, install paths, APIs and security models ([`UPSTREAM_AUDIT.md`](UPSTREAM_AUDIT.md)).
 - Ran the compatibility spike ([`acceptance/phase0-spike.md`](acceptance/phase0-spike.md)):

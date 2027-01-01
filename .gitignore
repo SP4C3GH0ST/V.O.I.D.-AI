@@ -47,6 +47,8 @@ logs/
 .tmp-*
 worker-log.md
 pngtree-*.png
+# A stock picture: it may not be passed on as a file
+/apps/desktop/assets/_taskbar_source.png
 
 # OS / editor
 Thumbs.db

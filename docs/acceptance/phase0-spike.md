@@ -1,6 +1,6 @@
 # Phase 0 compatibility spike: evidence
 
-- **Date:** 2026-12-23 (IST evening)
+- **Date:** 2026-12-23
 - **Machine:** Windows 11 build 26300, Intel Core i7-14700F, 31.8 GB RAM, NVIDIA GeForce RTX 5070 Ti 16,303 MiB (driver 617.42)
 - **Software:** Node 26.15.1, npm 11.21.3, Python 3.12.16 (uv-managed, spike only), uv 0.14.0, Git 2.56.1, Ollama 0.40.25, OpenClaw 2026.12.17, Docker 29.10.2 (engine not yet started; reboot pending), WSL 3.0.5
 - **Data:** synthetic prompts only. No personal files, accounts or external effects.

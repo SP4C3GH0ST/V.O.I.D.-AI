@@ -6,6 +6,7 @@ What V.O.I.D. may do on a PC, what holds it back, and what is still a risk. The 
 - [What you decide](#what-you-decide)
 - [What leaves the PC](#what-leaves-the-pc)
 - [Safeguards by phase](#safeguards-by-phase)
+- [H33: what was checked for the public release](#h33--public-release-1-january-2027)
 - [Checks before each push](#checks-before-each-push)
 - [Known risks](#known-risks)
 - [Report a problem](#report-a-problem)
@@ -245,7 +246,8 @@ Not a numbered build-spec phase. Security controls added on top of Phases 3 and 
 | V.O.I.D. cannot destroy itself | H8 | Commands from the chat that delete or rewrite its database or program files, or read its secrets, are refused | `test_shell_cannot_delete_void_database` |
 | Moving files | H8 | Before it calls a move safe, it looks at the real path: in use, or needed by Windows, an app or V.O.I.D. | `tests/test_move_risk.py` |
 | Nothing personal in the program | H8, H13 | Names, apps, monitors, habits and scripts of an owner live in `%LOCALAPPDATA%\VOID\personal` | `test_seed_writes_only_under_the_personal_folder` |
-| Personal scripts | H8 | Run without access to files, network or system | `test_personal_script_refuses_system_access` |
+| Personal scripts | H8, H33 | Calculate only: no files, network or system. Since H33 each run also has a process of its own without V.O.I.D.'s secrets, and ends after 15 seconds | `test_a_personal_script_finds_no_way_out`, `test_a_personal_script_that_never_ends_is_stopped` |
+| Personal app adapters | H8 | Programs of the owner's own for one app, such as a lamp. They are checked for the obvious, but they run inside V.O.I.D. and are **not** locked in. Keep only those you have read | `test_personal_adapter_refuses_system_access` |
 | Tests | H12 | Use a folder, workspace and database of their own, never the owner's | `apps/desktop/e2e/harness.ts` |
 
 ---
@@ -285,6 +287,19 @@ Not a numbered build-spec phase. Security controls added on top of Phases 3 and 
 
 ---
 
+## H33 — Public release (1 January 2027)
+
+Before this repository was made ready for everyone, the program was read through once more for weak spots. Two were found and closed:
+
+| Weak spot | Now | Verified by |
+|---|---|---|
+| A personal script could reach Python's own file functions by a detour, and one without an end would have stopped V.O.I.D. | The detours are refused, and each script runs alone, without secrets and with a time limit | `tests/test_personal.py` |
+| A web page could have tried to talk the model into writing a script and running it | In a reply that has read web pages, code is started or kept only when the owner's own words ask for code | `test_a_web_page_cannot_get_code_started` |
+
+Also looked at, without findings: the key on all 126 routes of the API, the checks on paths and links, the window's bridge, Code and its terminal, the downloads, and the installer.
+
+---
+
 ## Checks before each push
 
 | Check | Result on 31 December 2026 |
@@ -318,7 +333,7 @@ uv export --frozen --no-hashes --no-emit-project -o requirements.audit.txt; uvx 
 | UFO confirmation depends on the model labelling actions | High | UFO disabled; only in an isolated account/VM with whole-task approval |
 | Web reader DNS re-resolution (TOCTOU) | Medium | The page reader and downloads connect to the address checked for that hop, with the original host kept for TLS |
 | Whole-screen screenshot captures whatever is visible | Medium | `take_screenshot` stays in the workspace. `screen_see` sends the picture to the local vision model for that turn only; frames are deleted when the turn ends |
-| Owner-chat `run_python` / `run_shell` run with the user's rights | High | Owner chat only; specialists refused; secrets stripped from the child environment; timeout and output cap. A crafted screen or page can still steer the model |
+| Owner-chat `run_python` / `run_shell` run with the user's rights | High | Only for work in an app or on the PC that the owner asked for, and only in the owner's chat; specialists refused; secrets stripped from the child environment; timeout and output cap. A crafted screen or page can still steer the model during such work |
 | Pillow 13.0.0 CVE-2026-137940 | Moderate | VOID does not call ImageMath. Upgrade to 13.1.0 when it is published (scheduled 2 Jan 2027) |
 | Packages that OpenClaw brings along | Medium | OpenClaw stays pinned, but the packages below it with known faults are replaced by fixed versions (`overrides` in `runtime/openclaw/package.json`), and its own copy of npm, which is only there to install plugins, is left out. OpenClaw is not used unless `VOID_RUNTIME=openclaw`. When the pin changes, run `npm audit` in `runtime/openclaw` and `spikes/openclaw-runtime` too: the check in the main folder does not look there |
 | The picture engine is a program by others | Medium | Pinned version and checksum. It runs with the owner's rights, so a new version is looked at before the pin is changed |
