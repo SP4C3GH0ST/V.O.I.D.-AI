@@ -10,7 +10,7 @@ import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -93,6 +93,8 @@ _RESTYLE = re.compile(
 class Order:
     kinds: tuple[str, ...]
     size: str = "deep"
+    slides: int = 0
+    """So many, when the owner said it and slides are all that is wanted. 0: as many as it takes."""
     again: bool = False
     """It is about the document made before in this conversation, or about the answer just given."""
     change: bool = False
@@ -180,7 +182,7 @@ def order(text: str, *, had_document: bool = False, had_answer: bool = False) ->
     if kinds == ("sheet",) and not genre:
         # A budget or a list with formulas is made cell by cell by the spreadsheet tool.
         return None
-    return Order(kinds or ("page",), size_of(said, kinds))
+    return Order(kinds or ("page",), size_of(said, kinds), slides_in(said) if kinds == ("deck",) else 0)
 
 
 _COUNTS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
@@ -188,12 +190,23 @@ _COUNTS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "ei
 _COUNT = rf"(?:\d{{1,2}}|(?<!\bthe )(?:{'|'.join(_COUNTS)}))"
 
 
+_COUNTED = re.compile(
+    rf"\b({_COUNT})(?:\s*(?:-|to)\s*{_COUNT})?[\s-]*(pages?|slides?)\b(?!\s+(?:per|each|for each)\b)", re.I
+)
+
+
+def slides_in(text: str) -> int:
+    """How many slides the owner asked for. 0 when they did not say."""
+    m = _COUNTED.search(text)
+    if m is None or m[2].lower().startswith("page"):
+        return 0
+    said = _COUNTS.get(m[1].lower()) or int(m[1])
+    return said if 2 <= said <= 30 else 0
+
+
 def size_of(text: str, kinds: tuple[str, ...]) -> str:
     """How much to write. A page or slide count the owner gives comes first."""
-    counted = (
-        rf"\b({_COUNT})(?:\s*(?:-|to)\s*{_COUNT})?[\s-]*(pages?|slides?)\b(?!\s+(?:per|each|for each)\b)"
-    )
-    if m := re.search(counted, text, re.I):
+    if m := _COUNTED.search(text):
         said = _COUNTS.get(m[1].lower()) or int(m[1])
         count = said if m[2].lower().startswith("page") else said / 2.2
         return (
@@ -261,8 +274,8 @@ def is_site(text: str) -> bool:
     """A page to read, however it is asked for: it needs facts and no program of its own."""
     rest = _SITE.sub(" ", text)
     return bool(_SITE.search(text)) and not re.search(
-        r"\b(games?|apps?|applications?|calculators?|simulat\w+|clocks?|timers?|quiz(?:zes)?|visuali[sz]ers?|playgrounds?|converters?|"
-        r"trackers?|to-?do)\b",
+        r"\b(games?|apps?|applications?|calculators?|simulat\w+|clocks?|timers?|stop\s?watch(?:es)?|count\s?downs?|counters?|quiz(?:zes)?|"
+        r"visuali[sz]ers?|playgrounds?|converters?|generators?|trackers?|planners?|editors?|to-?do|check\s?lists?|buttons?|sliders?)\b",
         rest,
         re.I,
     )
@@ -356,6 +369,9 @@ async def deliver(
     """Writes the document and makes every format asked for. Says only what was really made."""
     writer = Writer(ask, run)
     size = SIZES[wanted.size]
+    if wanted.slides:
+        # The cover is one of them, and each part gets one: short enough to fit there.
+        size = replace(size, parts=wanted.slides - 1, words=min(size.words, 90), exact=True)
     opening = ""
     answer = last_answer(history)
     if not wanted.again and not topic(text) and not answer:
@@ -473,7 +489,8 @@ def closing(
     if story.subtitle and not again:
         out.append(story.subtitle if story.subtitle[-1] in ".!?" else story.subtitle + ".")
     if sources and not again:
-        out.append(f"It rests on {sources} source{'s' if sources != 1 else ''}, listed at the end.")
+        where = "named in the notes of the last slide" if story.tight else "listed at the end"
+        out.append(f"It rests on {sources} source{'s' if sources != 1 else ''}, {where}.")
     if failed:
         out.append(f"I could not make {_listed([_named(k) for k in failed])}.")
     return " ".join(out)

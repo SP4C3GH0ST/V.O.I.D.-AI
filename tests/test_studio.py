@@ -72,6 +72,31 @@ def test_slides_hold_text_a_chart_and_notes(story: object) -> None:
     assert len(show.slides) >= 6
 
 
+def test_counted_slides_are_exactly_as_many(story: object) -> None:
+    """The owner asked for four slides: the cover and one for each part, with the rest in the notes."""
+    from dataclasses import replace
+
+    show = Presentation(io.BytesIO(deck.build(replace(story, tight=True))))  # type: ignore[type-var, arg-type]
+    slides = list(show.slides)
+    assert len(slides) == 4
+    notes = [s.notes_slide.notes_text_frame.text for s in slides[1:]]
+    assert "116 GW" in notes[0] and "Carries the power" in notes[1]
+    assert "https://example.org" in notes[2] and "Sources" not in notes[1]
+    assert all(any(x.has_text_frame and x.text_frame.text.strip() for x in s.shapes) for s in slides)
+
+
+def test_a_part_of_words_alone_fills_its_one_slide() -> None:
+    from dataclasses import replace
+
+    body = "\n\n".join(
+        f"## Part {n}\n\n" + "Tea came by ship and was sold in small boxes. " * 12 for n in (1, 2)
+    )
+    show = Presentation(io.BytesIO(deck.build(replace(from_markdown("Tea", body), tight=True))))
+    assert len(list(show.slides)) == 3
+    for slide in list(show.slides)[1:]:
+        assert any("Tea came by ship" in s.text_frame.text for s in slide.shapes if s.has_text_frame)
+
+
 def test_a_list_is_shared_evenly_over_slides() -> None:
     assert [len(items) for _, items in deck.shared(range(6), 5)] == [3, 3]
     assert [first for first, _ in deck.shared(range(11), 5)] == [0, 4, 7]

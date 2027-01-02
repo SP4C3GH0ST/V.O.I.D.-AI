@@ -72,6 +72,32 @@ def test_a_site_is_a_page_to_read_and_a_game_is_a_program() -> None:
     assert not deliver.is_site("create an artifact of a snake game")
 
 
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "a stopwatch: start, stop and reset",
+        "a countdown to New Year",
+        "a counter with two buttons",
+        "a checklist",
+    ],
+)
+def test_a_page_with_a_small_tool_is_a_program(tool: str) -> None:
+    """It is judged by whether it works, and not by how much it says."""
+    assert not deliver.is_site(f"Make a web page with {tool}.")
+
+
+def test_a_number_of_slides_is_kept() -> None:
+    def slides(text: str) -> int:
+        found = order(text)
+        assert found is not None
+        return found.slides
+
+    assert slides("Make five slides about the history of tea.") == 5
+    assert slides("make a 7-slide presentation on volcanoes") in (0, 7)
+    assert slides("make a presentation on volcanoes") == 0
+    assert slides("make 5 slides and a word document about tea") == 0
+
+
 def test_follow_ups_are_about_the_document_before() -> None:
     def again(text: str) -> tuple[Any, ...] | None:
         o = order(text, had_document=True)

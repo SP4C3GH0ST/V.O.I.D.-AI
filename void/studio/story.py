@@ -79,6 +79,8 @@ class Story:
     look: str = ""
     subject: str = ""
     """The owner's own words, which choose the look and the picture."""
+    tight: bool = False
+    """One slide for each section and no others but the cover: the owner said how many slides."""
 
     @property
     def words(self) -> int:

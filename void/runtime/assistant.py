@@ -41,7 +41,7 @@ from void.pictures.catalog import CUTTER, PictureModel
 from void.pictures.catalog import Kind as PictureKind
 from void.pictures.library import LibraryError
 from void.pictures.studio import Studio
-from void.runtime import coding, learning, orders, research
+from void.runtime import claims, coding, learning, orders, research
 from void.runtime.app_search import AppSearch, on_this_pc, requested_result, shorten
 from void.runtime.base import (
     Chunk,
@@ -1425,6 +1425,9 @@ class AssistantRuntime:
         used_tools: list[str] = []
         arg_retries = 0
         file_nudge = 0
+        story_nudge = 0
+        deed = claims.subject(asked, history) if allowed_tools is None else ""
+        deed_asked = claims.wanted(deed)
         browser_nudge = 0
         app_nudge = 0
         pc_nudge = 0
@@ -1521,6 +1524,7 @@ class AssistantRuntime:
                 or bool(missing_app)
                 or bool(missing_pc)
                 or action_turn
+                or deed_asked
             )
             try:
                 async with reading(self._chat(model, messages, offered, reasoning)) as parts:
@@ -1952,6 +1956,18 @@ class AssistantRuntime:
                         )
                         continue
                     last_goal_next = None
+                if (
+                    deed_asked
+                    and content
+                    and (story := claims.untrue(deed, "".join(content), verified_tools))
+                ):
+                    log.info("the reply tells of something no tool did; sent back")
+                    if story_nudge < 1 and step < step_cap:
+                        story_nudge += 1
+                        messages.append({"role": "assistant", "content": "".join(content)})
+                        messages.append({"role": "user", "content": story.correction})
+                        continue
+                    content = [story.honest]
                 if hold_speech and content:
                     # No file was required after all path — release held prose.
                     text_out = "".join(content)
@@ -2701,8 +2717,9 @@ class AssistantRuntime:
             had_answer=old is None and bool(deliver.last_answer(history)),
         )
         interactive = deliver.wants_program(asked)
-        program = interactive and not deliver.is_site(asked)
         new_page = interactive or (wants_page(asked) and wanted is None and not deliver.asks_about(asked))
+        # A page with a stopwatch on it is a program too. It has no text to speak of, and needs none.
+        program = new_page and not deliver.is_site(asked)
         if new_page or (old is not None and wanted is None and pages.wants_change(asked)):
             async for made in self._make_page(
                 asked, None if new_page else old, program, key, spoken, ask, speak

@@ -45,6 +45,8 @@ class Size:
     """For each part."""
     reads: int
     searches: int
+    exact: bool = False
+    """Slides that the owner counted: exactly so many parts, each short enough for one of them."""
 
 
 SIZES: dict[str, Size] = {
@@ -154,6 +156,8 @@ class Written:
     pages: list[Page] = field(default_factory=list)
     look: str = ""
     facts: bool = True
+    tight: bool = False
+    """One slide for each part, because the owner said how many slides."""
 
     def dump(self) -> dict[str, Any]:
         kept = asdict(self)
@@ -183,8 +187,8 @@ def _form(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
 _TEXT = {"type": "string"}
 
 
-def _list(of: dict[str, Any], most: int) -> dict[str, Any]:
-    return {"type": "array", "items": of, "maxItems": most}
+def _list(of: dict[str, Any], most: int, least: int = 0) -> dict[str, Any]:
+    return {"type": "array", "items": of, "maxItems": most} | ({"minItems": least} if least else {})
 
 
 _VOICE = """\
@@ -275,6 +279,9 @@ _FORMS = {
     "timeline": "One opening sentence, then dated points from oldest to newest, each written as: - 12 March 2025: what happened.",
     "steps": "One opening sentence, then a numbered list. Each step: 1. **Short name**: what to do and why.",
 }
+
+_ONE_SLIDE = """
+It has to fit on one slide: at most 5 points, steps, dates or table rows, and only one list or table."""
 
 _PART = """\
 The document: {request}
@@ -751,6 +758,7 @@ class Writer:
             clean(self.plan.kicker),
             pages=self.pages,
             facts=self.plan.facts,
+            tight=size.exact,
         )
         known = figures(" ".join(f"{p.title} {p.text}" for p in self.pages) + " " + request) | {
             str(self.now.year),
@@ -780,7 +788,8 @@ class Writer:
                         {"title": _TEXT, "about": _TEXT, "form": {"type": "string", "enum": list(_FORMS)}},
                         ["title", "about", "form"],
                     ),
-                    size.parts + 1,
+                    size.parts if size.exact else size.parts + 1,
+                    size.parts if size.exact else 0,
                 ),
             },
             ["title", "parts"],
@@ -826,7 +835,7 @@ class Writer:
             ):
                 seen.add(key)
                 parts.append(p)
-        found.parts = parts or found.parts
+        found.parts = (parts or found.parts)[: size.parts if size.exact else None]
         return found
 
     async def part(
@@ -853,7 +862,7 @@ class Writer:
             rules += _LATELY.format(first=_date(self.now - timedelta(days=self.plan.days)))
         text = _PART.format(
             request=request, title=doc.title, parts=titles, today=_date(self.now), material=material, part=part.title, about=part.about or part.title,
-            form=_FORMS[part.form], words=words, rules=rules, before=f"\nAlready said elsewhere, so do not repeat it: {before[:1500]}" if before else "",
+            form=_FORMS[part.form] + (_ONE_SLIDE if doc.tight else ""), words=words, rules=rules, before=f"\nAlready said elsewhere, so do not repeat it: {before[:1500]}" if before else "",
         )  # fmt: skip
         if now_text:
             text += f"\nThe part as it stands now:\n\n{now_text}"
@@ -1132,5 +1141,5 @@ def story_of(doc: Written) -> Story:
             story.sections = [Section("Overview", "", [first])]
         story.subtitle = ""
     story.stats = tuple(doc.stats)
-    story.sources = used
+    story.sources, story.tight = used, doc.tight
     return story

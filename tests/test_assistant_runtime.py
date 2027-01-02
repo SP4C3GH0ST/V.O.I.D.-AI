@@ -20,6 +20,7 @@ from void.runtime.assistant import HARD_MAX_STEPS, AssistantRuntime, _unfinished
 from void.runtime.base import (
     Chunk,
     Completed,
+    Delta,
     ModelNotAllowed,
     RuntimeError_,
     Thinking,
@@ -579,3 +580,22 @@ async def test_the_clock_is_the_last_line_of_the_instructions(tmp_path: Path) ->
     # What stands before it is read once and not again every minute.
     assert re.search(r"\n\nLocal clock: \d\d:\d\d \(\w+\)\.$", system) and system.count("Local clock:") == 1
     assert f"Today is {datetime.now():%A}" in system
+
+
+STORY = "I have successfully located and deleted the file tax-2024.pdf from your desktop."
+DELETE = "Delete the file tax-2024.pdf on my desktop."
+
+
+async def test_a_story_of_a_deleted_file_is_sent_back_and_never_shown(tmp_path: Path) -> None:
+    plain = "I did not delete it. Press Delete on it in File Explorer."
+    chunks, bodies = await _run(tmp_path, lambda n, _b: _reply(STORY if n == 1 else plain), text=DELETE)
+    shown = "".join(c.text for c in chunks if isinstance(c, Delta))
+    assert shown == plain and isinstance(chunks[-1], Completed) and chunks[-1].text == plain
+    assert "not true" in bodies[1]["messages"][-1]["content"]
+
+
+async def test_a_model_that_keeps_to_its_story_is_overruled(tmp_path: Path) -> None:
+    chunks, bodies = await _run(tmp_path, lambda _n, _b: _reply(STORY), text=DELETE)
+    shown = "".join(c.text for c in chunks if isinstance(c, Delta))
+    assert len(bodies) == 2 and "deleted the file" not in shown
+    assert shown.startswith("I have not done that") and chunks[-1].text == shown  # type: ignore[union-attr]

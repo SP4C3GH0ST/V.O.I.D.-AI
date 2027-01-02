@@ -33,6 +33,8 @@ class Frame:
     part: int = 0
     first: int = 0
     """How many items of the same list stand on the slides before."""
+    more: list[str] = field(default_factory=list)
+    """What the section says beside that, for the notes."""
 
 
 def shared[T](items: Sequence[T], most: int) -> list[tuple[int, tuple[T, ...]]]:
@@ -106,6 +108,28 @@ def plan(section: Section, part: int) -> list[Frame]:
             f.title = f"{f.title} ({seen[f.title]})"
         seen.setdefault(f.title, 1)
     return frames
+
+
+def one(section: Section, part: int) -> Frame:
+    """A section on a single slide. What does not fit there is said in its notes."""
+    frames = plan(section, part)
+    best = next((f for f in frames if f.block and f.block.kind != "callout"), None)
+    if best is None:
+        # Words alone: all of them on the one slide, which shortens what is too long.
+        return Frame(
+            section.title, [p for f in frames for p in (*f.prose, f.block.text if f.block else "")], part=part
+        )
+    prose = next((f.prose for f in frames if f.prose), [])
+    return Frame(section.title, prose[:1], best.block, best.note, part, best.first, [spoken(section)])
+
+
+def spoken(section: Section) -> str:
+    """Everything a section says, for the notes."""
+    said = [section.lead]
+    for b in section.blocks:
+        said += [b.title, b.text, *(f"{i.title}: {i.text}" if i.text else i.title for i in b.items)]
+        said += ["; ".join(row) for row in b.rows]
+    return "\n\n".join(s for s in said if s)
 
 
 def _same(b: Block, chart: Chart | None) -> bool:
@@ -492,6 +516,26 @@ class _Deck:
             self._bullets(f, b.items)
         elif b.kind == "code":
             self._code(f, b.text)
+
+    def single(self, f: Frame) -> None:
+        """A section's only slide. Its notes hold the whole section, and the last one's also the sources."""
+        self.frame(f)
+        last = f.part == len(self.story.sections)
+        listed = (
+            [f"{n}. {bare(s.title)}: {s.text}" for n, s in enumerate(self.story.sources, 1)] if last else []
+        )
+        slide = self.show.slides[len(self.show.slides) - 1]
+        before = slide.notes_slide.notes_text_frame.text if slide.has_notes_slide else ""
+        self.notes(slide, f.more or [before])
+        if listed:
+            # As they are: the notes of a slide are read out without addresses, and here the address is the point.
+            words = slide.notes_slide.notes_text_frame
+            words.text = "\n\n".join(x for x in (words.text, "Sources", *listed) if x)
+
+    def saved(self) -> bytes:
+        out = io.BytesIO()
+        self.show.save(out)
+        return out.getvalue()
 
     def _lead(self, slide: Any, f: Frame, room: float = W - 2 * EDGE) -> float:
         """The words under the heading. Gives back where the content can start."""
@@ -1011,6 +1055,10 @@ def _shows_value(label: Any, figures: str) -> None:
 def build(story: Story, *, today: date | None = None) -> bytes:
     deck = _Deck(story, today or date.today())
     deck.front()
+    if story.tight:
+        for n, section in enumerate(story.sections, 1):
+            deck.single(one(section, n))
+        return deck.saved()
     if story.stats:
         deck.glance()
     if len(story.sections) >= 4:
@@ -1020,6 +1068,4 @@ def build(story: Story, *, today: date | None = None) -> bytes:
             deck.frame(frame)
     if story.sources:
         deck.sources()
-    out = io.BytesIO()
-    deck.show.save(out)
-    return out.getvalue()
+    return deck.saved()

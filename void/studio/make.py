@@ -200,6 +200,7 @@ def _story(raw: dict[str, Any]) -> Story:
         list(items(raw["sources"])),
         raw["look"],
         raw["subject"],
+        bool(raw.get("tight")),
     )
 
 
