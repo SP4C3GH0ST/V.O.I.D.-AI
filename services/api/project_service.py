@@ -44,7 +44,9 @@ from void.runtime.base import (
     Stage,
     ToolFinished,
     ToolStarted,
+    move_on,
     reading,
+    stood_still,
 )
 from void.studio import make
 
@@ -578,7 +580,7 @@ class ProjectService:
             prompt = clean_prompt if not upstream_context else f"{clean_prompt}\n\n{upstream_context}"
             try:
                 out_chunks: list[str] = []
-                async with asyncio.timeout(timeout_s):
+                async with asyncio.timeout(timeout_s) as limit:
                     if writes and compose is not None:
                         stream = compose(
                             model=model,
@@ -608,6 +610,7 @@ class ProjectService:
                             if isinstance(chunk, Delta):
                                 out_chunks.append(chunk.text)
                             elif isinstance(chunk, Stage) and writes:
+                                move_on(limit, timeout_s)
                                 stage = ToolStarted(uuid4().hex, "write_part", chunk.label)
                                 await self._show_step(run_id, node.id, stage)
                             elif isinstance(chunk, ToolStarted | ToolFinished):
@@ -619,7 +622,9 @@ class ProjectService:
                                 )
                                 return text, None, None
                 last_err = "runtime finished without completion"
-            except (TimeoutError, RuntimeUnavailable, RuntimeError_) as e:
+            except TimeoutError:
+                last_err = stood_still(timeout_s)
+            except (RuntimeUnavailable, RuntimeError_) as e:
                 last_err = str(e)
             await self._set_node(run_id, node.id, NodeStatus.FAILED, attempts=attempt, error=last_err)
         return "", None, last_err

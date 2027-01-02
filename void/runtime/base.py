@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -102,6 +103,20 @@ class AgentRuntime(Protocol):
         ...
 
     async def aclose(self) -> None: ...
+
+
+def move_on(limit: asyncio.Timeout, seconds: float) -> None:
+    """The work has reached its next step, so its time starts again. Only work that stands still is cut off.
+
+    How long a video, a long report or the download of a model takes depends on the PC.
+    """
+    if not limit.expired():
+        limit.reschedule(asyncio.get_running_loop().time() + seconds)
+
+
+def stood_still(seconds: float) -> str:
+    waited = f"{seconds / 60:.0f} minutes" if seconds >= 120 else f"{seconds:.0f} s"
+    return f"nothing new for {waited}, so it was stopped"
 
 
 @asynccontextmanager

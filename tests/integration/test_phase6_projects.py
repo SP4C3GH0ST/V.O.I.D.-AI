@@ -28,7 +28,7 @@ from tests.integration.test_api import Api, api  # noqa: F401
 from void.domain.models import EffectStatus, NodeStatus, utcnow
 from void.persistence import project_repo
 from void.persistence.tables import ProjectCheckpointRow, ProjectRunRow
-from void.runtime.base import Completed
+from void.runtime.base import Completed, Stage
 
 pytestmark = pytest.mark.integration
 
@@ -310,3 +310,36 @@ async def test_a_schedule_can_be_listed_and_turned_off(api: Api) -> None:
     assert off.status_code == 200, off.text
     assert [(s["id"], s["enabled"]) for s in (await api.http.get(path)).json()] == [(made["id"], False)]
     assert await api.app.state.void.projects.tick_schedules(now=utcnow() + timedelta(days=8)) == []
+
+
+class _Parts(_Steps):
+    """Writes a report in parts, like the assistant does."""
+
+    def __init__(self, parts: int, seconds: float) -> None:
+        super().__init__(seconds, "The sea rises and falls twice a day. " * 30)
+        self.parts = parts
+
+    async def compose(self, **_: Any) -> AsyncIterator[Completed | Stage]:
+        for part in range(self.parts):
+            yield Stage(f"Writing: part {part}")
+            await asyncio.sleep(self.seconds)
+        yield Completed(self.text)
+
+
+async def test_a_report_that_grows_slowly_is_finished_and_one_that_stands_still_is_not(
+    api: Api, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a PC without a graphics card a report takes longer than its step was given."""
+    monkeypatch.setattr(
+        project_service, "_DOCUMENT_TIMEOUT_S", dict.fromkeys(project_service.DEPTH_PROFILE, 0.6)
+    )
+    for steps, ends in ((_Parts(4, 0.3), "waiting_approval"), (_Parts(1, 30), "failed")):
+        worker = _worker(api, steps, tmp_path)
+        try:
+            run = await worker.start_run(principal_id="owner", plan=await _active_plan(api, f"tides {ends}"))
+            done = await _wait_status(api, str(run.id), ("waiting_approval", "succeeded", "failed"))
+        finally:
+            await worker.shutdown()
+        assert done["status"] == ends
+        errors = [n["error"] for n in done["node_states"] if n["error"]]
+        assert errors == ([] if ends != "failed" else ["nothing new for 1 s, so it was stopped"])

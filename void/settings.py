@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     openclaw_start_timeout_s: float = 90.0
     # A cold gpt-oss load from the models disk can take several minutes before the first token.
     run_timeout_s: float = 1_200.0
+    """A reply ends when it has not reached its next step for this long."""
     max_message_chars: int = 48_000
     max_concurrent_runs: int = 2
     max_request_bytes: int = 64_000

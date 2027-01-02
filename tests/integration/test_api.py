@@ -361,6 +361,23 @@ async def test_a_picture_is_asked_for_with_its_settings(api: Api) -> None:
         assert (await _send(api, conv, "a green hill", make=wrong)).status_code == 422
 
 
+async def test_work_that_moves_on_is_not_cut_off_by_the_time_limit(api: Api) -> None:
+    """A video on a slow PC or a model being fetched takes longer than the limit, and still has to end well."""
+    api.app.state.void.runs._timeout = 1.5
+    conv = await _new_conversation(api)
+    ws = await _ws(api)
+    began = asyncio.get_running_loop().time()
+    run_id = (await _send(api, conv, "show a video")).json()["run"]["id"]
+    filmed = (await _read_until(ws, run_id))[-1]["payload"]
+    assert filmed["status"] == "succeeded"
+    assert asyncio.get_running_loop().time() - began > 2.5
+
+    stuck = (await _send(api, conv, " ".join(["word"] * 120))).json()["run"]["id"]
+    ended = (await _read_until(ws, stuck))[-1]["payload"]
+    await ws.close()
+    assert ended["status"] == "failed" and ended["error"] == "nothing new for 2 s, so it was stopped"
+
+
 async def test_requires_token_and_audits_denial(api: Api) -> None:
     async with httpx.AsyncClient(base_url=api.base, trust_env=False) as anon:
         for method, path in [("GET", "/v1/health"), ("POST", "/v1/conversations"), ("GET", "/v1/events")]:

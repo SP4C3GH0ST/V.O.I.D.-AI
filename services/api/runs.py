@@ -35,7 +35,9 @@ from void.runtime.base import (
     Thinking,
     ToolFinished,
     ToolStarted,
+    move_on,
     reading,
+    stood_still,
 )
 from void.runtime.coding import CodeContext
 from void.runtime.prompting import compose, title_from
@@ -402,6 +404,7 @@ class RunManager:
                                 voice.feed_reply(chunk.text)
                             await take(EventType.MODEL_STREAM_DELTA, chunk.text)
                         elif isinstance(chunk, Stage):
+                            move_on(limit, self._timeout)
                             await flush()
                             await self._event(run, EventType.RUN_STAGE, {"label": chunk.label})
                         elif isinstance(chunk, ToolStarted | ToolFinished):
@@ -423,7 +426,7 @@ class RunManager:
             await flush()
             # concurrent.futures.TimeoutError is TimeoutError too. Only the run deadline uses this message.
             if limit.expired():
-                await self._transition(run, RunStatus.FAILED, error=f"run exceeded {self._timeout:.0f}s")
+                await self._transition(run, RunStatus.FAILED, error=stood_still(self._timeout))
             else:
                 log.exception("run %s hit a timeout that was not the run deadline", run.id)
                 await self._transition(
