@@ -311,7 +311,7 @@ Also looked at, without findings: the key on all 126 routes of the API, the chec
 | `npm audit` in the main folder, `runtime/openclaw` and `spikes/openclaw-runtime` | No known faults |
 | `pip-audit` over the locked Python packages | No known faults. Pillow was raised to 13.1.0 on the day it came out; it closes CVE-2026-137940 and several faults in opening pictures |
 | Search for personal data in everything that is pushed: names, addresses, accounts, device names, folders, keys | Nothing found |
-| Unit, database, interface and window tests | 1,256 unit tests, 91 database tests and 81 interface tests passed on 2 January 2027, one was skipped. The 55 window tests passed on the same day |
+| Unit, database, interface and window tests | 1,256 unit tests, 91 database tests and 81 interface tests passed on 2 January 2027, one was skipped. The 56 window tests passed on the same day |
 | GitHub: Dependabot alerts | None left with Pillow 13.1.0. There were 109 before H31 |
 | GitHub: secret scanning | On since 1 January 2027, nothing found. A push that contains a key is refused |
 | GitHub: code scanning (CodeQL) | On since 1 January 2027. 19 hints at first: 8 belonged to the lookalike names above and are fixed. The other 11 were read one by one and are harmless, each with its reason on GitHub |

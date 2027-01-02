@@ -141,3 +141,24 @@ test("bell, inbox and chats open from the status strip, and both lists can be cl
   await strip.getByRole("button", { name: /Chats/ }).click();
   await expect(page.getByRole("heading", { name: /^What's on your mind/ })).toBeVisible();
 });
+
+test("closing the window ends the program, also with the small brain open", async () => {
+  const { app, page } = await launchDesktop(api);
+  const small = app.waitForEvent("window");
+  await page.evaluate(() => (window as unknown as { void: { setOrb(on: boolean): Promise<unknown> } }).void.setOrb(true));
+  await (await small).waitForLoadState();
+  // Without this, an error shows a message box, and the program waits behind it until somebody presses OK.
+  await app.evaluate(() => void process.on("uncaughtException", (error) => process.stderr.write(`UNCAUGHT ${error}\n`)));
+  const program = app.process();
+  let errors = "";
+  program.stderr?.on("data", (part: Buffer) => (errors += part.toString()));
+  const ended = new Promise<boolean>((resolve) => {
+    program.once("exit", () => resolve(true));
+    setTimeout(() => resolve(false), 15_000);
+  });
+  await app
+    .evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes("#orb"))!.close())
+    .catch(() => undefined);
+  expect(await ended).toBe(true);
+  expect(errors.split("\n").filter((line) => line.startsWith("UNCAUGHT"))).toEqual([]);
+});

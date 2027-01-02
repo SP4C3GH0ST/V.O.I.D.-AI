@@ -989,6 +989,8 @@ if (!app.requestSingleInstanceLock()) {
       stream.stop();
       stopIcon();
       tray?.destroy();
+      // The small brain closes after this and refreshes the menu of the tray, which is gone by then.
+      tray = null;
     });
   });
   app.on("window-all-closed", () => app.quit());
