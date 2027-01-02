@@ -353,6 +353,7 @@ function registerIpc(client: ApiClient): void {
   );
   handle(CHANNELS.picturesCancel, () => client.request("POST", "/v1/pictures/cancel"));
   handle(CHANNELS.modelSuite, () => client.request("GET", "/v1/models/suite"));
+  handle(CHANNELS.modelsNewest, () => client.request("GET", "/v1/models/newest", undefined, 100_000));
   handle(CHANNELS.modelChoose, (role, model) =>
     client.request("POST", "/v1/models/choose", { role: modelName(role), model: model === "" ? "" : modelName(model) }),
   );

@@ -172,6 +172,21 @@ function Get-ModelAdvice {
     try { return @(& $script:Python -m void.models | ForEach-Object { $_ | ConvertFrom-Json }) } finally { Pop-Location }
 }
 
+# Models that came out after the ones V.O.I.D. was tried with, and fit this PC. Nothing when the library is out of reach.
+function Get-NewModels {
+    $table = Join-Path ([IO.Path]::GetTempPath()) "void-models-$PID.tsv"
+    $facts = "$table.ini"
+    Push-Location $script:Root
+    try {
+        [IO.File]::WriteAllLines($table, @(& $script:Python -m void.models.table))
+        & "$PSScriptRoot\check-pc.ps1" -Facts $facts *> $null
+        $pc = Get-Content -LiteralPath $facts -Raw
+        $size = @{}
+        foreach ($what in 'card_gb', 'memory_gb') { $size[$what] = if ($pc -match "(?m)^$what=([\d.]+)") { [double]$Matches[1] } else { 0 } }
+        return @(& "$PSScriptRoot\new-models.ps1" -Table $table -Card $size.card_gb -Memory $size.memory_gb | ConvertFrom-Csv -Delimiter "`t")
+    } catch { return @() } finally { Pop-Location; Remove-Item -LiteralPath $table, $facts -ErrorAction SilentlyContinue }
+}
+
 # Same folder as electron.exe (needs electron.asar / resources). Renamed so the taskbar says V.O.I.D.
 function Get-VoidDesktopExe {
     $dist = Join-Path $script:Root 'node_modules\electron\dist'

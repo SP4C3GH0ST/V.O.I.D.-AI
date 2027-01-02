@@ -52,6 +52,8 @@ export class TestApi {
         VOID_DB_NAME: "void_test",
         // Tests must not react to the owner's own notifications or games.
         VOID_COMPANION: "false",
+        // Nothing is looked up on the internet.
+        VOID_MODEL_LIBRARY: "off",
         ...this.opts.env,
       },
       stdio: ["ignore", log, log],

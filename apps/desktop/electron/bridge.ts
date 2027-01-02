@@ -19,6 +19,7 @@ import type {
   PicturesOut,
   LookOut,
   SuiteOut,
+  NewestOut,
   ModelWarmOut,
   ReadyOut,
   ListenOut,
@@ -274,6 +275,8 @@ export interface VoidBridge {
   cancelPictures(): Promise<BridgeResult<PicturesOut>>;
   /** Which language model does what on this PC, and which others are worth having. */
   modelSuite(): Promise<BridgeResult<SuiteOut>>;
+  /** Models newer than V.O.I.D. was tried with. Asks Ollama's library, at most once a day. */
+  newestModels(): Promise<BridgeResult<NewestOut>>;
   /** An empty model leaves this work to V.O.I.D. */
   chooseModel(role: string, model: string): Promise<BridgeResult<SuiteOut>>;
   fetchModel(model: string): Promise<BridgeResult<SuiteOut>>;
@@ -499,6 +502,7 @@ export const CHANNELS = {
   picturesMove: "void:pictures:move",
   picturesCancel: "void:pictures:cancel",
   modelSuite: "void:models:suite",
+  modelsNewest: "void:models:newest",
   modelChoose: "void:models:choose",
   modelFetch: "void:models:fetch",
   modelCancel: "void:models:cancel",

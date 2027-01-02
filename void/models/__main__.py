@@ -11,6 +11,8 @@ from void.models.shelf import ROLES, advice, book
 
 NEEDED = ("chat",)
 """Without a model for this V.O.I.D. cannot answer. The others make it better."""
+SPARE = ("light",)
+"""Good to have: the model for talking does this too, only not as well."""
 
 
 def wanted(pc: Pc, installed: set[str]) -> list[dict[str, object]]:
@@ -27,11 +29,13 @@ def wanted(pc: Pc, installed: set[str]) -> list[dict[str, object]]:
                 "gb": known.gb if known else 0,
                 "why": ", ".join(ROLES[r] for r in roles).lower(),
                 "needed": any(r in NEEDED for r in roles),
+                "level": 1 if any(r in NEEDED for r in roles) else 3 if set(roles) <= set(SPARE) else 2,
+                "about": f"By {known.maker}. {known.about}" if known else "",
                 "installed": model in installed,
                 "licence": known.licence if known else "",
             }
         )
-    return sorted(lines, key=lambda line: not line["needed"])
+    return sorted(lines, key=lambda line: int(str(line["level"])))
 
 
 def _installed() -> set[str]:

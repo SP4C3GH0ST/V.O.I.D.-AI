@@ -41,6 +41,7 @@ export type ImageOut = Schemas["ImageOut"];
 export type PicturesOut = Schemas["PicturesOut"];
 export type PictureModelOut = Schemas["PictureModelOut"];
 export type SuiteOut = Schemas["SuiteOut"];
+export type NewestOut = Schemas["NewestOut"];
 export type ModelItemOut = Schemas["ModelItemOut"];
 export type LookOut = Schemas["LookOut"];
 export type OptimiseOut = Schemas["OptimiseOut"];

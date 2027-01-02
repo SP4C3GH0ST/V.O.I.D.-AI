@@ -90,6 +90,7 @@ const bridge: VoidBridge = {
   movePictures: (model, folder, keep) => ipcRenderer.invoke(CHANNELS.picturesMove, model, folder, keep),
   cancelPictures: () => ipcRenderer.invoke(CHANNELS.picturesCancel),
   modelSuite: () => ipcRenderer.invoke(CHANNELS.modelSuite),
+  newestModels: () => ipcRenderer.invoke(CHANNELS.modelsNewest),
   chooseModel: (role, model) => ipcRenderer.invoke(CHANNELS.modelChoose, role, model),
   fetchModel: (model) => ipcRenderer.invoke(CHANNELS.modelFetch, model),
   cancelFetch: () => ipcRenderer.invoke(CHANNELS.modelCancel),

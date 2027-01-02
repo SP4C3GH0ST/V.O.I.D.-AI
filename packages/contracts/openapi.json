@@ -41,7 +41,7 @@
       },
       "AgentDefinition": {
         "additionalProperties": false,
-        "description": "One immutable, versioned specialist definition (spec section 5). Approved versions never change.",
+        "description": "One immutable, versioned specialist definition. Approved versions never change.",
         "properties": {
           "approved_at": {
             "anyOf": [
@@ -2258,8 +2258,78 @@
         "title": "MuteIn",
         "type": "object"
       },
+      "NewModelOut": {
+        "properties": {
+          "about": {
+            "title": "About",
+            "type": "string"
+          },
+          "gb": {
+            "title": "Gb",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "licence": {
+            "title": "Licence",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "page": {
+            "title": "Page",
+            "type": "string"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "gb",
+          "why",
+          "licence",
+          "about",
+          "page"
+        ],
+        "title": "NewModelOut",
+        "type": "object"
+      },
+      "NewestOut": {
+        "description": "Models that came out after the ones V.O.I.D. was tried with, and fit this PC.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "number"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/NewModelOut"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "at",
+          "models",
+          "error"
+        ],
+        "title": "NewestOut",
+        "type": "object"
+      },
       "NodeKind": {
-        "description": "Approved DAG node kinds (spec Phase 6). No arbitrary code execution.",
+        "description": "Approved DAG node kinds. No arbitrary code execution.",
         "enum": [
           "agent",
           "approval",
@@ -3469,7 +3539,7 @@
         "type": "object"
       },
       "RiskLevel": {
-        "description": "Spec 8.1: R0 read-only, R1 reversible workspace write, R2 sensitive effect needing exact approval.",
+        "description": "R0 read-only, R1 reversible workspace write, R2 sensitive effect needing exact approval.",
         "enum": [
           "R0",
           "R1",
@@ -4001,7 +4071,7 @@
       },
       "ToolDefinition": {
         "additionalProperties": false,
-        "description": "One immutable versioned tool (spec \u00a75). Content never edits; status moves.",
+        "description": "One immutable versioned tool. Content never edits; status moves.",
         "properties": {
           "approved_at": {
             "anyOf": [
@@ -5009,7 +5079,7 @@
   },
   "info": {
     "title": "V.O.I.D. API",
-    "version": "0.8.34"
+    "version": "0.8.35"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -7228,6 +7298,25 @@
           }
         },
         "summary": "Look At Model"
+      }
+    },
+    "/v1/models/newest": {
+      "get": {
+        "description": "Asks the public library of Ollama, at most once a day.",
+        "operationId": "newest_models_v1_models_newest_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Newest Models"
       }
     },
     "/v1/models/optimise": {

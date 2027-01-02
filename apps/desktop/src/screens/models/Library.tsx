@@ -1,4 +1,4 @@
-import type { ModelItemOut, PicturesOut, SuiteOut } from "@void/contracts";
+import type { ModelItemOut, NewestOut, PicturesOut, SuiteOut } from "@void/contracts";
 import { useCallback, useEffect, useState } from "react";
 import type { BridgeResult } from "../../../electron/bridge";
 import { PictureEngine, PictureModel } from "../PictureSetup";
@@ -13,12 +13,15 @@ const FITS: Record<ModelItemOut["fits"], string> = {
   no: "Too large for this PC",
   "": "",
 };
+/** What V.O.I.D. would take comes first, then what runs best here. */
+const first = (b: SuiteOut["shelf"][number]) => (b.advised.length > 0 ? 0 : { card: 1, shared: 2, no: 3 }[b.fits]);
 const WORK: Record<string, string> = { chat: "talking", documents: "documents", code: "code", deep: "research", seeing: "seeing" };
 
 /** Every model on this PC in one list: what it does, where it lies, how well it runs, and adding more. */
 export function Library() {
   const [has, setHas] = useState<SuiteOut | null>(null);
   const [made, setMade] = useState<PicturesOut | null>(null);
+  const [newest, setNewest] = useState<NewestOut | null>(null);
   const [error, setError] = useState<string | null>(null);
   const take = useCallback((r: BridgeResult<SuiteOut>) => {
     if (r.ok) setHas(r.value);
@@ -31,6 +34,8 @@ export function Library() {
   useEffect(() => {
     void window.void.modelSuite().then(take);
     void window.void.pictures().then(takeMade);
+    // Takes a few seconds the first time on a day, and nothing waits for it.
+    void window.void.newestModels().then((r) => setNewest(r.ok ? r.value : { at: 0, models: [], error: "" }));
   }, [take, takeMade]);
   const fetching = Boolean(has?.work && !has.work.finished);
   const adding = Boolean(has?.adding && !has.adding.finished);
@@ -57,7 +62,8 @@ export function Library() {
   const failed = error ?? (work?.finished ? work.error : "");
   const start = (models: string[]) => void window.void.optimiseModels(models).then(take);
   const missing = made?.supported ? made.models.filter((m) => !m.ready) : [];
-  const wanted = shelf.filter((b) => !b.installed);
+  const wanted = shelf.filter((b) => !b.installed).sort((a, b) => first(a) - first(b));
+  const fresh = newest?.models.filter((m) => !items.some((i) => i.id === m.id)) ?? [];
   const slow = [...new Set(items.filter((i) => i.slow).map((i) => i.path.slice(0, 2)))];
   return (
     <div className="picture-setup">
@@ -67,7 +73,7 @@ export function Library() {
         model out here, keeps the fastest settings, and finds out which one does which work best.
       </p>
       {!has.reachable && <p className="notice-inline">Ollama does not answer, so its models cannot be shown. Start Ollama and open this page again.</p>}
-      <AddModel has={has} take={take} />
+      <AddModel has={has} take={take} listed={[...shelf, ...fresh].map((m) => m.id)} />
       <div className="model-head">
         <h3>On this PC</h3>
         <button type="button" className="hud-btn" disabled={working || !items.some((i) => i.optimise)} onClick={() => start([])}>
@@ -154,6 +160,50 @@ export function Library() {
           </li>
         ))}
         {made && missing.map((m) => <PictureModel key={m.id} model={m} has={made} take={takeMade} />)}
+      </ul>
+      {(!newest || newest.error || fresh.length > 0) && <h3>New, and not tried with V.O.I.D. yet</h3>}
+      {!newest && <p className="muted">{"Looking in the library of Ollama\u2026"}</p>}
+      {newest?.error && <p className="muted">{newest.error}</p>}
+      {fresh.length > 0 && (
+        <p className="hint">
+          They came out after the ones above and fit this PC. Get one and press Optimise: then V.O.I.D. finds out whether it does better here than those
+          you have, and uses it where it does.
+        </p>
+      )}
+      <ul className="model-list" aria-label="New models">
+        {fresh.map((m) => (
+          <li key={m.id} className="model-row" aria-label={m.name}>
+            <div className="model-what">
+              <strong>{m.name}</strong>
+              <span className="muted">
+                {m.gb} GB {"\u00b7"} licence: {m.licence}
+              </span>
+              <p>
+                {m.about}{" "}
+                <a href={m.page} target="_blank" rel="noreferrer">
+                  About it
+                </a>
+              </p>
+              <p className="hint">Made for: {m.why}.</p>
+            </div>
+            <div className="model-do">
+              <span className="model-state">{FITS.card}</span>
+              {fetching && work?.model === m.id ? (
+                <Work work={work} stop={() => void window.void.cancelFetch().then(take)} />
+              ) : (
+                <button
+                  type="button"
+                  className="hud-btn"
+                  disabled={working || !has.reachable}
+                  aria-label={`Get ${m.name}`}
+                  onClick={() => void window.void.fetchModel(m.id).then(take)}
+                >
+                  Get it ({m.gb} GB)
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
       </ul>
       {made && <PictureEngine has={made} />}
       <p className="hint">V.O.I.D. brings no model with it: its licence is between you and its maker.</p>

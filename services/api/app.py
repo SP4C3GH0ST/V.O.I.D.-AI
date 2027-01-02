@@ -93,6 +93,7 @@ from void.models.facts import Facts
 from void.models.fetch import Fetcher, FetchError
 from void.models.fetch import store as model_store
 from void.models.learned import Measured
+from void.models.newest import newest
 from void.models.optimise import OptimiseError, Optimiser
 from void.models.pc import country, quick_first, slow, this_pc, volume
 from void.models.shelf import book, called, names, worth
@@ -692,6 +693,24 @@ class AddingOut(BaseModel):
     error: str
     finished: bool
     note: str
+
+
+class NewModelOut(BaseModel):
+    id: str
+    name: str
+    gb: float
+    why: str
+    licence: str
+    about: str
+    page: str
+
+
+class NewestOut(BaseModel):
+    """Models that came out after the ones V.O.I.D. was tried with, and fit this PC."""
+
+    at: float
+    models: list[NewModelOut]
+    error: str
 
 
 class SuiteOut(BaseModel):
@@ -3974,6 +3993,8 @@ def _routes(app: FastAPI) -> None:
         updates.seen()
         return updates.status()
 
+    looking = asyncio.Lock()
+
     async def _suite(st: AppState) -> SuiteOut:
         rt = st.runtime
         facts = await rt.know_all() if isinstance(rt, AssistantRuntime) else {}
@@ -3999,6 +4020,16 @@ def _routes(app: FastAPI) -> None:
     ) -> SuiteOut:
         """Which model does what on this PC, and which others are worth having."""
         return await _suite(_state(request))
+
+    @app.get("/v1/models/newest", response_model=NewestOut)
+    async def newest_models(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))]
+    ) -> dict[str, Any]:
+        """Asks the public library of Ollama, at most once a day."""
+        cache = _state(request).settings.data_dir / "newest-models.json"
+        async with looking:
+            pc = await asyncio.to_thread(this_pc)
+            return asdict(await asyncio.to_thread(newest, cache, pc))
 
     @app.post("/v1/models/choose", response_model=SuiteOut)
     async def choose_model(

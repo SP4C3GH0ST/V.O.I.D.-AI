@@ -19,7 +19,7 @@
 param([string]$Folder = '', [string]$Out = '', [string]$Facts = '', [double]$Card = -1, [double]$Memory = -1)
 $ErrorActionPreference = 'Stop'
 
-# What the tests behind these numbers showed: docs\REQUIREMENTS.md.
+# What the tests behind these numbers showed: docs\HARDWARE.md.
 $least = @{ Card = 8; Memory = 16 }
 $good = @{ Card = 12; Memory = 32 }
 $lines = New-Object Collections.Generic.List[string]

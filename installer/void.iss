@@ -63,6 +63,7 @@ Type: filesandordirs; Name: "{app}\apps\desktop\electron"
 
 [Files]
 Source: "{#Source}\scripts\check-pc.ps1"; Flags: dontcopy
+Source: "{#Source}\scripts\new-models.ps1"; Flags: dontcopy
 Source: "{#Table}"; DestName: "models.tsv"; Flags: dontcopy
 Source: "{#Source}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
@@ -104,19 +105,21 @@ const
 
 type
   TSuggestion = record
-    Key, Title, Why, Terms: String;
+    Key, Title, Why, Terms, About: String;
     Size: Double;
-    Needed: Boolean;
+    { 1 needed, 2 recommended, 3 good to have, 4 new and not tried yet. Row is its line in the list. }
+    Level, Row: Integer;
   end;
 
 var
   PcPage: TOutputMsgMemoWizardPage;
   FolderPage: TInputDirWizardPage;
   ModelPage: TWizardPage;
+  SearchPage: TOutputMarqueeProgressWizardPage;
   ModelList: TNewCheckListBox;
   ModelAbout, ModelSum: TNewStaticText;
   Suggested: array of TSuggestion;
-  Checked: Boolean;
+  Checked, Searched, Found: Boolean;
   PcLevel: Integer;
   Card, Missing, OllamaFolder: String;
   CardGB, MemoryGB: Integer;
@@ -182,6 +185,7 @@ begin
   Facts := ExpandConstant('{tmp}\pc.ini');
   ExtractTemporaryFile('check-pc.ps1');
   ExtractTemporaryFile('models.tsv');
+  ExtractTemporaryFile('new-models.ps1');
   if PowerShell('-File "' + ExpandConstant('{tmp}\check-pc.ps1') + '" -Out "' + Text + '" -Facts "' + Facts + '"{#PretendedPc}', PcLevel) and LoadStringFromFile(Text, Told) then
     PcPage.RichEditViewer.Text := String(Told)
   else begin
@@ -202,15 +206,32 @@ begin
     Result := '';
 end;
 
+{ Newer models than the ones in the table, looked up at that moment in the library of Ollama. Without the internet the
+  table is enough. }
+procedure LookForNewModels();
+var
+  Code: Integer;
+begin
+  if Searched or WizardSilent then
+    exit;
+  Searched := True;
+  SearchPage.Show;
+  try
+    Found := PowerShell('-File "' + ExpandConstant('{tmp}\new-models.ps1') + '" -Table "' + ExpandConstant('{tmp}\models.tsv') + '" -Out "'
+      + ExpandConstant('{tmp}\new.tsv') + '" -Card ' + IntToStr(CardGB) + ' -Memory ' + IntToStr(MemoryGB), Code) and (Code = 0);
+  finally
+    SearchPage.Hide;
+  end;
+end;
+
 { The table was made by the program's own advice. The row for this PC is the largest one that is not larger than it. }
-procedure ReadSuggestions();
+procedure ReadSuggestions(const Table: String);
 var
   Lines: TArrayOfString;
   Cell: TStringList;
   I, N, BestCard, BestMemory, RowCard, RowMemory: Integer;
 begin
-  SetArrayLength(Suggested, 0);
-  if not LoadStringsFromFile(ExpandConstant('{tmp}\models.tsv'), Lines) then
+  if not LoadStringsFromFile(ExpandConstant('{tmp}\') + Table, Lines) then
     exit;
   Cell := TStringList.Create;
   try
@@ -220,7 +241,7 @@ begin
     BestMemory := 8;
     for I := 1 to GetArrayLength(Lines) - 1 do begin
       Cell.DelimitedText := Lines[I];
-      if Cell.Count < 10 then continue;
+      if Cell.Count < 11 then continue;
       RowCard := StrToIntDef(Cell[0], 0);
       RowMemory := StrToIntDef(Cell[1], 0);
       if (RowCard <= CardGB) and (RowCard > BestCard) then BestCard := RowCard;
@@ -229,7 +250,7 @@ begin
     end;
     for I := 1 to GetArrayLength(Lines) - 1 do begin
       Cell.DelimitedText := Lines[I];
-      if Cell.Count < 10 then continue;
+      if Cell.Count < 11 then continue;
       if (StrToIntDef(Cell[0], -1) <> BestCard) or (StrToIntDef(Cell[1], -1) <> BestMemory) then continue;
       if (Country <> '') and (Pos(Country, Cell[9]) > 0) then continue;
       N := GetArrayLength(Suggested);
@@ -238,13 +259,19 @@ begin
       Suggested[N].Title := Cell[4];
       { One digit behind the point, always. Read without it, because some countries write a comma there. }
       Suggested[N].Size := StrToIntDef(Copy(Cell[5], 1, Length(Cell[5]) - 2) + Copy(Cell[5], Length(Cell[5]), 1), 0) / 10.0;
-      Suggested[N].Needed := Cell[6] = 'yes';
+      Suggested[N].Level := StrToIntDef(Cell[6], 3);
       Suggested[N].Why := Cell[7];
       Suggested[N].Terms := Cell[8];
+      Suggested[N].About := Cell[10];
     end;
   finally
     Cell.Free;
   end;
+end;
+
+function Chosen(const I: Integer): Boolean;
+begin
+  Result := ModelList.Checked[Suggested[I].Row];
 end;
 
 { Language models go where Ollama keeps them already, if it does. }
@@ -285,7 +312,7 @@ begin
   if SameDrive(FolderPage.Values[Voice], Drive) then
     Result := Result + VoiceGB;
   for I := 0 to GetArrayLength(Suggested) - 1 do
-    if ModelList.Checked[I + 1] and SameDrive(FolderOf(Suggested[I].Key), Drive) then
+    if Chosen(I) and SameDrive(FolderOf(Suggested[I].Key), Drive) then
       Result := Result + Suggested[I].Size;
 end;
 
@@ -332,7 +359,7 @@ end;
 procedure ShowSum(Sender: TObject);
 var
   Drives: TArrayOfString;
-  Told: String;
+  Told, About: String;
   I: Integer;
 begin
   Drives := DriveList;
@@ -341,28 +368,50 @@ begin
     Told := Told + Drives[I] + ' needs ' + GB(NeededOn(Drives[I])) + ' of ' + GB(FreeOn(Drives[I])) + ' free';
   end;
   ModelSum.Caption := Told;
-  I := ModelList.ItemIndex - 1;
-  if (I >= 0) and (I < GetArrayLength(Suggested)) then
-    ModelAbout.Caption := Suggested[I].Title + ', licence: ' + Suggested[I].Terms
-  else
-    ModelAbout.Caption := 'The ticked one is needed for talking. The others are better at one kind of work. Click on one to read its licence.';
+  ModelAbout.Caption := 'The most useful ones come first. The ticked one is needed; each of the others is better at one kind of work. Click on one to read more.';
+  for I := 0 to GetArrayLength(Suggested) - 1 do
+    if Suggested[I].Row = ModelList.ItemIndex then begin
+      About := Suggested[I].About;
+      if (About <> '') and (About[Length(About)] <> '.') then About := About + '.';
+      ModelAbout.Caption := Suggested[I].Title + '. ' + About + ' Licence: ' + Suggested[I].Terms + '.';
+    end;
 end;
 
 procedure FillModels();
 var
-  I: Integer;
+  I, Level, Number: Integer;
   For_: String;
+  Names: array[1..4] of String;
+  Started: Boolean;
 begin
-  ReadSuggestions;
+  SetArrayLength(Suggested, 0);
+  ReadSuggestions('models.tsv');
+  if Found then
+    ReadSuggestions('new.tsv');
   ModelList.Items.Clear;
   if CardGB >= 4 then
     For_ := Card + ', ' + IntToStr(CardGB) + ' GB'
   else
     For_ := 'this PC without a strong graphics card';
-  ModelList.AddGroup('Best for ' + For_, '', 0, nil);
-  for I := 0 to GetArrayLength(Suggested) - 1 do
-    ModelList.AddCheckBox(Suggested[I].Title + ' (' + Suggested[I].Why + ')', GB(Suggested[I].Size), 1,
-      Suggested[I].Needed, not Suggested[I].Needed, False, True, nil);
+  Names[1] := 'Needed, best for ' + For_;
+  Names[2] := 'Recommended';
+  Names[3] := 'Good to have';
+  Names[4] := 'New in Ollama''s library and right for this PC, but not tried with V.O.I.D. yet';
+  Number := 0;
+  for Level := 1 to 4 do begin
+    Started := False;
+    for I := 0 to GetArrayLength(Suggested) - 1 do
+      if Suggested[I].Level = Level then begin
+        if not Started then
+          ModelList.AddGroup(Names[Level], '', 0, nil);
+        Started := True;
+        Number := Number + 1;
+        Suggested[I].Row := ModelList.AddCheckBox(IntToStr(Number) + '. ' + Suggested[I].Title + ': ' + Suggested[I].Why,
+          GB(Suggested[I].Size), 1, Level = 1, Level > 1, False, True, nil);
+      end;
+  end;
+  if Searched and not Found then
+    ModelList.AddGroup('The library of Ollama could not be reached, so newer models are not listed.', '', 0, nil);
   ModelList.ItemIndex := -1;
   ShowSum(nil);
 end;
@@ -389,9 +438,10 @@ begin
   FolderPage.Values[Files] := GetPreviousData('Files', ExpandConstant('{%USERPROFILE}\Downloads\VOID'));
 
   ModelPage := CreateCustomPage(FolderPage.ID, 'Models', 'Which ones shall be fetched? You can add and remove them later in Settings.');
+  SearchPage := CreateOutputMarqueeProgressPage('Models', 'Looking for newer models that suit this PC, in the public library of Ollama ...');
   ModelList := TNewCheckListBox.Create(ModelPage);
   ModelList.Parent := ModelPage.Surface;
-  ModelList.SetBounds(0, 0, ModelPage.SurfaceWidth, ModelPage.SurfaceHeight - ScaleY(74));
+  ModelList.SetBounds(0, 0, ModelPage.SurfaceWidth, ModelPage.SurfaceHeight - ScaleY(90));
   ModelList.Anchors := [akLeft, akTop, akRight, akBottom];
   ModelList.ShowLines := False;
   ModelList.OnClickCheck := @ShowSum;
@@ -400,7 +450,7 @@ begin
   ModelAbout.Parent := ModelPage.Surface;
   ModelAbout.AutoSize := False;
   ModelAbout.WordWrap := True;
-  ModelAbout.SetBounds(0, ModelPage.SurfaceHeight - ScaleY(68), ModelPage.SurfaceWidth, ScaleY(44));
+  ModelAbout.SetBounds(0, ModelPage.SurfaceHeight - ScaleY(84), ModelPage.SurfaceWidth, ScaleY(62));
   ModelAbout.Anchors := [akLeft, akRight, akBottom];
   ModelSum := TNewStaticText.Create(ModelPage);
   ModelSum.Parent := ModelPage.Surface;
@@ -448,6 +498,8 @@ begin
   if (CurPageID = PcPage.ID) and (PcLevel = 3) then
     Result := SuppressibleMsgBox('This PC is below the minimum. V.O.I.D. would be very slow here, or make more mistakes. Go on all the same?',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES;
+  if CurPageID = FolderPage.ID then
+    LookForNewModels;
   if CurPageID = ModelPage.ID then begin
     Drives := DriveList;
     for I := 0 to GetArrayLength(Drives) - 1 do
@@ -467,7 +519,7 @@ begin
     Result := Result + Space + 'Programs: ' + Missing + NewLine;
   Result := Result + Space + 'Hearing and speaking: 2.5 GB' + NewLine;
   for I := 0 to GetArrayLength(Suggested) - 1 do
-    if ModelList.Checked[I + 1] then
+    if Chosen(I) then
       Result := Result + Space + Suggested[I].Title + ': ' + GB(Suggested[I].Size) + NewLine;
   if Pos('Docker', Missing) > 0 then
     Result := Result + NewLine + 'Docker Desktop is free for private use and small companies. Larger ones need a paid plan from Docker.' + NewLine;
@@ -494,7 +546,7 @@ begin
   if GetArrayLength(Suggested) = 0 then
     FillModels;
   for I := 0 to GetArrayLength(Suggested) - 1 do
-    if ModelList.Checked[I + 1] then begin
+    if Chosen(I) then begin
       if Fetch <> '' then Fetch := Fetch + ', ';
       Fetch := Fetch + Quoted(Suggested[I].Key);
     end;

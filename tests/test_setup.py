@@ -31,7 +31,8 @@ def test_every_pc_in_the_table_gets_a_model_to_talk_with() -> None:
         pcs[row[0], row[1]].append(row)
     assert set(pcs) == {(str(c), str(m)) for c in table.CARDS for m in table.MEMORY}
     for (card, memory), rows in pcs.items():
-        needed = [r[3] for r in rows if r[6] == "yes"]
+        needed = [r[3] for r in rows if r[6] == "1"]
+        assert rows[0][6] == "1" and [r[6] for r in rows] == sorted(r[6] for r in rows), "most useful first"
         assert advice(Pc("a card", float(card), float(memory), 8))["chat"] in needed
         assert len({r[3] for r in rows}) == len(rows), "one model is offered twice"
 
@@ -39,7 +40,7 @@ def test_every_pc_in_the_table_gets_a_model_to_talk_with() -> None:
 def test_the_setup_program_reads_the_columns_the_table_has() -> None:
     script = (ROOT / "installer" / "void.iss").read_text(encoding="utf-8")
     assert f"Cell.Count < {len(table.COLUMNS)}" in script
-    read = {int(n) for n in re.findall(r"Cell\[(\d)\]", script)}
+    read = {int(n) for n in re.findall(r"Cell\[(\d+)\]", script)}
     assert read == set(range(len(table.COLUMNS)))
     # What it hands over is what install.ps1 asks for.
     asked = set(

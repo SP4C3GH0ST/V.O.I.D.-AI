@@ -883,6 +883,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/models/newest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Newest Models
+         * @description Asks the public library of Ollama, at most once a day.
+         */
+        get: operations["newest_models_v1_models_newest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/models/optimise": {
         parameters: {
             query?: never;
@@ -2075,7 +2095,7 @@ export interface components {
         };
         /**
          * AgentDefinition
-         * @description One immutable, versioned specialist definition (spec section 5). Approved versions never change.
+         * @description One immutable, versioned specialist definition. Approved versions never change.
          */
         AgentDefinition: {
             /** Approved At */
@@ -2934,9 +2954,38 @@ export interface components {
             /** Muted */
             muted: boolean;
         };
+        /** NewModelOut */
+        NewModelOut: {
+            /** About */
+            about: string;
+            /** Gb */
+            gb: number;
+            /** Id */
+            id: string;
+            /** Licence */
+            licence: string;
+            /** Name */
+            name: string;
+            /** Page */
+            page: string;
+            /** Why */
+            why: string;
+        };
+        /**
+         * NewestOut
+         * @description Models that came out after the ones V.O.I.D. was tried with, and fit this PC.
+         */
+        NewestOut: {
+            /** At */
+            at: number;
+            /** Error */
+            error: string;
+            /** Models */
+            models: components["schemas"]["NewModelOut"][];
+        };
         /**
          * NodeKind
-         * @description Approved DAG node kinds (spec Phase 6). No arbitrary code execution.
+         * @description Approved DAG node kinds. No arbitrary code execution.
          * @enum {string}
          */
         NodeKind: "agent" | "approval" | "artifact" | "notify";
@@ -3429,7 +3478,7 @@ export interface components {
         };
         /**
          * RiskLevel
-         * @description Spec 8.1: R0 read-only, R1 reversible workspace write, R2 sensitive effect needing exact approval.
+         * @description R0 read-only, R1 reversible workspace write, R2 sensitive effect needing exact approval.
          * @enum {string}
          */
         RiskLevel: "R0" | "R1" | "R2";
@@ -3629,7 +3678,7 @@ export interface components {
         };
         /**
          * ToolDefinition
-         * @description One immutable versioned tool (spec §5). Content never edits; status moves.
+         * @description One immutable versioned tool. Content never edits; status moves.
          */
         ToolDefinition: {
             /** Approved At */
@@ -5823,6 +5872,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    newest_models_v1_models_newest_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewestOut"];
                 };
             };
         };

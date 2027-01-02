@@ -172,6 +172,19 @@ foreach ($m in $advice) {
     ollama pull $m.name
     if ($LASTEXITCODE -ne 0) { throw "$($m.name) could not be downloaded. Start this again to go on." }
 }
+# Newer ones than V.O.I.D. was tried with: what was ticked in the setup program, or what is said yes to here.
+$newer = @($chosen.fetch | Where-Object { $_ -match '^language:[a-z0-9][a-z0-9._-]*:[a-z0-9._-]+$' } | ForEach-Object { $_ -replace '^language:' })
+if ($null -eq $chosen.fetch -and -not $Yes) {
+    foreach ($m in @(Get-NewModels)) {
+        Write-Host "  new, and not tried with V.O.I.D. yet: $($m.name), for: $($m.why)`n    $($m.about)"
+        if (Confirm-Step "Download $($m.name) ($($m.gb) GB, licence: $($m.terms))?" -Optional) { $newer += $m.id }
+    }
+}
+$here = @(ollama list | Select-Object -Skip 1 | ForEach-Object { ($_ -split '\s+')[0] })
+foreach ($name in $newer | Where-Object { $_ -notin $here }) {
+    ollama pull $name
+    if ($LASTEXITCODE -ne 0) { Write-Warn2 "$name could not be downloaded; V.O.I.D. offers it again under Settings, Models" }
+}
 foreach ($id in @($chosen.fetch | Where-Object { $_ -match '^(picture|video):' } | ForEach-Object { $_ -replace '^\w+:' })) {
     & $script:Python -m void.pictures get $id
     if ($LASTEXITCODE -ne 0) { Write-Warn2 "$id is not complete; V.O.I.D. offers it again under Settings, Models" }

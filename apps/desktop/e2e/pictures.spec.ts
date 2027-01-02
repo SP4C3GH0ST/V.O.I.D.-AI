@@ -11,10 +11,11 @@ test.describe.configure({ mode: "serial" });
 const local = fs.mkdtempSync(path.join(os.tmpdir(), "void-e2e-local-"));
 const workspace = path.join(local, "workspace");
 // Empty app data, so that a model another program has on this PC is not part of the test.
-const api = new TestApi(8775, "fixture", { env: { APPDATA: local, LOCALAPPDATA: local, VOID_WORKSPACE_ROOT: workspace, VOID_MODEL_DRIVES: "", OLLAMA_MODELS: "" } });
+const api = new TestApi(8775, "fixture", { env: { APPDATA: local, LOCALAPPDATA: local, VOID_WORKSPACE_ROOT: workspace, VOID_MODEL_DRIVES: "", OLLAMA_MODELS: "", VOID_MODEL_LIBRARY: path.join(local, "library") } });
 let main: Desktop;
 
 test.beforeAll(async () => {
+  execFileSync(path.join(ROOT, ".venv", "Scripts", "python.exe"), [path.join(ROOT, "tests", "model_library.py"), path.join(local, "library")]);
   await api.start();
   main = await launchDesktop(api);
   await setContentPixels(main.app, 1500, 950);
@@ -187,6 +188,14 @@ test("Settings shows who does what, and which other models suit this PC", async 
   await expect(gemma).toContainText("Apache 2.0");
   await section.scrollIntoViewIfNeeded();
   await shot(page, "settings-models");
+  // What came out since then is looked up in the library, here an invented one, and told apart.
+  const fresh = section.getByRole("list", { name: "New models" }).getByRole("listitem");
+  await expect(fresh.first()).toBeVisible({ timeout: 60_000 });
+  await expect(fresh.first()).toContainText("Aurora 3");
+  await expect(fresh.first()).toContainText("licence: Apache 2.0");
+  await expect(section.getByRole("heading", { name: "New, and not tried with V.O.I.D. yet" })).toBeVisible();
+  await fresh.first().scrollIntoViewIfNeeded();
+  await shot(page, "settings-new-models");
 });
 
 test("a model is added by its path or its name, and told what it is before anything happens", async () => {

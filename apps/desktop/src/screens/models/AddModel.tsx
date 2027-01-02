@@ -21,10 +21,12 @@ export function isPlace(text: string): boolean {
 interface Props {
   has: SuiteOut;
   take: (r: BridgeResult<SuiteOut>) => void;
+  /** Models whose progress is shown in a list of their own. */
+  listed: string[];
 }
 
 /** One field for every way to add a model: a file, a folder, or a name to fetch. V.O.I.D. finds out what it is. */
-export function AddModel({ has, take }: Props) {
+export function AddModel({ has, take, listed }: Props) {
   const [text, setText] = useState("");
   const [seen, setSeen] = useState<LookOut | null>(null);
   const [looking, setLooking] = useState(false);
@@ -128,7 +130,7 @@ export function AddModel({ has, take }: Props) {
       )}
       {adding && !adding.finished && <Work work={{ ...adding, what: `Adding ${adding.what}` }} stop={() => void window.void.stopModelWork().then(take)} />}
       {adding?.finished && !text && (adding.error ? <p className="notice-inline" role="alert">{adding.error}</p> : <p className="hint">{adding.note}</p>)}
-      {fetching && !has.shelf.some((b) => b.id === fetching.model) && (
+      {fetching && !listed.includes(fetching.model) && (
         <Work work={{ ...fetching, what: fetching.model }} stop={() => void window.void.cancelFetch().then(take)} />
       )}
       {error && (
