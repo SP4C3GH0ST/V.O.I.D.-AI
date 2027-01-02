@@ -1,4 +1,4 @@
-"""OpenClaw gateway adapter over its OpenAI-compatible HTTP endpoint (ADR-001, Phase 0 evidence).
+"""OpenClaw gateway adapter over its OpenAI-compatible HTTP endpoint.
 
 Session continuity uses the `user` field; the model is chosen with `x-openclaw-model`. Closing the HTTP
 stream cancels the gateway run. Retries happen only before any output arrived, so text is never duplicated

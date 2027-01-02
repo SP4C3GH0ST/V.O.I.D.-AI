@@ -1,5 +1,6 @@
-# Upstream reference checkouts (pinned in upstreams.lock.json, never committed)
+# Programs by others that were looked at, and early experiments
 /references/
+/spikes/
 
 # Secrets and local configuration
 .env
@@ -11,10 +12,6 @@
 
 # Runtime state and personal data
 /.before-update/
-/spikes/.openclaw-state/
-/spikes/results/.openclaw/
-/spikes/results/openclaw_sessions_raw.json
-*.last-good
 /data/
 /artifacts/
 /backups/

@@ -197,7 +197,7 @@ def intersect_child(
     child_scopes: list[str],
     child_budget_usd: float,
 ) -> tuple[tuple[str, ...], tuple[str, ...], float]:
-    """A child inherits only the intersection of parent and child permissions (spec 6.6/8.1).
+    """A child inherits only the intersection of parent and child permissions.
 
     Raises ProposalRejected when the child asks for anything the parent does not have.
     """

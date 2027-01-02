@@ -1,4 +1,4 @@
-"""Resolve untrusted relative paths inside an approved workspace root, failing closed (spec 7.2, T05).
+"""Resolve untrusted relative paths inside an approved workspace root, failing closed.
 
 Rejected: absolute and drive-relative paths, UNC and device paths, parent traversal, alternate data
 streams, Windows reserved device names, trailing dots/spaces, and any symlink, junction or other

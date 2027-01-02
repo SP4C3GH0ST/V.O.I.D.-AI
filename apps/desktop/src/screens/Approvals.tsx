@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Approval } from "@void/contracts";
 import type { VoidState } from "../useVoid";
 
-/** Exact-bound action approvals: previews, decisions, expiry and revocation (spec 8.1, T17). */
+/** Exact-bound action approvals: previews, decisions, expiry and revocation. */
 export function Approvals({ state }: { state: VoidState }) {
   const [items, setItems] = useState<Approval[]>([]);
   const [error, setError] = useState<string | null>(null);

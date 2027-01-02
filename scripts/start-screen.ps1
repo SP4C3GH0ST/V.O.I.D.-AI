@@ -10,7 +10,7 @@ function Open-StartScreen([string]$Text) {
         param($Start)
         try {
             Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
-            # The same numbers as in make_brain_icon.py: so many pictures for one turn, side by side.
+            # The same numbers as in build_icons.py: so many pictures for one turn, side by side.
             $steps = 120; $across = 12; $cell = 384; $turnSeconds = 6.0
             $sheet = New-Object Windows.Media.Imaging.BitmapImage
             $sheet.BeginInit(); $sheet.CacheOption = 'OnLoad'; $sheet.UriSource = [Uri]$Start.Picture; $sheet.EndInit(); $sheet.Freeze()

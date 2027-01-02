@@ -1,4 +1,4 @@
-"""Exact action binding (spec 8.1, T17). Pure functions: no I/O, nothing here authorizes by itself."""
+"""Exact action binding. Pure functions: no I/O, nothing here authorizes by itself."""
 
 from __future__ import annotations
 

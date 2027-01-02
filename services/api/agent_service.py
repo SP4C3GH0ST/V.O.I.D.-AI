@@ -1,6 +1,6 @@
 """Executes agent-definition runs as bounded background tasks and records every state change as an event.
 
-VOID owns these runs (spec 5.6/ADR-001): the model never provisions its own workers. A run gets only the
+VOID owns these runs: the model never provisions its own workers. A run gets only the
 definition's tool allowlist, memory scopes, step cap, and timeout; a child run gets only the intersection
 of parent and child permissions. Events carry the agent run id in the payload (`events.run_id` stays null
 because that column belongs to chat runs).

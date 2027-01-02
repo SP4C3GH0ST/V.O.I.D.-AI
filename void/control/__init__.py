@@ -1,4 +1,4 @@
-"""Phase 3 control plane: typed allowlisted tools and exact-bound approvals (spec 8.1)."""
+"""Phase 3 control plane: typed allowlisted tools and exact-bound approvals."""
 
 from void.control.approvals import APPROVAL_TTL, approval_hash
 from void.control.tools import (

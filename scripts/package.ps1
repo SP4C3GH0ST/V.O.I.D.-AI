@@ -2,7 +2,7 @@
 .SYNOPSIS
   Makes the Windows setup program of V.O.I.D. from the last commit: dist\VOID-Setup-<version>.exe and its SHA-256.
 .DESCRIPTION
-  Only what is committed goes in, without the tests, the spikes, the film and the notes of the builders. Needs Inno Setup
+  Only what is committed goes in, without the tests and the film. Needs Inno Setup
   (winget install JRSoftware.InnoSetup) and the Python environment of setup.ps1. The file is not signed: a certificate
   costs money every year, so Windows says "unknown publisher" when it is started.
 .PARAMETER Iscc
@@ -34,7 +34,7 @@ New-Item -ItemType Directory -Force $work, $OutDir | Out-Null
 try {
     Write-Step "V.O.I.D. $version, as committed ($(git rev-parse --short $Ref))"
     if (git status --porcelain) { Write-Warn2 'there are changes that are not committed; they are not in the package' }
-    $left = '.github', 'tests', 'spikes', 'apps/desktop/e2e', 'docs/video', 'docs/acceptance', 'references'
+    $left = '.github', 'tests', 'apps/desktop/e2e', 'docs/video'
     git archive --format=zip -o "$work\source.zip" $Ref -- . @($left | ForEach-Object { ":(exclude)$_" })
     if ($LASTEXITCODE -ne 0) { throw 'git archive failed' }
     Expand-Archive -LiteralPath "$work\source.zip" -DestinationPath "$work\source"

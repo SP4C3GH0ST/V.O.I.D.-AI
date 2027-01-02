@@ -62,7 +62,7 @@ try {
     Assert-That (Test-Path -LiteralPath $icon) 'setup and repair is in the Start menu'
 
     Write-Step 'Files'
-    $left = '^(\.github|tests|spikes|apps/desktop/e2e|docs/video|docs/acceptance|references)(/|$)'
+    $left = '^(\.github|tests|apps/desktop/e2e|docs/video)(/|$)'
     $should = @{}
     git -c core.quotepath=off ls-tree -r $Ref | ForEach-Object {
         $about, $path = $_ -split "`t", 2

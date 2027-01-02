@@ -1,4 +1,4 @@
-"""Typed VOID contracts shared by the API, persistence and runtime layers (spec section 5)."""
+"""Typed VOID contracts shared by the API, persistence and runtime layers."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ class ApprovalStatus(StrEnum):
 
 
 class RiskLevel(StrEnum):
-    """Spec 8.1: R0 read-only, R1 reversible workspace write, R2 sensitive effect needing exact approval."""
+    """R0 read-only, R1 reversible workspace write, R2 sensitive effect needing exact approval."""
 
     R0 = "R0"
     R1 = "R1"
@@ -256,7 +256,7 @@ class AgentStatus(StrEnum):
 
 
 class AgentDefinition(Strict):
-    """One immutable, versioned specialist definition (spec section 5). Approved versions never change."""
+    """One immutable, versioned specialist definition. Approved versions never change."""
 
     id: UUID
     principal_id: str
@@ -308,7 +308,7 @@ class ProjectStatus(StrEnum):
 
 
 class NodeKind(StrEnum):
-    """Approved DAG node kinds (spec Phase 6). No arbitrary code execution."""
+    """Approved DAG node kinds. No arbitrary code execution."""
 
     AGENT = "agent"
     APPROVAL = "approval"
@@ -446,7 +446,7 @@ class SandboxProfile(StrEnum):
 
 
 class ToolDefinition(Strict):
-    """One immutable versioned tool (spec §5). Content never edits; status moves."""
+    """One immutable versioned tool. Content never edits; status moves."""
 
     id: UUID
     principal_id: str

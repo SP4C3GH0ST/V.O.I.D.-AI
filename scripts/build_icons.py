@@ -6,7 +6,7 @@ taskbar. The brain in the window is only read for its outline, and icon.png, the
 
 Needs Node, the installed packages of apps/desktop and Microsoft Edge. Takes about a minute.
 
-Usage: uv run python scripts/make_brain_icon.py
+Usage: uv run python scripts/build_icons.py
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ def draw(wanted: dict[str, Look]) -> dict[str, Image.Image]:
         jobs = [{"out": str(files[n]), "look": v} for n, v in wanted.items()]
         listed = Path(folder) / "jobs.json"
         listed.write_text(json.dumps(jobs), encoding="utf-8")
-        script = ROOT / "scripts" / "brain_icon" / "draw.mjs"
+        script = ROOT / "scripts" / "icons" / "draw.mjs"
         subprocess.run(["node", str(script), str(listed)], check=True)  # noqa: S603, S607
         return {n: Image.open(f).copy() for n, f in files.items()}
 
