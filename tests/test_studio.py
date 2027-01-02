@@ -81,7 +81,8 @@ def test_counted_slides_are_exactly_as_many(story: object) -> None:
     assert len(slides) == 4
     notes = [s.notes_slide.notes_text_frame.text for s in slides[1:]]
     assert "116 GW" in notes[0] and "Carries the power" in notes[1]
-    assert "https://example.org" in notes[2] and "Sources" not in notes[1]
+    assert notes[2].splitlines()[-1] == "1. A source: https://example.org/a_(b)"
+    assert "Sources" not in notes[1]
     assert all(any(x.has_text_frame and x.text_frame.text.strip() for x in s.shapes) for s in slides)
 
 
