@@ -309,10 +309,10 @@ Also looked at, without findings: the key on all 126 routes of the API, the chec
 | Check | Result on 2 January 2027 |
 |---|---|
 | `npm audit` in the main folder, `runtime/openclaw` and `spikes/openclaw-runtime` | No known faults |
-| `pip-audit` over the locked Python packages | One: Pillow 13.0.0, CVE-2026-137940. No fixed version is released yet; V.O.I.D. does not use the affected part |
+| `pip-audit` over the locked Python packages | No known faults. Pillow was raised to 13.1.0 on the day it came out; it closes CVE-2026-137940 and several faults in opening pictures |
 | Search for personal data in everything that is pushed: names, addresses, accounts, device names, folders, keys | Nothing found |
-| Unit, database, interface and window tests | 1,134 unit tests, 91 database tests and 81 interface tests passed on 2 January 2027, one was skipped. The 55 window tests passed on the same day |
-| GitHub: Dependabot alerts | One open, the same fault in Pillow. There were 109 before H31 |
+| Unit, database, interface and window tests | 1,256 unit tests, 91 database tests and 81 interface tests passed on 2 January 2027, one was skipped. The 55 window tests passed on the same day |
+| GitHub: Dependabot alerts | None left with Pillow 13.1.0. There were 109 before H31 |
 | GitHub: secret scanning | On since 1 January 2027, nothing found. A push that contains a key is refused |
 | GitHub: code scanning (CodeQL) | On since 1 January 2027. 19 hints at first: 8 belonged to the lookalike names above and are fixed. The other 11 were read one by one and are harmless, each with its reason on GitHub |
 
@@ -339,7 +339,6 @@ uv export --frozen --no-hashes --no-emit-project -o requirements.audit.txt; uvx 
 | Web reader DNS re-resolution (TOCTOU) | Medium | The page reader and downloads connect to the address checked for that hop, with the original host kept for TLS |
 | Whole-screen screenshot captures whatever is visible | Medium | `take_screenshot` stays in the workspace. `screen_see` sends the picture to the local vision model for that turn only; frames are deleted when the turn ends |
 | Owner-chat `run_python` / `run_shell` run with the user's rights | High | Only for work in an app or on the PC that the owner asked for, and only in the owner's chat; specialists refused; secrets stripped from the child environment; timeout and output cap. A crafted screen or page can still steer the model during such work |
-| Pillow 13.0.0 CVE-2026-137940 | Moderate | VOID does not call ImageMath. Upgrade to 13.1.0 when it is published (scheduled 2 Jan 2027) |
 | Packages that OpenClaw brings along | Medium | OpenClaw stays pinned, but the packages below it with known faults are replaced by fixed versions (`overrides` in `runtime/openclaw/package.json`), and its own copy of npm, which is only there to install plugins, is left out. OpenClaw is not used unless `VOID_RUNTIME=openclaw`. When the pin changes, run `npm audit` in `runtime/openclaw` and `spikes/openclaw-runtime` too: the check in the main folder does not look there |
 | The picture engine is a program by others | Medium | Pinned version and checksum. It runs with the owner's rights, so a new version is looked at before the pin is changed |
 | Some models are not under an open-source licence | Legal | V.O.I.D. ships none. Each owner fetches them from their source, and Settings shows each licence and its conditions: Krea 2 (business use only below 1 million US dollars of yearly revenue) and MiniMax H3 (not for use in the EU, the UK, South Korea and the USA, so not offered there). New owners are offered a picture model that is free for every use |

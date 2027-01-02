@@ -38,7 +38,7 @@ Not a numbered phase. Follows H14–H18, after the owner had used them.
 interface and 55 in the real desktop window; `ruff`, `mypy` and the TypeScript checks are clean, and the API types are up
 to date. With the real models: a conversation by voice from greeting to goodbye, talking over a reply, a story of five
 minutes, a spreadsheet and a question about the news all passed. `npm audit` reports nothing. `pip-audit` reports one
-known issue in Pillow 13.0.0 (CVE-2026-137940), for which no fix is released yet; see [`SECURITY.md`](SECURITY.md).
+known issue in Pillow 13.0.0 (CVE-2026-137940); Pillow 13.1.0 of 2 January 2027 closes it and is used now.
 
 ### H19 Hearing and voices (Phase 3)
 
