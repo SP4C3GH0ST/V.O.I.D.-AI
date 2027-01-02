@@ -4570,6 +4570,162 @@
         "title": "TurnOut",
         "type": "object"
       },
+      "UpdateChoiceIn": {
+        "additionalProperties": false,
+        "properties": {
+          "when": {
+            "enum": [
+              "now",
+              "close",
+              "later"
+            ],
+            "title": "When",
+            "type": "string"
+          }
+        },
+        "required": [
+          "when"
+        ],
+        "title": "UpdateChoiceIn",
+        "type": "object"
+      },
+      "UpdateLookIn": {
+        "additionalProperties": false,
+        "properties": {
+          "daily": {
+            "title": "Daily",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "daily"
+        ],
+        "title": "UpdateLookIn",
+        "type": "object"
+      },
+      "UpdateResultOut": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "ok",
+          "message"
+        ],
+        "title": "UpdateResultOut",
+        "type": "object"
+      },
+      "UpdatesOut": {
+        "properties": {
+          "asks": {
+            "title": "Asks",
+            "type": "boolean"
+          },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UpdateResultOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "look_daily": {
+            "title": "Look Daily",
+            "type": "boolean"
+          },
+          "looked_at": {
+            "title": "Looked At",
+            "type": "number"
+          },
+          "looking": {
+            "title": "Looking",
+            "type": "boolean"
+          },
+          "new_version": {
+            "title": "New Version",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "string"
+          },
+          "page": {
+            "title": "Page",
+            "type": "string"
+          },
+          "problem": {
+            "title": "Problem",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "current",
+              "available",
+              "fetching",
+              "ready"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "when": {
+            "enum": [
+              "",
+              "now",
+              "close"
+            ],
+            "title": "When",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "state",
+          "when",
+          "asks",
+          "new_version",
+          "title",
+          "notes",
+          "page",
+          "done",
+          "size",
+          "looking",
+          "look_daily",
+          "looked_at",
+          "problem",
+          "last"
+        ],
+        "title": "UpdatesOut",
+        "type": "object"
+      },
       "UsableModel": {
         "additionalProperties": false,
         "description": "A model that the owner can choose in the chat.",
@@ -4853,7 +5009,7 @@
   },
   "info": {
     "title": "V.O.I.D. API",
-    "version": "1.0.0"
+    "version": "0.8.34"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -9120,6 +9276,136 @@
           }
         },
         "summary": "Preview Tool Route"
+      }
+    },
+    "/v1/updates": {
+      "get": {
+        "operationId": "updates_status_v1_updates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Updates Status"
+      }
+    },
+    "/v1/updates/choose": {
+      "post": {
+        "operationId": "updates_choose_v1_updates_choose_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateChoiceIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Updates Choose"
+      }
+    },
+    "/v1/updates/daily": {
+      "put": {
+        "operationId": "updates_daily_v1_updates_daily_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateLookIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Updates Daily"
+      }
+    },
+    "/v1/updates/look": {
+      "post": {
+        "operationId": "updates_look_v1_updates_look_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Updates Look"
+      }
+    },
+    "/v1/updates/seen": {
+      "post": {
+        "operationId": "updates_seen_v1_updates_seen_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Updates Seen"
       }
     },
     "/v1/voice/cancel": {

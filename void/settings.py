@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from void.updates import PAGE as UPDATE_PAGE
+
 
 class RuntimeKind(StrEnum):
     ASSISTANT = "assistant"
@@ -66,6 +68,9 @@ class Settings(BaseSettings):
     # Watches GPU load and notifications. Off in tests, which must not react to the owner's own PC.
     companion: bool = True
 
+    # Where new versions are announced. Tests have a page of their own on this PC.
+    update_page: str = UPDATE_PAGE
+
     # Phase 7 tool factory (propose/generate in Docker sandbox). Endpoints still require owner auth + activation.
     enable_tool_factory: bool = True
 
@@ -106,6 +111,13 @@ class Settings(BaseSettings):
         if host not in ("127.0.0.1", "localhost", "::1"):
             raise ValueError("local_only privacy mode requires a loopback Ollama URL")
         return v.rstrip("/")
+
+    @field_validator("update_page")
+    @classmethod
+    def _own_page_only(cls, v: str) -> str:
+        if v != UPDATE_PAGE and urlsplit(v).hostname != "127.0.0.1":
+            raise ValueError("new versions of V.O.I.D. come only from its own page on GitHub")
+        return v
 
     @model_validator(mode="after")
     def _local_models_only(self) -> Settings:

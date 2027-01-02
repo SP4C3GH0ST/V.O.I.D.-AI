@@ -27,6 +27,7 @@ export type VoiceStatusOut = Schemas["VoiceStatusOut"];
 export type VoiceActionOut = Schemas["VoiceActionOut"];
 export type CompanionOut = Schemas["CompanionOut"];
 export type Preferences = Schemas["Preferences"];
+export type UpdatesOut = Schemas["UpdatesOut"];
 export type NoticeTextOut = Schemas["NoticeTextOut"];
 export type OverviewOut = Schemas["OverviewOut"];
 export type UsableModel = Schemas["UsableModel"];

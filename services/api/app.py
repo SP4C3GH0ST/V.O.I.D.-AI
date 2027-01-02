@@ -120,11 +120,12 @@ from void.security.paths import PathPolicyError, resolve_in_workspace
 from void.security.policy import Action, PolicyBroker, Principal
 from void.settings import RuntimeKind, Settings
 from void.tools.sandbox import SandboxRunner
+from void.updates import UpdateError, Updates
+from void.version import VERSION
 from void.voice import spotter
 
 log = logging.getLogger("void.api")
 
-API_VERSION = "1.0.0"
 MIN_TOKEN_CHARS = 32
 MAX_VIDEO_BYTES = 120_000_000
 WARM_ORDER = "warm-model.json"
@@ -555,6 +556,45 @@ class PicturesOut(BaseModel):
     work: PictureWorkOut | None
 
 
+class UpdateResultOut(BaseModel):
+    version: str
+    ok: bool
+    message: str
+
+
+class UpdatesOut(BaseModel):
+    version: str
+    """The one that is running."""
+    state: Literal["current", "available", "fetching", "ready"]
+    when: Literal["", "now", "close"]
+    """What the owner chose."""
+    asks: bool
+    """Whether the owner shall be asked now. Not after "later", for a day."""
+    new_version: str
+    title: str
+    notes: str
+    page: str
+    done: int
+    size: int
+    """In bytes. 0 when the new version comes through Git."""
+    looking: bool
+    look_daily: bool
+    looked_at: float
+    problem: str
+    last: UpdateResultOut | None
+    """How the last update went, until the owner has read it."""
+
+
+class UpdateChoiceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    when: Literal["now", "close", "later"]
+
+
+class UpdateLookIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    daily: bool
+
+
 class PictureFolderIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: str = Field(min_length=1, max_length=60)
@@ -780,6 +820,7 @@ class AppState:
     fetcher: Fetcher
     adder: Adder
     optimiser: Optimiser
+    updates: Updates
     conductor: Conductor | None = None
     ops: ChatOps | None = None
     learner: Learner | None = None
@@ -927,6 +968,7 @@ def create_app(
                 done=lambda: _optimised(state),
                 other=lambda name, say: _measure_picture(state, name, say),
             ),
+            updates=Updates(settings.data_dir / "update", page=settings.update_page),
             usual_model=settings.default_model,
             usual_light=settings.low_power_model,
             conductor=conductor,
@@ -1050,11 +1092,17 @@ def create_app(
         watch: asyncio.Task[None] | None = None
         if preload and conductor is not None:
             watch = asyncio.create_task(conductor.watch(), name="back-to-talking")
+        newer: asyncio.Task[None] | None = None
+        if preload and settings.companion:
+            newer = asyncio.create_task(state.updates.watch(), name="new-versions")
         try:
             yield
         finally:
             if watch is not None:
                 watch.cancel()
+            if newer is not None:
+                newer.cancel()
+            await state.updates.cancel()
             if starter is not None:
                 starter.cancel()
             if recover is not None:
@@ -1083,7 +1131,7 @@ def create_app(
                 await asyncio.to_thread(supervisor.stop)
             await engine.dispose()
 
-    app = FastAPI(title="V.O.I.D. API", version=API_VERSION, lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="V.O.I.D. API", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOOPBACK_HOSTS)
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_request_bytes, import_max=12_000_000)
 
@@ -3874,6 +3922,57 @@ def _routes(app: FastAPI) -> None:
         studio = _state(request).pictures
         await studio.cancel()
         return await asyncio.to_thread(studio.status)
+
+    @app.get("/v1/updates", response_model=UpdatesOut)
+    async def updates_status(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SYSTEM_READ))]
+    ) -> dict[str, Any]:
+        return _state(request).updates.status()
+
+    @app.post("/v1/updates/look", response_model=UpdatesOut)
+    async def updates_look(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))]
+    ) -> dict[str, Any]:
+        updates = _state(request).updates
+        try:
+            await updates.look()
+        except UpdateError as e:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e)) from e
+        return updates.status()
+
+    @app.post("/v1/updates/choose", response_model=UpdatesOut)
+    async def updates_choose(
+        request: Request,
+        body: UpdateChoiceIn,
+        p: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))],
+    ) -> dict[str, Any]:
+        st = _state(request)
+        try:
+            await st.updates.choose(body.when)
+        except UpdateError as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        told = st.updates.status()
+        what = f"version {told['new_version']}: {body.when}"
+        await _audit(st, p.id, Action.SETTINGS_WRITE, "updates", PolicyDecisionKind.ALLOW, "ok", what)
+        return told
+
+    @app.put("/v1/updates/daily", response_model=UpdatesOut)
+    async def updates_daily(
+        request: Request,
+        body: UpdateLookIn,
+        _: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))],
+    ) -> dict[str, Any]:
+        updates = _state(request).updates
+        updates.set_daily(body.daily)
+        return updates.status()
+
+    @app.post("/v1/updates/seen", response_model=UpdatesOut)
+    async def updates_seen(
+        request: Request, _: Annotated[Principal, Depends(authorize(Action.SETTINGS_WRITE))]
+    ) -> dict[str, Any]:
+        updates = _state(request).updates
+        updates.seen()
+        return updates.status()
 
     async def _suite(st: AppState) -> SuiteOut:
         rt = st.runtime

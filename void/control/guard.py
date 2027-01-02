@@ -17,6 +17,8 @@ _SCHEMA = re.compile(
     r"\b(drop\s+database|drop\s+schema|alter\s+system|drop\s+owned)\b",
     re.I,
 )
+# The updater replaces the program, so only the buttons in the window start it (void/updates.py).
+_UPDATER = re.compile(r"\\void\\update\b|\bvoid-setup-\d|\bvoid_update_page\b", re.I)
 _SECRET = re.compile(r"\b(db-password|void\.secrets|void_db_password)\b", re.I)
 
 
@@ -46,6 +48,10 @@ def refuse_if_unsafe(text: str) -> None:
     body = text or ""
     if _SECRET.search(body):
         raise ValueError("that command would read VOID's own secrets, so it was not run")
+    if _UPDATER.search(body.replace("/", "\\")) or (
+        "update.ps1" in body.casefold() and _mentions_protected(body)
+    ):
+        raise ValueError("VOID is updated with the buttons in its window, not by a command")
     if _SCHEMA.search(body):
         raise ValueError("VOID cannot delete or rewrite its own database")
     if _mentions_protected(body) and _DESTROY.search(body):
