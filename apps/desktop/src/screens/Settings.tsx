@@ -5,6 +5,7 @@ import { latestFrames, onFrames, type FrameSnapshot } from "../core/frames";
 import { modelName, models } from "../models";
 import { PALETTE_LABELS, PALETTES, usePrefersReducedMotion, type Appearance } from "../settings";
 import { useStore } from "../store";
+import { UpdateSettings } from "../UpdateNotice";
 import type { VoidState } from "../useVoid";
 import { Library } from "./models/Library";
 import { Unavailable } from "./Unavailable";
@@ -198,6 +199,11 @@ export function Settings({ state, appearance, setAppearance, orbEnabled, setOrb 
         ) : (
           <p className="muted">Unavailable while the API is unreachable.</p>
         )}
+      </section>
+
+      <section className="card" aria-labelledby="updates-h">
+        <h2 id="updates-h">Updates</h2>
+        <UpdateSettings runs={state.core.runs.length} />
       </section>
 
       <section className="card" aria-labelledby="diag-h">

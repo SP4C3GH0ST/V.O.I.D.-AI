@@ -29,6 +29,8 @@ import { AppMenu } from "./AppMenu";
 import { ContextMenu } from "./menu/ContextMenu";
 import { StatusBar } from "./StatusBar";
 import { useAppearance } from "./settings";
+import { UpdateBanner } from "./UpdateNotice";
+import { followUpdates } from "./updates";
 import { useVoid } from "./useVoid";
 
 const SCREENS = [
@@ -60,6 +62,7 @@ export function App() {
   }, []);
   const connected = state.connection === "connected";
   useEffect(() => (connected ? followOverview(state.subscribe) : undefined), [connected, state.subscribe]);
+  useEffect(() => (connected ? followUpdates() : undefined), [connected]);
   const toTasks = useCallback(() => setScreen("projects"), []);
   /** A file shows beside the tasks when they are open, and beside the chat from everywhere else. */
   const showFile = useCallback(
@@ -212,6 +215,8 @@ export function App() {
           {stopNotice}
         </div>
       )}
+
+      {!state.apiError && <UpdateBanner runs={runs} />}
 
       <Notices state={state} />
       <MemoryTags state={state} />

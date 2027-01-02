@@ -81,6 +81,15 @@ export class TestApi {
     return fs.readFileSync(path.join(this.dataDir, "api.log"), "utf8");
   }
 
+  /** What the service wrote into a file of its data folder, or nothing. */
+  kept(file: string): string {
+    try {
+      return fs.readFileSync(path.join(this.dataDir, file), "utf8");
+    } catch {
+      return "";
+    }
+  }
+
   /** Waits until the chat model is loaded. From a slow drive the first time after a restart takes minutes. */
   async warmed(model = "ollama/gemma4:12b"): Promise<void> {
     const deadline = Date.now() + 6 * 60_000;

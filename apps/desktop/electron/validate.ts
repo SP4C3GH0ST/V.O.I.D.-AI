@@ -39,6 +39,11 @@ export function folderChoice(value: unknown): string {
   return value;
 }
 
+export function updateChoice(value: unknown): "now" | "close" | "later" {
+  if (value !== "now" && value !== "close" && value !== "later") throw new InvalidInput("choice invalid");
+  return value;
+}
+
 /** The name of a model or of a kind of work. The API knows which there are. */
 export function modelName(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || value.length > 200) throw new InvalidInput("model invalid");

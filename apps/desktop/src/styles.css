@@ -291,6 +291,17 @@ h1, h2, h3 {
 .banner.error { color: var(--bad); }
 .banner.stopped { color: var(--text); }
 .banner.recover { color: var(--accent); }
+.banner.update { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--accent); }
+.banner.update.error { color: var(--bad); }
+.update-said { margin-right: 8px; }
+.update-note { color: var(--text); font-weight: 500; }
+.update-note.bad { color: var(--bad); }
+.update-notes {
+  flex-basis: 100%; max-height: 200px; margin: 4px 0; overflow-y: auto; white-space: pre-wrap;
+  color: var(--text); font: inherit; font-weight: 500;
+}
+.update-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+.update-acts a { text-decoration: none; }
 
 .body { flex: 1; display: grid; grid-template-columns: 96px minmax(0, 1fr); min-height: 0; overflow: hidden; background: #000; }
 .rail {

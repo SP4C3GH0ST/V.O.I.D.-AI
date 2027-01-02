@@ -54,6 +54,7 @@ import {
   toolExecuteRequest,
   toolRequest,
   trioTopic,
+  updateChoice,
   uuid,
   workspacePath,
   workspaceText,
@@ -467,6 +468,11 @@ function registerIpc(client: ApiClient): void {
   handle(CHANNELS.voiceRemovePerson, (name) =>
     client.request("DELETE", `/v1/voice/voices/${encodeURIComponent(voiceName(name))}`),
   );
+  handle(CHANNELS.updatesGet, () => client.request("GET", "/v1/updates"));
+  handle(CHANNELS.updatesLook, () => client.request("POST", "/v1/updates/look"));
+  handle(CHANNELS.updatesChoose, (when) => client.request("POST", "/v1/updates/choose", { when: updateChoice(when) }));
+  handle(CHANNELS.updatesDaily, (on) => client.request("PUT", "/v1/updates/daily", { daily: bool(on, "daily") }));
+  handle(CHANNELS.updatesSeen, () => client.request("POST", "/v1/updates/seen"));
   handle(CHANNELS.companionGet, () => client.request("GET", "/v1/companion"));
   handle(CHANNELS.companionSet, (value) => client.request("PUT", "/v1/companion", preferences(value)));
   handle(CHANNELS.overview, () => client.request("GET", "/v1/overview"));

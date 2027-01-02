@@ -5,6 +5,7 @@ import { terminals } from "../code/terminals";
 import * as bench from "../code/workbench";
 import { emitMenu } from "../menuBus";
 import { PALETTE_LABELS, PALETTES, type Appearance } from "../settings";
+import { lookForUpdates } from "../updates";
 import type { Entry, Menu } from "./items";
 
 /** What the menus need from the window around them. */
@@ -68,6 +69,7 @@ export function menusOf(shell: Shell): Menu[] {
         { label: "Close folder", off: !s.folder, run: () => void bench.closeFolder() },
         null,
         { label: "Settings", keys: "Ctrl+,", run: () => shell.go("settings") },
+        { label: "Look for updates", run: () => (shell.go("settings"), void lookForUpdates()) },
         { label: "Exit", run: () => void window.void.quit() },
       ],
     },

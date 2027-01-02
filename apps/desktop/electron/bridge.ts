@@ -46,6 +46,7 @@ import type {
   VoiceActionOut,
   VoiceStatusOut,
   VoidEvent,
+  UpdatesOut,
 } from "@void/contracts";
 
 export type { FilePreviewOut };
@@ -349,6 +350,12 @@ export interface VoidBridge {
   /** Add another allowed person: they read aloud for about a minute. */
   voiceAddPerson(name: string): Promise<BridgeResult<VoiceStatusOut>>;
   voiceRemovePerson(name: string): Promise<BridgeResult<VoiceStatusOut>>;
+  updates(): Promise<BridgeResult<UpdatesOut>>;
+  lookForUpdates(): Promise<BridgeResult<UpdatesOut>>;
+  /** Fetches a new version, and has it installed once V.O.I.D. is closed. */
+  chooseUpdate(when: "now" | "close" | "later"): Promise<BridgeResult<UpdatesOut>>;
+  lookForUpdatesDaily(on: boolean): Promise<BridgeResult<UpdatesOut>>;
+  updateSeen(): Promise<BridgeResult<UpdatesOut>>;
   companion(): Promise<BridgeResult<CompanionOut>>;
   setCompanion(preferences: Preferences): Promise<BridgeResult<CompanionOut>>;
   /** Read one notification. Until this is called only its app is known. */
@@ -526,6 +533,11 @@ export const CHANNELS = {
   voiceForget: "void:voice:forget",
   voiceAddPerson: "void:voice:add-person",
   voiceRemovePerson: "void:voice:remove-person",
+  updatesGet: "void:updates:get",
+  updatesLook: "void:updates:look",
+  updatesChoose: "void:updates:choose",
+  updatesDaily: "void:updates:daily",
+  updatesSeen: "void:updates:seen",
   companionGet: "void:companion:get",
   companionSet: "void:companion:set",
   noticeReveal: "void:notices:reveal",
