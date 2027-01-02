@@ -372,6 +372,8 @@ var
 begin
   PcPage := CreateOutputMsgMemoPage(wpLicense, 'Your PC', 'Is it strong enough for V.O.I.D.?',
     'This is what was found. Nothing was changed.', '');
+  { As plain text it takes the colours of the window. With formatting it would be black on black. }
+  PcPage.RichEditViewer.UseRichEdit := False;
 
   FolderPage := CreateInputDirPage(wpSelectDir, 'Folders', 'Where shall everything go?',
     'Each of them can be on a drive of its own. A fast drive (SSD) with much room is best for models.', False, 'VOID');
