@@ -10,25 +10,25 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\install.ps1 
 
 ### The Windows setup program
 
-`installer/void.iss` is the script for [Inno Setup](https://jrsoftware.org/isinfo.php) 7. It looks at the PC (`scripts\check-pc.ps1`), asks for the folders and the models, copies the files, and starts `Install VOID.cmd` with the answers, which are in `%LOCALAPPDATA%\VOID\setup.json`. What it suggests for which card is the advice of the program itself, as a table (`python -m void.models.table`).
+`installer/void.iss` is the script for [Inno Setup](https://jrsoftware.org/isinfo.php) 7. It looks at the PC (`scripts\check-pc.ps1`), asks for the folders and the models, copies the files, and starts `Install VOID.cmd` with the answers, which are in `%LOCALAPPDATA%\VOID\setup.json`. What it suggests for which card is the advice of the program itself, as a table (`python -m void.models.table`), the most useful model first. Newer models are added at that moment by `scripts\new-models.ps1`, see [Newer models](#newer-models).
 
 ```powershell
 winget install JRSoftware.InnoSetup
 .\scripts\package.ps1                                            # dist\VOID-Setup-<version>.exe, from the last commit
-.\scripts\try-package.ps1 -Setup .\dist\VOID-Setup-0.8.34.exe     # installs it unseen, compares, uninstalls
+.\scripts\try-package.ps1 -Setup .\dist\VOID-Setup-0.8.35.exe     # installs it unseen, compares, uninstalls
 ```
 
 GitHub does the same on a clean Windows PC after each change to it, builds the window there, and tries an update (`.github/workflows/package.yml`). That PC has no graphics card and no Docker Desktop, so V.O.I.D. is not started on it.
 
 ### How an update works
 
-1. `void/updates.py` asks GitHub for the latest release of this repository: once a day, 60 seconds after the start at the earliest, or when the owner presses "Look for updates". It counts when its number is higher and it holds `VOID-Setup-<version>.exe` with a SHA-256 from GitHub.
+1. `void/updates.py` asks GitHub for the latest release of this repository: once a day, 60 seconds after the start at the earliest, or when the owner presses "Look for updates". It counts when its number is higher, it holds `VOID-Setup-<version>.exe` with a SHA-256 from GitHub, and the signature beside it (`.sig`) fits the version, that SHA-256 and the commit. The public key is in the program.
 2. On "Update now" or "When I close V.O.I.D." the file is fetched into `%LOCALAPPDATA%\VOID\update` and checked. What is planned is in `plan.json` there.
 3. When the window is closed, `dev.ps1` starts `update.ps1`. It checks the file again, saves the database (`backup-db.ps1`), moves the old version to `.before-update` in the folder of V.O.I.D., runs the setup program without its pages, and then `setup.ps1`.
 4. Only when all of it worked is the old version deleted. Otherwise it is put back. After a power cut the next start does that.
 5. The window says how it went. Details are in `update.log` in the same folder.
 
-A copy that was fetched with Git is updated with Git, to the tag of the release. If it holds changes that are not committed, V.O.I.D. says so and leaves it alone. Nothing is begun while Windows is shutting down; the update then waits for the next time V.O.I.D. is closed.
+A copy that was fetched with Git is updated with Git, to the tag of the release, and only when that tag is the signed commit. If it holds changes that are not committed, V.O.I.D. says so and leaves it alone. Nothing is begun while Windows is shutting down; the update then waits for the next time V.O.I.D. is closed.
 
 ### Publishing a release
 
@@ -36,14 +36,17 @@ The version is `0.<phase>.<number of the update>`, see `void/version.py`.
 
 1. Raise it in `void/version.py`, `pyproject.toml`, the `package.json` files of `apps/desktop` and `packages/contracts`, and the file names in `README.md` and in this document. Then run `uv lock`, `npm install --package-lock-only` and `npm run contracts`. `tests/test_updates.py` names any place that was forgotten.
 2. Describe the update in `docs/PROGRESS.md`, commit, push, and wait until `ci` and `package` are green.
-3. Build and try the file, then publish both files with a tag of that name:
+3. Build the file from that commit, try it, sign it, and publish all three files with a tag of that name:
 
 ```powershell
 .\scripts\package.ps1
 .\scripts\package.ps1 -OutDir "$env:TEMP\newer" -PretendedVersion 99.0.0
-.\scripts\try-package.ps1 -Setup .\dist\VOID-Setup-0.8.34.exe -Prepare -Newer "$env:TEMP\newer\VOID-Setup-99.0.0.exe"
-gh release create v0.8.34 .\dist\VOID-Setup-0.8.34.exe .\dist\VOID-Setup-0.8.34.exe.sha256 --title "V.O.I.D. 0.8.34" --notes-file notes.md
+.\scripts\try-package.ps1 -Setup .\dist\VOID-Setup-0.8.35.exe -Prepare -Newer "$env:TEMP\newer\VOID-Setup-99.0.0.exe"
+.venv\Scripts\python.exe scripts\sign_release.py dist\VOID-Setup-0.8.35.exe      # writes the .sig
+gh release create v0.8.35 (Get-ChildItem .\dist\VOID-Setup-0.8.35.exe*) --title "V.O.I.D. 0.8.35" --notes-file notes.md
 ```
+
+**The key for signing** is in Windows Credential Manager of the PC that makes the releases ("VOID release"), and nowhere else. Without it nobody can make an update that an installed V.O.I.D. takes, and whoever has it can. Keep a copy on a USB stick in a drawer: `scripts\sign_release.py --backup E:\void-key.txt`. On a new PC: `--restore`.
 
 Every V.O.I.D. that looks sees the release from then on, and its notes as "What is new". A release that is marked as a draft or as a pre-release is not offered to anybody.
 
@@ -55,7 +58,7 @@ The versions V.O.I.D. was built and tested with. The installer fetches what is m
 
 | Tool | Version | Notes |
 |---|---|---|
-| Node.js | 26.15.1 | OpenClaw runs on 24.16+ (not 25) and 26.1+ |
+| Node.js | 26.15.1 | 24.16 or newer (not 25), or 26.1 or newer |
 | uv | 0.14.0 | Manages pinned Python 3.12 for project environments |
 | Git | 2.56.1 | |
 | Ollama | 0.40.25 | Models in `<models folder>` (`OLLAMA_MODELS`, user env) |
@@ -75,26 +78,22 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\setup.ps1
 # Read-only health report
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\doctor.ps1
 
-# Start: Postgres -> API (starts and supervises OpenClaw) -> desktop window
+# Start: Postgres -> API -> desktop window
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1
 #   -Fixture  labelled echo runtime, no model (window shows FIXTURE MODE)
 #   -NoBuild  skip rebuilding the desktop
 
 # Checks: lint, types, unit + integration tests, desktop tests
-#   -Live  real OpenClaw/Ollama tests
+#   -Live  tests with the real models
 #   -Ui    desktop UI harness (Playwright + Electron, fixture runtime, void_test database); opens
 #          windows for about a minute, leave them alone; screenshots in apps\desktop\test-results\screens
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\test.ps1 -Live -Ui
-
-# T22 performance measurement (needs Ollama with qwen3:8b; about 4 minutes; results in
-# apps\desktop\test-results\t22.json). Runs its own API on 8776 and gateway on 18789.
-cd apps\desktop; $env:VOID_LIVE = '1'; npx playwright test t22; Remove-Item Env:VOID_LIVE
 ```
 
 ## Using the desktop
 
 - **Stop:** the red Stop button in the top bar, **Ctrl+Shift+S** anywhere in the window, or "Stop all runs" in the tray menu cancels every active run. The core shows STOPPED for a few seconds.
-- **Neural core states:** IDLE (slow sway), QUEUED (pulses between API and database), EXECUTING (pulses along the routes in use; one orbiting light per active run, listed under the brain), ERROR (red), STOPPED (grey, almost still), DISCONNECTED (grey; the API or event stream is down). Listening, speaking and approval states arrive with voice and approvals in Phase 3.
+- **Neural core states:** IDLE (slow sway), QUEUED (pulses between API and database), EXECUTING (pulses along the routes in use; one orbiting light per active run, listed under the brain), ERROR (red), STOPPED (grey, almost still), DISCONNECTED (grey; the API or event stream is down). LISTENING, SPEAKING and APPROVAL belong to voice and to actions that wait for a yes.
 - **Tray:** left-click shows the window; the menu has Show, Ambient orb, Stop all runs and Quit. Closing the main window quits V.O.I.D.
 - **Brain tile** (Home, top right): drag to turn, scroll to zoom, double-click to reset; arrow keys, + and - work when it has focus. Hover or click a region for what it is. Below it: active runs (click to open the chat, square to stop) and the state of each part.
 - **Ambient orb:** Settings → Ambient orb (or the tray menu). A 220 px always-on-top core in the bottom-right corner; drag it anywhere; hover for Open and Hide.
@@ -107,9 +106,9 @@ What `dev.ps1` does, in order:
 2. Starts the Postgres container if it is not healthy, then applies any pending database migrations (`alembic upgrade head`).
 3. Builds the desktop shell (unless `-NoBuild`).
 4. Generates a fresh 256-bit owner token for this launch.
-5. Starts the API hidden, waits for `GET /healthz`. The API writes the OpenClaw config and persona files, starts the gateway in a kill-on-close job and waits for its readiness probe in the background; until then the window shows the runtime as starting or degraded.
+5. Starts the API hidden, waits for `GET /healthz`. The API looks for Ollama and loads the model for talking in the background; until then the window says that it is starting.
 6. Opens the desktop window with the token in its environment.
-7. When the window closes (or Ctrl+C), asks the API to shut down gracefully (20 s), then force-stops it. The gateway exits with the API.
+7. When the window closes (or Ctrl+C), asks the API to shut down gracefully (20 s), then force-stops it.
 
 Ollama is started if it is not running. Any model will do; `python -m void.models` names the ones that suit this PC.
 
@@ -121,7 +120,6 @@ Ollama is started if it is not running. Any model will do; `python -m void.model
 - **Settings → Voice:** transcription engine and microphone status, current voice state, and the mute checkbox. The whisper model files live on `<models folder>\whisper` on this PC (`asr_model_root` setting).
 - **Volume while it talks:** one level from the first word to the last. V.O.I.D. no longer gets quieter to listen for you.
 - **If V.O.I.D. answers itself:** it should not. Please keep the log: `%LOCALAPPDATA%\VOID\logs`, lines with `after echo removal`. They give the level before and after and the measured delay of the speaker. Less than 15 dB of difference means the echo is not being found.
-- **Test account for broader desktop control:** UFO-style automation stays disabled until it can run in the separate standard account. The owner creates it once, elevated: `powershell -ExecutionPolicy RemoteSigned -File scripts\setup-test-account.ps1` (prompts for a password; the script stores nothing). Remove it later with `Remove-LocalUser -Name voidtest` in an elevated shell.
 
 ## Teaching V.O.I.D. your voice
 
@@ -168,6 +166,15 @@ Settings → Models is one list of everything V.O.I.D. works with on this PC: ta
 - **Who does what:** choose a model for a kind of work and it stays, whatever Optimise says. Your choices are in `choices.json` in the same folder, not in the program.
 - **"Runs partly in memory, so slower":** it is larger than the graphics card. Models of the kind that use only a part of themselves for each word still run well that way; others are slow. "Too large for this PC" means it would not fit into card and memory together.
 - **Where models live:** "Where V.O.I.D. looks" at the end of the page. `OLLAMA_MODELS` for Ollama's, `image` and `video` beside it for the others. V.O.I.D. also finds models in ComfyUI's folders and in a folder `ollama-models` on the drives C to G; `VOID_MODEL_DRIVES` names other drives to look on (`DE`, empty for none).
+
+### Newer models
+
+New open models come out every week, and V.O.I.D. cannot know them all in advance. So the setup program and **Settings → Models** look them up when you open the page, at most once a day.
+
+- **Where:** the public [library of Ollama](https://ollama.com/library?sort=newest), sorted by age, and for the few that are picked their size and licence. Nothing about you or the PC is sent.
+- **Which:** those that came out after the model V.O.I.D. was tried with for the same work, can use tools, were fetched more than 250,000 times, changed in the last nine months, and fit on the graphics card as a whole. Specialists, such as models for medicine, are left out. At most four are shown.
+- **What that means:** they are likely to be good, but nobody tried them with V.O.I.D. So they stand under a heading of their own and are never ticked for you. Get one and press **Optimise**: it is given the same small tasks as the others, and if it does better, V.O.I.D. uses it.
+- **Pictures and videos:** each model needs support in the program that paints, so new ones come with updates of V.O.I.D.
 
 ### Quick answers first
 
@@ -232,9 +239,9 @@ Go on to the last but one step only when the one before it reported no fault. Th
 | Symptom | Cause | Fix |
 |---|---|---|
 | Window shows "VOID API is not reachable" | API not running or crashed | Start through `dev.ps1`, not by launching Electron directly; read `%LOCALAPPDATA%\VOID\logs\api.log` |
-| Runtime shows degraded right after launch | Gateway still starting (10–20 s) | Wait; if it stays degraded read `openclaw-gateway.log` |
-| Gateway exits with code 78 | Invalid OpenClaw config | Check `openclaw-gateway.log`; config is regenerated at each start from `void/runtime/openclaw_config.py` |
-| `dev.ps1` says port 8765 or 18789 is in use | Another VOID or OpenClaw instance | Close it; `dev.ps1` only kills processes it recorded |
+| Runtime shows degraded right after launch | The model is still being loaded, or Ollama does not run | Wait; if it stays, start Ollama and read `api.log` |
+| `dev.ps1` says port 8765 is in use | Another V.O.I.D. is open | Close it; `dev.ps1` only stops programs that it started itself |
+| Ollama downloads land on `C:` | It was started before `OLLAMA_MODELS` was set | Quit Ollama from the tray and start it again |
 | Database unreachable | Docker Desktop not running | Start Docker Desktop, rerun `dev.ps1` |
 | Database port is taken | Another program uses 25432 | The start script takes the next free port by itself. It was 55432 before; Windows can reserve such high ports at a restart |
 | An update did not work | The window says why; the old version is back | Read `%LOCALAPPDATA%\VOID\update\update.log`, then press "Update now" again |
@@ -250,44 +257,13 @@ Go on to the last but one step only when the one before it reported no fault. Th
 | Data | Location | In Git |
 |---|---|---|
 | API log | `%LOCALAPPDATA%\VOID\logs\api.log` | No |
-| Gateway log | `%LOCALAPPDATA%\VOID\logs\openclaw-gateway.log` | No |
 | Desktop main-process log | `%LOCALAPPDATA%\VOID\logs\desktop.log` | No |
 | Updates: what was chosen, the fetched file, the log | `%LOCALAPPDATA%\VOID\update\` | No |
-| OpenClaw config, state, persona workspace | `%LOCALAPPDATA%\VOID\openclaw\` | No |
+| The list of newer models, for one day | `%LOCALAPPDATA%\VOID\newest-models.json` | No |
 | Picture engine and its log | `%LOCALAPPDATA%\VOID\engines\pictures`, `%LOCALAPPDATA%\VOID\logs\pictures.log` | No |
 | Conversations, runs, events, audit | Postgres volume `void-pgdata` | No |
 | Secrets | Windows Credential Manager, service `VOID` | No |
 
-## Phase 0 smoke demonstration
+## OpenClaw, if you want it
 
-From the repository root in PowerShell:
-
-```powershell
-powershell -ExecutionPolicy RemoteSigned -File .\scripts\phase0-smoke.ps1
-```
-
-`-ExecutionPolicy RemoteSigned` applies to that one process only; it does not change machine policy. The script needs Ollama running with `qwen3:8b` pulled, takes about a minute, starts the pinned OpenClaw gateway with a fresh token, runs both spikes, stops the gateway and deletes the token.
-
-## Starting pieces by hand
-
-- **Ollama:** the Ollama tray app starts the server on `127.0.0.1:11434`. Check with `ollama list`.
-- **OpenClaw spike gateway:** use the smoke script; it sets the isolated state dir and embedding environment variables. Do not run `openclaw onboard` or `openclaw gateway install`, which create a scheduled task and a profile under `%USERPROFILE%\.openclaw`.
-- **Render bench:** `cd spikes\render-bench; npm install; npm run dev`, then open `http://127.0.0.1:5179/?particles=60000` (add `&fps=30` for low-power mode).
-
-## Troubleshooting
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| Chat returns 503 right after gateway start | Model-runtime sidecars still starting | Wait for `session_status` to return 200 |
-| Ollama downloads land on `C:` | Server started before `OLLAMA_MODELS` was set | Quit Ollama from the tray and start it again |
-| Gateway exits with code 78 | Invalid config | `openclaw config validate` with the same `OPENCLAW_CONFIG_PATH` |
-| Empty answers or wrong tool from local model | Model limitation (see acceptance report) | Use VOID-driven runs; try qwen3:14b |
-
-## Data locations
-
-| Data | Location | In Git |
-|---|---|---|
-| Spike gateway state and transcripts | `spikes\.openclaw-state\` | No |
-| Spike results | `spikes\results\*.json` | Yes (synthetic data) |
-| Models | `<models folder>` | No |
-| Upstream checkouts | `references\` | No |
+V.O.I.D. talks to Ollama itself. The first versions went through [OpenClaw](https://github.com/openclaw/openclaw), and that way still exists for comparing: set `VOID_RUNTIME=openclaw` before starting the API by hand. It has no tools then, so V.O.I.D. can only talk. Its settings and its own record of the chats are in `%LOCALAPPDATA%\VOID\openclaw\`, its log is `openclaw-gateway.log`. Do not run `openclaw onboard` or `openclaw gateway install`: they set up a second one that starts with Windows.

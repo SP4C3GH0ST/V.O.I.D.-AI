@@ -2,7 +2,11 @@
 
 **Virtual Orchestration Intelligence Daemon**: a personal assistant that runs on your own Windows PC. You type or talk to it. It answers, looks things up, makes documents, pictures and videos, writes code with you, works in your apps, and carries on with tasks while you do something else.
 
-The language models, speech recognition, voice, pictures and videos all run on your PC. Only web searches, the pages it reads and the downloads you ask for use the internet.
+The language models, speech recognition, voice, pictures and videos all run on your PC. The internet is used for web searches, the pages it reads, the downloads you ask for, and to look for new versions and models.
+
+[<img src="docs/images/download.svg" alt="Download for Windows" width="300" height="64">](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/releases/latest/download/VOID-Setup-0.8.35.exe)
+
+Free for private use · Windows 11 · NVIDIA graphics card with 8 GB or more · [What is new](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/releases/latest) · [How to install it](#install)
 
 [![V.O.I.D. at work: a question, a document, a spoken conversation, a picture, a video and a change to a program](docs/video/preview.webp)](docs/video/void-at-work.mp4?raw=true)
 
@@ -17,8 +21,10 @@ The language models, speech recognition, voice, pictures and videos all run on y
 - [Privacy and security](#privacy-and-security)
 - [Update, back up, remove](#update-back-up-remove)
 - [When something does not work](#when-something-does-not-work)
+- [Questions](#questions)
 - [Where the project stands](#where-the-project-stands)
 - [For developers](#for-developers)
+- [Licence](#licence)
 
 ## What it does
 
@@ -51,19 +57,53 @@ How this was measured, and which models V.O.I.D. picks for which card: [`docs/HA
 
 ## Install
 
-There are two ways. Both fetch the same things and ask before they do.
+### 1. Download
 
-### With the setup program
+**[VOID-Setup-0.8.35.exe](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/releases/latest/download/VOID-Setup-0.8.35.exe)**, about 22 MB. All versions are on the [releases page](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/releases).
 
-1. **Get `VOID-Setup-0.8.34.exe`** from the [latest release](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/releases/latest). You can also make it yourself: `scripts\package.ps1`.
-2. **Start it.** Windows says "unknown publisher", because the program is not signed: a certificate costs money every year. Press **More info → Run anyway** if you got the file from this page. Its SHA-256 is beside it, to compare.
-3. **Answer the pages.** The setup looks at your PC and says whether it is strong enough. You choose where everything goes: V.O.I.D. itself, the language models, the models for pictures and videos, the ones for hearing and speaking, and the files V.O.I.D. makes for you. Each can be on a drive of its own. Then it suggests models for your graphics card, with size and licence, and counts what each drive has to take. Nothing is changed before the last page.
-4. **Wait for the downloads.** A window shows how far they are. If Docker asks for a restart, restart, then open **V.O.I.D. setup and repair** in the Start menu: it goes on where it stopped.
-5. **Start V.O.I.D.** with the new icon on the desktop.
+### 2. Start it
 
-Uninstall it under Windows Settings → Apps. Your chats, settings, models and files stay.
+Windows says "unknown publisher", because the program has no certificate: one costs money every year. Press **More info → Run anyway** if you got the file from this page. It needs no administrator rights for itself.
 
-### With the files from this page
+<details>
+<summary>Make sure that the file is the right one</summary>
+
+```powershell
+Get-FileHash .\VOID-Setup-0.8.35.exe
+```
+
+The result has to be the same as in `VOID-Setup-0.8.35.exe.sha256` on the [releases page](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/releases/latest). The file ending in `.sig` is the signature by which V.O.I.D. itself recognises updates; you do not need it.
+
+</details>
+
+### 3. Answer the pages
+
+**It looks at your PC** and says whether it is strong enough.
+
+![A page of the setup program: what it found out about this PC](docs/images/setup-pc.png)
+
+**You choose where everything goes:** V.O.I.D. itself, the language models, the models for pictures and videos, the ones for hearing and speaking, and the files V.O.I.D. makes for you. Each can be on a drive of its own.
+
+![A page of the setup program: a folder for each kind of model and for the finished files](docs/images/setup-folders.png)
+
+**It suggests models for your graphics card,** the most useful first: what is needed, what is recommended, and what is good to have, each with its size and what it is for. A click on one shows its maker and licence. Then it looks in the public library of Ollama for models that came out since and fit your PC, and lists them separately, because nobody has tried them with V.O.I.D. yet. It counts what each drive has to take, and changes nothing before the last page.
+
+![A page of the setup program: numbered models under Needed, Recommended, Good to have and New, each with its size and what it is for](docs/images/setup-models.png)
+
+### 4. Wait for the downloads
+
+It now fetches what is missing: Node.js, uv, Docker Desktop, Ollama, and the models you chose. A window shows how far it is. If Docker asks for a restart, restart, then open **V.O.I.D. setup and repair** in the Start menu: it goes on where it stopped.
+
+### 5. Start V.O.I.D.
+
+Use the new icon on the desktop. The first start loads the model, which takes seconds from an SSD and minutes from a hard drive.
+
+This was tried on a PC that already had the four programs, and in parts on a fresh PC in the cloud, but not yet by somebody who has none of them. If something goes wrong there, please [tell me](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/issues/new/choose).
+
+### Without the setup program
+
+<details>
+<summary>With the files from this page, or with Git</summary>
 
 1. **Get the files.** On this page, press **Code → Download ZIP** and unpack it into a folder where it can stay, for example `C:\VOID`. With Git:
 
@@ -72,20 +112,17 @@ Uninstall it under Windows Settings → Apps. Your chats, settings, models and f
    ```
 
 2. **Double-click `Install VOID.cmd`.** If Windows warns about a downloaded file, choose to run it. The installer first lists what is there and what is missing. Then it asks before each program and each model. Enter takes the suggested answer.
-
 3. **Restart if it asks you to.** Docker often needs that the first time. Then double-click `Install VOID.cmd` again. It goes on where it stopped.
-
-4. **Wait for the downloads.** The first install takes a while, most of it for the language model (8 GB) and the voice files (about 2.5 GB).
-
-5. **Start V.O.I.D.** with the new icon on the desktop. The first start loads the model, which takes seconds from an SSD and minutes from a hard drive.
-
-Both ways have been tried on a PC that already had the four programs, not yet on a PC that has none of them.
+4. **Wait for the downloads,** most of them for the language model (8 GB) and the voice files (about 2.5 GB).
+5. **Start V.O.I.D.** with the new icon on the desktop.
 
 To see what is missing without changing anything:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\install.ps1 -Check
 ```
+
+</details>
 
 <details>
 <summary>Install by hand</summary>
@@ -216,6 +253,7 @@ V.O.I.D. brings no model. It works with every open model that Ollama can load, a
 
 - **Add a model:** drop a file or folder there, type its path, or type a name such as `qwen3:14b`. V.O.I.D. says what it is before it does anything.
 - **Optimise** tries a model out on your PC, keeps the fastest settings, and finds out what it does best. The best one for each kind of work is then used by itself.
+- **New models:** the page looks up what came out since this version and fits your PC. Get one and press Optimise, and V.O.I.D. finds out whether it does better here.
 - **Choose yourself** under *Who does what*, or for the chat in the list under the message box.
 
 ![The list under the message box: models for chat, pictures and videos by name](docs/images/model-picker.png)
@@ -228,14 +266,15 @@ Each model has a licence, which is between you and its maker. Two have condition
 
 - **Only on this PC.** The program answers on `127.0.0.1` and needs a key that is new at every start.
 - **Nothing is uploaded:** no chats, files, pictures, recordings or usage data.
-- **Once a day it asks its page on GitHub** whether there is a new version, and sends nothing about you or your PC. You can switch that off under **Settings → Updates**.
+- **Once a day it asks its page on GitHub** whether there is a new version, and the library of Ollama for new models when you open their page. It sends nothing about you or your PC. The daily question can be switched off under **Settings → Updates**.
+- **Updates are signed.** V.O.I.D. takes only a version that carries the signature of its owner.
 - **Apps need your grant,** and write actions from the tool list wait for your approval.
 - **Specialist agents and tasks** can read the web and write their own files. They cannot run commands or use your apps.
-- **Your own chat can do more:** it can run commands with your Windows rights. A web page or something on the screen can try to mislead a model, so do not leave it alone with something important.
+- **Your own chat can do more:** it can run commands with your Windows rights. Those that would read saved passwords, weaken Windows' protection or hide what they do are refused. Still, a web page or something on the screen can try to mislead a model, so do not leave it alone with something important.
 
 ![The Permissions page: three rules at the top, and a list of apps with a Grant button beside each](docs/images/permissions.png)
 
-[`docs/SECURITY.md`](docs/SECURITY.md) lists every safeguard with its test, the known risks, and what leaves the PC. Found a weak spot? [Report it in private](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/security/advisories/new).
+[`SECURITY.md`](SECURITY.md) says what you decide, what leaves the PC and which risks are left. Found a weak spot? [Report it in private](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/security/advisories/new).
 
 ## Update, back up, remove
 
@@ -281,11 +320,29 @@ The copy goes to `%LOCALAPPDATA%\VOID\backups`. An update makes one by itself. H
 | No Picture or Video button | V.O.I.D. does not know a model for it on this PC. Look under **Settings → Models** |
 | Anything else | Run `scripts\doctor.ps1`. More answers are in [`docs/OPERATIONS.md`](docs/OPERATIONS.md#troubleshooting) |
 
+## Questions
+
+**What does it cost?** Nothing, for private use, study, schools, charities and public institutions. There is no account and no subscription. For use in a business, ask its owner first: see [Licence](#licence).
+
+**Does it work without the internet?** After the installation, yes. Without it there are no web searches, news or downloads.
+
+**My graphics card has less than 8 GB, or is not by NVIDIA.** You can try. Below 8 GB the small models make real mistakes, and without a card a short answer takes about a minute. Cards by AMD and Intel were not tested.
+
+**Does it run on a Mac, on Linux or on Windows 10?** It is made for Windows 11. Nothing else was tested, and much of it works with Windows itself.
+
+**Which model answers me?** The best one on your PC for the kind of work, or the one you pick. The line under each answer and the list under the message box name it.
+
+**Is it as good as the large assistants in the cloud?** No. A model that fits on one graphics card knows less and makes more mistakes. In return it stays on your PC, and you may use it as much as you like.
+
+**Is anything in it when I install it?** No. It starts empty: no chats, no memories, no name. It learns only from you, and only on your PC.
+
+**Where are my things?** Chats and memories in a database in Docker, everything else in `%LOCALAPPDATA%\VOID`, models where you put them.
+
 ## Where the project stands
 
-Phases 0 to 7 and the updates H1 to H34 are on `main`. Phase 8 is being built. Last updated 2 January 2027.
+Phases 0 to 7 and the updates H1 to H35 are on `main`. Phase 8 is being built. Last updated 2 January 2027.
 
-**The version number says the same.** In 0.8.34 the 0 means that not every planned phase is finished, 8 is the phase being built, and 34 the update. It becomes 1.0.0 when all planned phases have passed their tests.
+**The version number says the same.** In 0.8.35 the 0 means that not every planned phase is finished, 8 is the phase being built, and 35 the update. It becomes 1.0.0 when all planned phases have passed their tests.
 
 | Phase | What it adds | Status |
 |---|---|---|
@@ -329,6 +386,7 @@ The updates after Phase 7. The commits on `main` begin with these numbers:
 | **H32** | 3, 4 | Picture and Video buttons, models by name, calmer loading |
 | **H33** | 3, 7, 8 | Public release: security review, licences, the film, quicker start without a graphics card, thumbnails from your photos |
 | **H34** | 8 | Looks for new versions and updates itself when you say so |
+| **H35** | 4, 5, 8 | First release: signed versions, newest models looked up, more commands refused, all documents renewed |
 
 [`docs/ROADMAP.md`](docs/ROADMAP.md) says what each phase has to prove, and which tests passed, are partial or were not run. [`docs/PROGRESS.md`](docs/PROGRESS.md) describes every update.
 
@@ -357,14 +415,15 @@ After a change to the API, run `npm run contracts`. GitHub runs the checks on ev
 | Document | Contents |
 |---|---|
 | [`docs/OPERATIONS.md`](docs/OPERATIONS.md) | Everything about using and running it |
-| [`docs/SECURITY.md`](docs/SECURITY.md) | Safeguards and known risks |
+| [`SECURITY.md`](SECURITY.md) | What you decide, what leaves the PC, known risks |
+| [`docs/SAFEGUARDS.md`](docs/SAFEGUARDS.md) | Every safeguard with its test |
+| [`docs/HARDWARE.md`](docs/HARDWARE.md) | Which PC it needs, and how that was measured |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Parts, boundaries and design decisions |
 | [`docs/API.md`](docs/API.md) | The local API |
 | [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md) | Parts made by others, and their licences |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | Phases, gates and test results |
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | Every change, with measurements and known gaps |
-| [`docs/acceptance/`](docs/acceptance/), [`docs/adr/`](docs/adr/) | Evidence for each phase, and decisions |
-| [`VOID_BUILD_SPEC.md`](VOID_BUILD_SPEC.md) | The full plan |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Reporting a fault, and what goes for changes by others |
 
 V.O.I.D. builds on open source, among others FastAPI, PostgreSQL, Electron, React, Three.js, Monaco, Ollama, faster-whisper, Kokoro and stable-diffusion.cpp. [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md) names the parts made by others and their licences.
 

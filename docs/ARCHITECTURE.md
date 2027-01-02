@@ -1,6 +1,6 @@
 # V.O.I.D. architecture
 
-V.O.I.D. (Virtual Orchestration Intelligence Daemon) is a local-first Windows personal intelligence environment. This page describes the system as built up to Phase 7 and the updates H1 to H34. [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) is the full plan; [ADR-001](adr/ADR-001-runtime.md) and [ADR-002](adr/ADR-002-own-loop-and-executor.md) record the main decisions.
+V.O.I.D. (Virtual Orchestration Intelligence Daemon) is a local-first Windows personal intelligence environment. This page describes the system as built up to Phase 7 and the updates H1 to H35, and why it is built that way.
 
 ## Components
 
@@ -33,28 +33,27 @@ flowchart TD
 | Projects, tasks, agent definitions, approvals, audit, memory | VOID (PostgreSQL) | Canonical store |
 | Model sessions | VOID | The history is rebuilt from events for each message. Only with the optional OpenClaw runtime does OpenClaw hold a transcript |
 | Conversation display history | VOID (`events` table) | User and assistant text are stored as sequenced events so the desktop can replay after reconnect; audit records never contain message text |
-| Delegation and worker creation | VOID orchestrator | Model-driven `sessions_spawn` is denied (ADR-001) |
-| Host side effects (files, apps, network) | VOID policy broker + typed tools | OpenClaw host tools are denied |
-| Model inference | Ollama, called directly (ADR-002) | One heavy local generation at a time |
+| Delegation and worker creation | VOID orchestrator | A model cannot start others |
+| What happens on the PC (files, apps, network) | VOID policy broker + typed tools | Commands from the owner's chat go through `void/control/guard.py` |
+| Model inference | Ollama, called directly | One heavy local generation at a time |
 | Rendering | Electron renderer (React Three Fiber) | Unprivileged; no gateway token |
 
 ## Trust boundaries
 
 - The renderer, model output, web content, documents and generated code are untrusted.
-- The OpenClaw gateway token is owner-equivalent. Only the VOID backend and the OpenClaw child process hold it.
-- Every service binds to `127.0.0.1`. Remote access (Phase 8) goes through a private network plus VOID application auth, never to OpenClaw directly.
+- Every service binds to `127.0.0.1`. Access from a phone (Phase 8) is to go through a private network and V.O.I.D.'s own sign-in.
+- An update counts only with the signature of the owner (`void/signing.py`, `void/updates.py`).
+- The optional OpenClaw gateway has a key that is worth as much as the owner's. Only the backend and the gateway hold it.
 
-## Verified hardware budget (Phase 0)
+## Why it runs models and tasks itself
 
-| Resource | Measured |
-|---|---|
-| GPU | RTX 5070 Ti, 16,303 MiB |
-| qwen3:8b at 32K context | 9.3 GiB VRAM, ~132 tok/s |
-| qwen3:14b at 32K context | 13.4 GiB VRAM, ~48 tok/s, leaves ~0.7 GiB |
-| 3D core, 60K particles | 232 fps uncapped during inference (browser); 30 fps cap stable |
-| OpenClaw prompt overhead | ~3,750 tokens per turn |
+V.O.I.D. started with OpenClaw as the engine for its models. That was replaced by a loop of its own (`void/runtime/assistant.py`), because
 
-Default policy since 24 Dec 2026: gemma4:12b at 32K context (about 11.9 GiB in use together with speech recognition and the desktop); qwen3:14b only on request, with reduced context or the renderer in low-power mode.
+- V.O.I.D. has to decide for each message which tools exist, check every call and show each step. One place enforces that, and a model cannot reach any other tool;
+- OpenClaw added about 3,750 tokens to every message, and its own tools were switched off anyway;
+- small local models chose the wrong tool when they were to start helpers. So V.O.I.D. starts specialists and tasks itself, with fixed limits, and no model can.
+
+Tasks run in a small executor (`services/api/project_service.py`) and not in a library such as LangGraph: a step, its effect and its events are stored in one transaction of the database, and a second store beside it could disagree. The price is that V.O.I.D. maintains the loop, retries and recovery itself, and that the steps of a task run one after another.
 
 ## Repository layout
 
@@ -70,10 +69,12 @@ Default policy since 24 Dec 2026: gemma4:12b at 32K context (about 11.9 GiB in u
 | `apps/desktop/` | Electron main + preload, React renderer |
 | `runtime/openclaw/` | Pinned OpenClaw install (lockfile only in Git). `no-npm/` stands in for the copy of npm it would bring along |
 | `infra/` | Docker Compose for Postgres + pgvector, loopback only |
-| `scripts/` | `setup.ps1`, `doctor.ps1`, `dev.ps1`, `test.ps1`, `reset_test_db.py` (UI harness), `make_brain_icon.py` (the 3D brain of the icons and the start screen) |
-| `spikes/` | Phase 0 compatibility tests, kept as evidence |
+| `scripts/` | Installing (`install.ps1`, `setup.ps1`, `check-pc.ps1`, `new-models.ps1`), starting (`launch.ps1`, `dev.ps1`), checking (`doctor.ps1`, `test.ps1`), updating and saving (`update.ps1`, `backup-db.ps1`), making a release (`package.ps1`, `try-package.ps1`, `sign_release.py`, `build_icons.py`) |
+| `installer/` | The Windows setup program (Inno Setup) |
 
 ## Phase 1 runtime decisions
+
+The points about OpenClaw hold only when it is switched on.
 
 - **One event loop type.** psycopg's async driver cannot use Windows' default Proactor loop, so the API, migrations and tests all run on a selector loop (`void/aio.py`). The OpenClaw child process is therefore managed with `subprocess.Popen`, not asyncio subprocesses.
 - **Ordered events.** `append_event` takes a Postgres advisory transaction lock and the API publishes under one writer lock, so live WebSocket order equals `seq` order. Clients reconnect with `?since=<last seq>`; the server replays from the database, then streams live events and drops duplicates.
@@ -93,8 +94,8 @@ Default policy since 24 Dec 2026: gemma4:12b at 32K context (about 11.9 GiB in u
 
 ## Phase 3 control and voice decisions
 
-- **Approvals before effects.** `void/control/approvals.py` binds each approval to a SHA-256 over canonical JSON of `tool@version + args`. Preview creates a pending approval (5-minute TTL); the owner approves or denies in the UI; execution re-validates the schema and compares the hash — any mismatch invalidates the approval to `denied` (T17). Approvals are single-use (`consumed`), revocable, and expire lazily on read. The model has no tool-calling path; only the owner principal can decide.
-- **Fixed registry, verified postconditions.** `void/control/tools.py` defines five tools (`windows.list_windows` R0, `web.read_public_page` R0, `windows.open_notepad` R1, `files.write_spreadsheet` R1, `windows.screenshot` R2). Validation runs at preview and again at execution; writes are confined to the workspace via `resolve_in_workspace`; every run checks a postcondition (file read-back, reopened spreadsheet, observed Notepad window, reopened PNG) before reporting success. There is no shell anywhere — processes start from argv lists only.
+- **Approvals before effects.** `void/control/approvals.py` binds each approval to a SHA-256 over canonical JSON of `tool@version + args`. Preview creates a pending approval (5-minute TTL); the owner approves or denies in the UI; execution re-validates the schema and compares the hash — any mismatch invalidates the approval to `denied` (T17). Approvals are single-use (`consumed`), revocable, and expire lazily on read. Only the owner can decide; a model cannot.
+- **Fixed registry, verified postconditions.** `void/control/tools.py` defines five tools (`windows.list_windows` R0, `web.read_public_page` R0, `windows.open_notepad` R1, `files.write_spreadsheet` R1, `windows.screenshot` R2). Validation runs at preview and again at execution; writes are confined to the workspace via `resolve_in_workspace`; every run checks a postcondition (file read-back, reopened spreadsheet, observed Notepad window, reopened PNG) before reporting success. These tools start programs from lists of arguments only, never through a shell. The commands of the owner's own chat came later (H4) and have rules of their own.
 - **Web reading without a browser.** `void/control/web.py` fetches HTTPS URLs directly (port 443 only, no URL credentials, every redirect re-validated, hosts must resolve only to globally-routed addresses, 512 KB / 8,000-character caps, HTML→text). Playwright in a separate profile is deferred until browser binaries are intentionally installed. Page text is returned strictly as data (T14).
 - **Voice is local.** Local Kokoro speech (`bm_george`, Windows voices as fallback) and faster-whisper `large-v3-turbo`, on the GPU when Ollama's CUDA libraries can be used, otherwise the CPU. `RunManager` feeds a spoken run's text to `VoiceService` as it streams; `tts.py` cuts it into sentences and prepares the next one while the current one plays. Recognition runs on a single dedicated thread, because a GPU model loaded on one thread and used on another crashes the process at exit. `voice.mouth` events carry mouth shapes measured from each sentence's audio and the time it becomes audible; the desktop face plays them back. Voice events never contain text; audit records character counts. The microphone passes through `EchoPath` (`echo.py`), which removes what the speaker is playing before anything listens to it.
 - **Brain states.** Approval, speaking and listening join the Phase 2 priority order (disconnected > stopped-hold > approval > error > speaking > executing > planning > listening > idle); `routes.ts` maps `approval.*`, `tool.*` and `voice.state_changed` events to pulses on the real routes (API↔Database for approvals, API↔Gateway/Model for voice), with no new hubs.
@@ -131,6 +132,7 @@ Nothing here is made for one PC or one model. `void/models` knows this PC (`pc.p
 | `adding.py`, `fetch.py` | Bringing one in from this PC, or from the internet |
 | `exam.py`, `optimise.py`, `learned.py` | Tasks with one right answer; trying models out with them; what came of it on this PC |
 | `conductor.py` | Who answers now, which model is on its way, and when it takes over |
+| `newest.py` | Models that came out since, looked up in Ollama's library by `scripts/new-models.ps1`, which the setup program uses too |
 
 The assistant asks `for_role` for the best model. The conductor then says whether that one can answer now, or who stands in until it can. It decides differently from before only when a wait is longer than 25 seconds or when "Optimise" was run. A model that the owner picked goes the same way: it is on its way at once, and another one answers meanwhile.
 

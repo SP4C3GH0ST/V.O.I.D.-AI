@@ -1,76 +1,8 @@
-# Security
+# Safeguards, one by one
 
-What V.O.I.D. may do on a PC, what holds it back, and what is still a risk. The first part is for whoever uses it. The tables after it list every safeguard by phase, with the test that proves it.
+Every safeguard of V.O.I.D. by phase, with the test that proves it. For developers, and for anybody who wants to look closely. What matters to whoever uses it is in [`SECURITY.md`](../SECURITY.md): what you decide, what leaves the PC, the known risks, and how to report a problem.
 
-- [In short](#in-short)
-- [What you decide](#what-you-decide)
-- [What leaves the PC](#what-leaves-the-pc)
-- [Safeguards by phase](#safeguards-by-phase)
-- [H33: what was checked for the public release](#h33--public-release-1-january-2027)
-- [H34: updates](#h34--updates-2-january-2027)
-- [Checks before each push](#checks-before-each-push)
-- [Known risks](#known-risks)
-- [Report a problem](#report-a-problem)
-
-## In short
-
-- **It runs on your PC.** Language models, speech recognition, the voice, pictures and videos all work locally. The program answers on `127.0.0.1` only, so no other device can reach it.
-- **You allow, it acts.** An app is opened only after you granted it. A write action from the tool list waits for your yes and is bound to exactly what you saw.
-- **Private things stay private.** Notifications are read only after a yes, and nothing goes online in a reply that has read one. Passwords and keys are not stored in its memory.
-- **It does not pay, sign in to websites, or act on messages.**
-- **It is not a sandbox for your own chat.** In your chat it can run commands with your Windows rights, because that is what you use it for. A web page or a picture on the screen can try to trick a model. Read [Known risks](#known-risks) before you leave it alone with something important.
-
-## What you decide
-
-### Which apps it may open
-
-Nothing is allowed at first. **Permissions** lists the apps on your PC; *Grant* allows one, and the same button takes it back. The three rules at the top keep V.O.I.D. from opening apps without a grant, from jumping in front of your work, and from disturbing a full-screen game or a presentation.
-
-![The Permissions page: three rules at the top, and a list of apps with a Grant button beside each](images/permissions.png)
-
-### Each write action
-
-**Approvals** shows what V.O.I.D. wants to do, word for word. An approval is valid for five minutes and for one use. When anything in the action changes after your yes, the yes is void.
-
-![The Approvals page with two waiting actions, each with its text, risk, expiry time, and buttons to approve or deny](images/approvals.png)
-
-### Each download
-
-V.O.I.D. brings no models. Before it fetches one, or the program that paints, it says what it is, how large it is and where it comes from. What arrives is checked before it is used.
-
-![V.O.I.D. asks in the chat: for the first picture it needs a small engine, 24 MB, from GitHub. Two buttons, Yes and No](images/ask-before-download.png)
-
-### What it remembers
-
-**Memory** shows everything it keeps about you: what you asked it to keep and what it learned by itself, which is marked. You can change or forget each entry. *Learn from our conversations* in Settings turns the learning off.
-
-![The Memory page with memories grouped by folder, each with Edit and Forget](images/memory.png)
-
-### Stop
-
-The red **Stop** button, or **Ctrl+Shift+S**, ends every running answer, task and sandboxed tool at once.
-
-## What leaves the PC
-
-| What | When |
-|---|---|
-| A search text | When you ask for something that needs the web, or V.O.I.D. looks up a fact for an answer |
-| The address of a page | When it reads a page for you, or opens one in your browser |
-| A download of a model | Only after you pressed *Get it*, typed its name, or said yes in the chat. Models come from Ollama's library, Hugging Face or GitHub |
-| The question for the newest version | Once a day, and when you press *Look for updates*. It goes to the page of this project on GitHub and names nothing but "VOID" as the program that asks. The daily question can be switched off under **Settings → Updates** |
-| The download of a new version | Only after you chose *Update now* or *When I close V.O.I.D.* |
-
-What you say, your chats, files, pictures, memories and voice profile are not uploaded. V.O.I.D. sends no usage data, and its requests carry neither your name nor an account.
-
-Everything personal is kept in two places: the folder `%LOCALAPPDATA%\VOID`, and the database in Docker (volume `void_void-pgdata`). Neither is part of this repository, and an install starts empty.
-
----
-
-## Safeguards by phase
-
-The rules behind them: [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §8. Status and gate results of each phase: [`ROADMAP.md`](ROADMAP.md). H1 to H34 are the updates after Phase 7; [`PROGRESS.md`](PROGRESS.md) describes each.
-
-Phone access (Phase 8) is not started, so nothing here covers access from other devices.
+[`ROADMAP.md`](ROADMAP.md) has the results of each phase. H1 to H35 are the updates after Phase 7; [`PROGRESS.md`](PROGRESS.md) describes each. Access from a phone (Phase 8) is not started, so nothing here covers other devices. Names such as T05 are the acceptance tests in the roadmap.
 
 | Phase | Title | On `main` |
 |---|---|---|
@@ -86,7 +18,8 @@ Phone access (Phase 8) is not started, so nothing here covers access from other 
 | — | Updates H6–H13: model loading, public fetch, personal split, projects, code checks (28 and 29 Dec 2026) | Yes |
 | — | Updates H14–H18: conversation, tasks, search in apps, install and privacy (30 Dec 2026) | Yes |
 | — | Updates H19–H32: voices, documents, Code, learning, models, pictures and videos (30 and 31 Dec 2026) | Yes |
-| 8 | Mobile and production hardening | Not started |
+| — | Updates H33 to H35: public release, updates from the window, signatures (1 and 2 Jan 2027) | Yes |
+| 8 | Mobile and production hardening | Installer and updates; phone access not started |
 
 ---
 
@@ -133,7 +66,7 @@ Phone access (Phase 8) is not started, so nothing here covers access from other 
 | Screenshot privacy | `windows.screenshot` / chat `take_screenshot` is approval-gated or asked-for only; the PNG is written to the workspace — the image is never sent to a model | `test_phase3.py`, `test_toolbox.py` |
 | Voice locality | Speech and recognition run on this PC; no audio leaves it. Transcripts go only to the local model (a search it runs sends its query to the web). The microphone opens only for a spoken message or conversation the owner started. Mute, End and Stop close it. Voice events carry state and mouth shapes, never text; audit records character counts | `test_phase3.py`, `test_voice_turns.py`; UI harness t03 |
 | Child-process hygiene | The TTS PowerShell child runs with a scrubbed environment (allowlist); spoken text travels in an environment variable, never in the command string | `void/voice/tts.py` |
-| UFO boundary | UFO/desktop-wide automation remains disabled and labelled (`desktop_control` false) until it can run in the separate standard test account | Capabilities test; `scripts/setup-test-account.ps1` |
+| No free rein over the desktop | There is no general control of the whole desktop (`desktop_control` is false). Work in an app goes through the steps of H3, H16 and H24 | Capabilities test |
 
 ### Phase 3 patches (after the gate)
 
@@ -165,7 +98,7 @@ Phone access (Phase 8) is not started, so nothing here covers access from other 
 | Owner activation | Proposals are drafts and cannot run. Only the owner activates (draft/paused → active); definitions are immutable — changes are new versions. Lifecycle changes are audited | `test_trio_draft_approve_run_pause`, `test_retire_is_terminal` |
 | Child intersection | A child run inherits only the intersection of parent and child tools, scopes and budget; widening any of them is refused. Depth capped at 2 | `test_child_fanout_depth_and_intersection` |
 | Bounded execution | Timeout, step cap and tool allowlist enforced inside the toolbox. Memory injection is scoped, capped, and labelled as quoted data. In `local_only`, cloud models are refused with no fallback. One attempt per run | Phase 5 suites |
-| Model self-provisioning denied | The model cannot create or start agents (ADR-001). Runs are created by VOID's API from owner-approved definitions only | Draft-run 409 in `test_trio_draft_approve_run_pause` |
+| Model self-provisioning denied | The model cannot create or start agents. Runs are created by VOID's API from owner-approved definitions only | Draft-run 409 in `test_trio_draft_approve_run_pause` |
 
 ---
 
@@ -194,7 +127,7 @@ Phone access (Phase 8) is not started, so nothing here covers access from other 
 
 ## Post–Phase 6 patches — owner voice, low power, notifications, open apps
 
-Not a numbered build-spec phase. Security controls added on top of Phases 3 and 6.
+Not a numbered phase. Security controls added on top of Phases 3 and 6.
 
 | Patch | Setting | Verified by |
 |---|---|---|
@@ -237,7 +170,7 @@ Not a numbered build-spec phase. Security controls added on top of Phases 3 and 
 | Screen capture | A named app window is captured. A failed window capture does not fall back to every monitor | `void/control/hands.py` |
 | Success claims | After screen or code work, a later screenshot is judged before VOID may say the app change is done | `assistant.py` |
 
-`run_python` and `run_shell` still run as the signed-in Windows user. That is intentional for the owner's chat and is a high residual risk if the model is tricked by on-screen text. Specialists never receive those tools.
+`run_python` and `run_shell` still run as the signed-in Windows user. That is intentional for the owner's chat and is the largest risk that is left if the model is tricked by on-screen text. H35 adds rules for what such a command may not do. Specialists never receive those tools.
 
 ---
 
@@ -293,7 +226,7 @@ Not a numbered build-spec phase. Security controls added on top of Phases 3 and 
 
 ## H33 — Public release (1 January 2027)
 
-Before this repository was made ready for everyone, the program was read through once more for weak spots. On the first day in public GitHub's code scanning looked at it too. Three were found and closed:
+Before this repository was opened to everyone, the program was read through once more for weak spots. On the first day in public GitHub's code scanning looked at it too. Three were found and closed:
 
 | Weak spot | Now | Verified by |
 |---|---|---|
@@ -319,7 +252,26 @@ An updater replaces the program, so it is the one part that must never act for a
 | What is kept | The database is saved first. The old version is kept until the new one is ready and is put back after a fault or a power cut | `scripts\try-package.ps1 -Newer`, and one complete run in the real window |
 | Copies from Git | Moved forward to the tag of the release, never over changes that are not committed | `tests/test_updates.py` |
 
-**What is left:** whoever can publish on the account of this project could publish a harmful version, and the SHA-256 would not show it. The file is not signed, so nothing else vouches for it. Read what is new before you update, and switch the daily question off if you would rather fetch versions yourself.
+**What was left** is closed with H35: until then, whoever could publish on the account of this project could have published a harmful version.
+
+---
+
+## H35 — Signatures, and what a command may not do (2 January 2027)
+
+| Control | Setting | Verified by |
+|---|---|---|
+| Signed releases | A signature (Ed25519, RFC 8032) over the version, the SHA-256 of the setup program and the commit. The public key is in `void/updates.py`, the secret one in Windows Credential Manager on the PC that makes the releases. A release without a right signature is not offered. A copy from Git goes only to the signed commit | `tests/test_signing.py` with the examples of the standard, `test_only_what_is_signed_with_the_key_is_offered` |
+| Saved passwords and keys | A command that would read the saved passwords of a browser or of Windows, or keys for servers, is refused | `tests/test_guard.py` |
+| The protection of Windows | So is one that would switch off the virus scanner, the firewall, the question for administrator rights or the script rules, or delete restore points and event logs | `tests/test_guard.py` |
+| Hidden code | So is one that is encoded, or that starts something right from the internet | `tests/test_guard.py` |
+| Starting by itself | A scheduled task, a service or an entry in the startup folder is made only when the owner's own words speak of it | `tests/test_guard.py` |
+| Sending | In a reply that has read a web page or the screen, a command sends nothing out unless the owner asked for that | `tests/test_guard.py` |
+| Ordinary work goes on | Nineteen everyday commands that look a little like the above still run | `tests/test_guard.py` |
+| Looking for newer models | Two public addresses of Ollama, read only. Nothing about the PC or its owner is in the question. Names are checked before they are shown or fetched, and nothing is ticked or fetched by itself | `tests/test_new_models.py` |
+| A fresh start | A new install holds no row in any table of the database, and no name, habit or choice | `tests/integration/test_fresh_start.py` |
+| Checks on GitHub | The building blocks they use are fixed to exact commits | `.github/workflows/` |
+
+These rules look for known ways to do harm. Somebody who knows them can look for another one. That is why commands stay in the list of [known risks](../SECURITY.md#known-risks).
 
 ---
 
@@ -327,51 +279,19 @@ An updater replaces the program, so it is the one part that must never act for a
 
 | Check | Result on 2 January 2027 |
 |---|---|
-| `npm audit` in the main folder, `runtime/openclaw` and `spikes/openclaw-runtime` | No known faults |
-| `pip-audit` over the locked Python packages | No known faults. Pillow was raised to 13.1.0 on the day it came out; it closes CVE-2026-137940 and several faults in opening pictures |
+| `npm audit` in the main folder and in `runtime/openclaw` | No known faults |
+| `pip-audit` over the locked Python packages | No known faults |
 | Search for personal data in everything that is pushed: names, addresses, accounts, device names, folders, keys | Nothing found |
-| Unit, database, interface and window tests | 1,275 unit tests, 91 database tests and 87 interface tests passed on 2 January 2027, one was skipped. The 59 window tests passed on the same day |
-| GitHub: Dependabot alerts | None left with Pillow 13.1.0. There were 109 before H31 |
+| Unit, database, interface and window tests | 1,343 unit tests, 93 with the real database, 87 of the interface and 59 in the real window passed. Eleven more, which need the real models or a microphone, were not run again for this version |
+| GitHub: Dependabot alerts | None. There were 109 before H31 |
 | GitHub: secret scanning | On since 1 January 2027, nothing found. A push that contains a key is refused |
-| GitHub: code scanning (CodeQL) | On since 1 January 2027. 19 hints at first: 8 belonged to the lookalike names above and are fixed. The other 11 were read one by one and are harmless, each with its reason on GitHub. A later one, in a test, is gone with H34 |
+| GitHub: code scanning (CodeQL) | On since 1 January 2027, no open hint. There were 19 at first: 8 belonged to the lookalike names of H33 and are fixed, the other 11 were read one by one and are harmless, each with its reason on GitHub |
 
 To repeat the first two:
 
 ```powershell
-npm audit; npm audit --prefix runtime\openclaw; npm audit --prefix spikes\openclaw-runtime
+npm audit; npm audit --prefix runtime\openclaw
 uv export --frozen --no-hashes --no-emit-project -o requirements.audit.txt; uvx pip-audit -r requirements.audit.txt; Remove-Item requirements.audit.txt
 ```
 
----
-
-## Known risks
-
-| Risk | Severity | Mitigation / owner decision |
-|---|---|---|
-| OpenClaw gateway token is owner-equivalent on HTTP | High | Held only by the API process and the gateway child; regenerated by `setup.ps1` if missing |
-| `/tools/invoke` has no approval prompt | Medium | All host-effect tools denied; VOID broker owns effects |
-| Event log stores conversation text in Postgres | Low | Loopback-only database; deleting a chat removes its events |
-| A notification that was read aloud becomes part of the chat if asked for in chat | Low | Delete the chat to remove it |
-| Notification text could try to give the model instructions | Medium | Online tools are off for that reply; the text is marked as quoted material |
-| Another person with a voice like the owner's can talk to V.O.I.D. | Low | The voice profile is not a login; writing outside the workspace, paying and deleting are not possible by voice |
-| UFO confirmation depends on the model labelling actions | High | UFO disabled; only in an isolated account/VM with whole-task approval |
-| Web reader DNS re-resolution (TOCTOU) | Medium | The page reader and downloads connect to the address checked for that hop, with the original host kept for TLS |
-| Whole-screen screenshot captures whatever is visible | Medium | `take_screenshot` stays in the workspace. `screen_see` sends the picture to the local vision model for that turn only; frames are deleted when the turn ends |
-| Owner-chat `run_python` / `run_shell` run with the user's rights | High | Only for work in an app or on the PC that the owner asked for, and only in the owner's chat; specialists refused; secrets stripped from the child environment; timeout and output cap. A crafted screen or page can still steer the model during such work |
-| Packages that OpenClaw brings along | Medium | OpenClaw stays pinned, but the packages below it with known faults are replaced by fixed versions (`overrides` in `runtime/openclaw/package.json`), and its own copy of npm, which is only there to install plugins, is left out. OpenClaw is not used unless `VOID_RUNTIME=openclaw`. When the pin changes, run `npm audit` in `runtime/openclaw` and `spikes/openclaw-runtime` too: the check in the main folder does not look there |
-| The picture engine is a program by others | Medium | Pinned version and checksum. It runs with the owner's rights, so a new version is looked at before the pin is changed |
-| Some models are not under an open-source licence | Legal | V.O.I.D. ships none. Each owner fetches them from their source, and Settings shows each licence and its conditions: Krea 2 (business use only below 1 million US dollars of yearly revenue) and MiniMax H3 (not for use in the EU, the UK, South Korea and the USA, so not offered there). New owners are offered a picture model that is free for every use |
-| Local models mis-select tools | Medium | VOID creates workers deterministically; model spawn denied; toolbox allowlists |
-| AIRI default avatars and Live2D/Spine runtimes are not MIT | Legal | Do not ship; original procedural core only |
-| Deleting a chat removes VOID DB events, but an OpenClaw session file under `%LOCALAPPDATA%\VOID\openclaw\state` may remain | Medium (privacy, local only) | Documented; remove when session lifecycle is tightened |
-| Spike state (`spikes/.openclaw-state`) contains session transcripts of synthetic prompts | Low | Git-ignored; deletable |
-
-## Report a problem
-
-**A weak spot:** report it in private, with [Report a vulnerability](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/security/advisories/new). Only the owner of the repository sees it.
-
-**Anything else:** open an [issue](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/issues). Say what you did, what happened and what you expected.
-
-Leave out personal data: the logs in `%LOCALAPPDATA%\VOID\logs` can contain names of apps and files.
-
-Findings and fixes are recorded in [`PROGRESS.md`](PROGRESS.md).
+When the pinned version of OpenClaw changes, run `npm audit` in `runtime/openclaw` too: the check in the main folder does not look there.

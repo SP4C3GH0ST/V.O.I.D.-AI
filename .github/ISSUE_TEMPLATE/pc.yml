@@ -1,0 +1,24 @@
+name: How it runs on my PC
+description: V.O.I.D. was tested on one PC. Tell how it does on yours.
+body:
+  - type: input
+    id: pc
+    attributes:
+      label: Your PC
+      description: Windows version, graphics card with its memory, the PC's memory, and whether the models are on an SSD.
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Language models
+      placeholder: Gemma 4 E4B, Qwen3 8B
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How does it do?
+      description: Did the installation go through? How long does a short answer take? What works, and what does not?
+    validations:
+      required: true

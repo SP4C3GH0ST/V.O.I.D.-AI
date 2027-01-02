@@ -1,6 +1,19 @@
 # Progress log
 
-**Current state:** version 0.8.34. Phases 0 to 7 pushed; hardening of 25, 28, 29, 30 and 31 Dec 2026 on top, the public release (H33) on 1 and 2 Jan 2027, and updates from the window (H34). Phase 8 is being built. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+**Current state:** version 0.8.35, the first release. Phases 0 to 7 and the updates H1 to H35 are pushed. Phase 8 is being built. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+
+Older entries name files that are no longer here: the plan of the beginning (`VOID_BUILD_SPEC.md`), the experiments in `spikes/`, and the evidence in `docs/acceptance/`. They are in the history, [as of 2 January 2027](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/tree/2bc58a834ebe84e44b9e5a923c603ac8c7475241).
+
+## H35 First release, version 0.8.35 (2 Jan 2027, Phases 4, 5 and 8)
+
+- **Releases are signed.** V.O.I.D. takes a new version only when it carries the signature of its owner, over its number, its content and the commit it was built from. Before, whoever could publish on the account of this project could have sent a harmful version to everybody. The secret key is not on GitHub.
+- **Commands from the chat may do less.** Refused are now those that would read saved passwords or keys, weaken the protection of Windows, or hide what they do. Something that starts by itself from then on is made only when the owner spoke of it. In a reply that has read a web page or the screen, nothing is sent out unless the owner asked. Nineteen everyday commands that look a little like these were tried, and all of them still run.
+- **The newest models are looked up.** The list of the setup program now goes from needed over recommended to good to have, each with its size and what it is for. Below it stand models that came out since V.O.I.D. was last tried, looked up at that moment in the library of Ollama, when they fit the PC, can use tools and are used by many. The same is in Settings. They are marked as not tried yet and never ticked: nobody knows how well they do in V.O.I.D. until Optimise has measured them. The look takes 5 to 9 seconds, and without the internet the list of this version stays.
+- **A fresh start for everybody:** a new test makes a database the way the setup does and finds no row in it, and no name, habit or choice. Every line ever pushed was compared with the real chats, memories and settings of the PC it is made on. There were no keys, no memories and no private messages. A few sentences once spoken to V.O.I.D., such as "take a screenshot", had become examples in the tests; the recognisable ones are replaced.
+- **Unused files are gone:** the experiments of the first phase, helper scripts that nothing calls any more, and the papers about how V.O.I.D. was built. Before each was taken out, the whole repository was searched for uses of it. The script that draws the icons has a name that says so: `scripts/build_icons.py`.
+- **The documents are renewed.** The security page is in the main folder, so that its links and pictures work in the Security tab of GitHub too. The README leads to the download first and shows the pages of the setup program. Every link in every document was followed.
+- **The checks on GitHub** use building blocks that are fixed to exact commits. They also build the setup program with the Node.js that V.O.I.D. needs.
+- **Checked:** 1,343 unit tests, 93 with the real database, 87 of the interface and 59 in the real window passed. Eleven more, which need the real models or a microphone, were not run again for this version. Persona and brain are unchanged.
 
 ## H34 Updates, version 0.8.34 (2 Jan 2027, Phase 8)
 
@@ -16,7 +29,7 @@
 ## H33 Public release (1 and 2 Jan 2027, Phases 3, 7 and 8)
 
 - **A film of the program at work**, recorded in the real window with the real models: [`docs/video`](video/). Waiting times in it are shortened, and each one says by how much.
-- **Three weak spots closed.** A personal script could reach Python's own file functions by a detour; it now runs alone, without V.O.I.D.'s secrets and with a time limit. Text from a web page can no longer get a script started or kept that the owner did not ask for. And a website whose name only looks like a known one no longer passes for it. Details: [`SECURITY.md`](SECURITY.md#h33--public-release-1-january-2027).
+- **Three weak spots closed.** A personal script could reach Python's own file functions by a detour; it now runs alone, without V.O.I.D.'s secrets and with a time limit. Text from a web page can no longer get a script started or kept that the owner did not ask for. And a website whose name only looks like a known one no longer passes for it. Details: [`SAFEGUARDS.md`](SAFEGUARDS.md#h33--public-release-1-january-2027).
 - Personal scripts can do more than before: lists, loops, functions and the modules they were always meant to have.
 - **On a PC without a graphics card** replies start in "Quick" until the owner chooses, because thinking first takes minutes there. Tried with such a PC simulated on this one: no card, 16 GB, one model of 3.3 GB, and the fast processor of this PC. Short answers took 47 and 63 seconds in Quick. In Balanced they took 1¾ and 3¾ minutes, the longer one with about 1½ minutes for loading the model. All of them were right, and the model used its tools.
 - **Long work is no longer cut off while it moves on.** A reply ended after 20 minutes in total, and a step of a task after 8 to 40. On a slow drive a video of five seconds takes longer than that, and on a PC without a graphics card a long report can. The limit now counts from the last step that was reached, and the message says so.
@@ -264,7 +277,7 @@ the speaker down or using headphones helps.
 
 - The README is a guide now: what V.O.I.D. does, what it needs, installing it, first steps, each part with a picture,
   models, privacy, updating, removing and what to do when something fails.
-- [`SECURITY.md`](SECURITY.md) begins with what the owner decides and what leaves the PC. The safeguards of H6 to H18
+- [`SECURITY.md`](../SECURITY.md) begins with what the owner decides and what leaves the PC. The safeguards of H6 to H18
   and H32 are added, and the checks made before a push.
 - The pictures in `docs/images` were taken with the real models in a test profile, with made-up data.
 - Seen while taking them: a length written as a word ("five slides") is not noticed, and the presentation had 16. A
@@ -431,7 +444,7 @@ still reports lint findings, so CI is red. Database and live tests were not run 
 
 ## Hardening: PC hands, general work tools, desktop, security (28 Dec 2026)
 
-**Status:** implemented and pushed. Not a numbered phase. Evidence: [`acceptance/hardening-2026-12-28.md`](acceptance/hardening-2026-12-28.md).
+**Status:** implemented and pushed. Not a numbered phase. Evidence: [`acceptance/hardening-2026-12-28.md`](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/hardening-2026-12-28.md).
 
 ### H1 Voice (Phase 3)
 
@@ -458,7 +471,7 @@ still reports lint findings, so CI is red. Database and live tests were not run 
 
 ## Hardening: voice, browser control, research, desktop identity (25 Dec 2026)
 
-**Status:** implemented and pushed. Extends Phase 3 (voice/PC), Phase 4–6 chat control plane, and Phase 7 honesty — not a new numbered phase. Evidence notes: [`acceptance/hardening-2026-12-25.md`](acceptance/hardening-2026-12-25.md).
+**Status:** implemented and pushed. Extends Phase 3 (voice/PC), Phase 4–6 chat control plane, and Phase 7 honesty — not a new numbered phase. Evidence notes: [`acceptance/hardening-2026-12-25.md`](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/hardening-2026-12-25.md).
 
 ### Voice (owner only; no self-hearing)
 
@@ -490,7 +503,7 @@ still reports lint findings, so CI is red. Database and live tests were not run 
 
 ## Phase 7: tool factory, sandbox, skills, evaluator (25 Dec 2026)
 
-**Status:** implemented and gated; owner review pending. Evidence: [`acceptance/phase7.md`](acceptance/phase7.md).
+**Status:** implemented and gated; owner review pending. Evidence: [`acceptance/phase7.md`](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase7.md).
 
 - **Factory (`void/tools/factory.py`):** validated proposals only (`csv.summarize` template in Phase 7). Rejects secrets, path escapes, network capabilities, unknown templates. Missing-capability stub when the toolbox is asked for an unavailable tool (never auto-executes).
 - **Docker sandbox (`void/tools/sandbox.py`):** `--network=none`, memory/CPU/time limits, non-root, static scan, disposable `%LOCALAPPDATA%\VOID\sandbox\<run_id>\`. Fail closed if Docker is down. Adversarial probes block host path, credential env, outbound network.
@@ -510,7 +523,7 @@ still reports lint findings, so CI is red. Database and live tests were not run 
 - **Low power:** `qwen3:8b` answers while a game or editor needs the GPU. The Qwen models had not been removed.
 - **Notifications:** only the app is named until the owner says yes.
 - **Running programs:** V.O.I.D. can list them and say what uses the GPU.
-- **Phase 6 faults fixed:** see [`acceptance/phase6.md`](acceptance/phase6.md).
+- **Phase 6 faults fixed:** see [`acceptance/phase6.md`](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase6.md).
 - **Documentation:** README, roadmap with every acceptance test, security up to Phase 6 and beyond, API, operations, architecture, ADR-002. The Phase 5 and 6 evidence pages had wrong test numbers, now corrected or marked.
 - **Gate:** ruff, mypy, pytest 216 passed / 1 skipped, build, TypeScript, vitest 40, UI harness 26 passed. Live, with a much more distorted echo than before: tasks and web 3/3; talking over a reply with a voice profile; a spoken request; a story told aloud for about six minutes without V.O.I.D. answering itself. The live tests ran before the Phase 6 fixes, which do not touch voice or chat.
 - **Low-power switch on the real GPU:** 10.4 GB in use before, 0.9 GB after; the small model answered; the main model came back.
@@ -538,7 +551,7 @@ The full gate had not completed when Phase 6 was committed: only its own UI test
 
 ## Phase 6: process factory and durable background projects (24 Dec 2026)
 
-**Status:** implemented and verified; owner review pending. Evidence: [`acceptance/phase6.md`](acceptance/phase6.md).
+**Status:** implemented and verified; owner review pending. Evidence: [`acceptance/phase6.md`](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase6.md).
 
 - **Validated DAG plans (`void/projects/dag.py`):** project plans are validated acyclic graphs (`agent`, `approval`, `artifact`, `notify` nodes). Cycles, self-loops, unknown edges, excessive retries, and secret-bearing prompts are rejected before storage. Includes `demo_report_plan(topic)` (Research -> Review -> Owner Approval -> Workspace Artifact -> Notify) and DST-safe weekly schedule math (`next_weekly_run`).
 - **Durable persistence (migration `e6c2d9f5b318`):** `project_plans`, `project_runs` (with PostgreSQL worker leases `lease_owner`/`lease_expires_at`), `project_checkpoints` (per-node durable state), `effect_ledger` (unique idempotency keys), and `project_schedules`.
@@ -548,20 +561,20 @@ The full gate had not completed when Phase 6 was committed: only its own UI test
 
 ## Phase 5: dynamic agent factory (24 Dec 2026)
 
-**Status:** implemented and gated; owner review pending. Evidence: [`acceptance/phase5.md`](acceptance/phase5.md).
+**Status:** implemented and gated; owner review pending. Evidence: [`acceptance/phase5.md`](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase5.md).
 
 - **Factory (`void/agents/factory.py`):** proposals are plain validated data. Unknown tools, wildcard memory scopes, unbounded budgets, fanout over 3, timeouts over 600 s, steps over 12, and secret-bearing instructions are rejected before storage. `propose_trio(topic)` designs a read-only Researcher, a Writer, and a Reviewer as drafts; researchers and reviewers can only read public sources.
 - **Persistence (migration `d5b1c8e4a207`):** versioned `agent_definitions` and bounded `agent_runs`. Definitions are immutable once created; the owner moves them draft -> active/paused/retired, and changes are new versions.
-- **Execution (`services/api/agent_service.py`):** VOID starts runs itself (ADR-001) — the model cannot self-provision. Each run gets only its definition's tool allowlist, memory scopes (injected as labelled quoted data, capped), step cap and timeout, routed through the Phase 4 model router so `local_only` refuses cloud models with no fallback. Child runs inherit only the intersection of parent and child permissions, depth at most 2, fanout at most the parent's `max_children`. Runs are single-attempt, cancellable, audited, and failed honestly if the API restarts mid-run. Stop-all now cancels agent runs too.
+- **Execution (`services/api/agent_service.py`):** VOID starts runs itself — the model cannot self-provision. Each run gets only its definition's tool allowlist, memory scopes (injected as labelled quoted data, capped), step cap and timeout, routed through the Phase 4 model router so `local_only` refuses cloud models with no fallback. Child runs inherit only the intersection of parent and child permissions, depth at most 2, fanout at most the parent's `max_children`. Runs are single-attempt, cancellable, audited, and failed honestly if the API restarts mid-run. Stop-all now cancels agent runs too.
 - **Runtime restrictions:** `stream()` accepts `allowed_tools`, `extra_instruction` and `max_steps`; the toolbox enforces the allowlist even if the model asks for a disallowed tool. The OpenClaw runtime refuses restricted runs (fail closed).
 - **Desktop Agents screen:** factory form (tools, scopes, lifecycle, limits), one-click trio creation, Activate/Pause/Retire, a run panel for active specialists, and an agent-runs table with status, depth, usage, errors and expandable output. It refreshes live on `agent.*` events. The active chat-runs list stays at the bottom.
 - **Gate `scripts\test.ps1 -Ui`:** all green — ruff, mypy strict (74 files), pytest 173 passed / 1 skipped, UI harness 24 passed / 9 skipped (including the new Agents flow and axe checks), TypeScript clean, vitest 40. Live assistant tests 3/3 against real Ollama. Live voice NOT RUN this phase (voice code unchanged).
 
-Honest limits: child runs are started from the API/UI linked to a parent run, not spawned by the model mid-run (ADR-001); agent runs do not orbit the brain (`events.run_id` belongs to chat runs) — they show live on the Agents screen instead; citation quality of the researcher with a real model was not measured this phase, only the mechanism and the labelled fixture output.
+Honest limits: child runs are started from the API/UI linked to a parent run, not spawned by the model mid-run; agent runs do not orbit the brain (`events.run_id` belongs to chat runs) — they show live on the Agents screen instead; citation quality of the researcher with a real model was not measured this phase, only the mechanism and the labelled fixture output.
 
 ## Phase 4: memory and model routing (24 Dec 2026)
 
-**Status:** implemented and gated at commit `d007362`; recorded here retrospectively. Evidence: [`acceptance/phase4.md`](acceptance/phase4.md).
+**Status:** implemented and gated at commit `d007362`; recorded here retrospectively. Evidence: [`acceptance/phase4.md`](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase4.md).
 
 - **Memory:** canonical PostgreSQL + pgvector store (`memories`, `memory_grants`) with scopes, sharing grants, edit and forget; secret-looking content is rejected; embeddings are local and deterministic. The Memory screen manages it.
 - **Model router:** privacy-aware routing with VRAM and cost constraints; in `local_only` cloud models are blocked with no fallback. Catalog at `GET /v1/models`.
@@ -597,7 +610,7 @@ Not done: interrupting by voice (needs echo cancellation), lip movement with the
 
 ## Phase 3: voice, vision and safe PC control (24 Dec 2026)
 
-**Status:** implemented; gate evidence ready 24 Dec 2026, owner approved 24 Dec 2026; committed and pushed. Evidence: [`acceptance/phase3.md`](acceptance/phase3.md).
+**Status:** implemented; gate evidence ready 24 Dec 2026, owner approved 24 Dec 2026; committed and pushed. Evidence: [`acceptance/phase3.md`](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase3.md).
 
 ### Done
 
@@ -611,16 +624,16 @@ Not done: interrupting by voice (needs echo cancellation), lip movement with the
 
 ### Carried forward / known limits
 
-- UFO remains disabled (labelled in capabilities): the separate standard test account could not be created by the agent because the owner account is not an administrator. Owner-run script ready: `scripts\setup-test-account.ps1` (elevated; prompts for the password; stores nothing). Owner decides at the gate: run it now or later.
+- UFO remains disabled (labelled in capabilities): the separate standard test account could not be created by the agent because the owner account is not an administrator. It was never needed: V.O.I.D. got its own steps for working in apps (H3, H16, H24), and the script for that account is gone since H35.
 - Playwright-in-separate-profile browsing deferred: no browser binaries are installed. `web.read_public_page` covers public-page reading inside the SSRF guard.
 - Editing or deleting existing user files is deliberately not a tool; the registry only writes inside the VOID workspace.
-- DNS re-resolution TOCTOU residual on the web reader: recorded in `SECURITY.md`.
+- A website could change its address between the check and the visit. Closed with H7.
 
 ### Next: Phase 4, memory and model routing (after owner approval of Phase 3)
 
 ## Phase 2: 3D identity and primary screens (24 Dec 2026)
 
-**Status:** gate passed 24 Dec 2026; owner reviewed the brain tile and approved moving to Phase 3. Evidence: [`acceptance/phase2.md`](acceptance/phase2.md).
+**Status:** gate passed 24 Dec 2026; owner reviewed the brain tile and approved moving to Phase 3. Evidence: [`acceptance/phase2.md`](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase2.md).
 
 ### Done
 
@@ -639,13 +652,12 @@ Not done: interrupting by voice (needs echo cancellation), lip movement with the
 - Approval, listening and speaking core states: done in Phase 3. Worker-team satellites: Phase 5.
 - Harness-created test conversations in the owner's database can be deleted from the chat list.
 - Deleting a chat leaves OpenClaw's local session file: Phase 4.
-- Standard local test account for UFO evaluation: `scripts\setup-test-account.ps1` ready for the owner to run elevated (Phase 3 gate decision).
 
 ### Next: Phase 3, voice, vision and safe PC control
 
 ## Phase 1: runnable foundation (24 Dec 2026)
 
-**Status:** gate passed 24 Dec 2026; owner approved moving to Phase 2. Evidence: [`acceptance/phase1.md`](acceptance/phase1.md).
+**Status:** gate passed 24 Dec 2026; owner approved moving to Phase 2. Evidence: [`acceptance/phase1.md`](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase1.md).
 
 ### Done
 
@@ -678,16 +690,16 @@ Original Three.js / React Three Fiber neural core driven by the real event strea
 - Renamed the project from NEXUS to **V.O.I.D.** (Virtual Orchestration Intelligence Daemon); spec saved as `VOID_BUILD_SPEC.md`.
 - Installed prerequisites with owner approval (Git, uv, Ollama, Node 26.15.1, Docker Desktop, WSL).
 - Cloned and pinned five upstreams (`upstreams.lock.json`); OpenClaw pinned to release `v2026.12.17`.
-- Audited licenses, install paths, APIs and security models ([`UPSTREAM_AUDIT.md`](UPSTREAM_AUDIT.md)).
-- Ran the compatibility spike ([`acceptance/phase0-spike.md`](acceptance/phase0-spike.md)):
+- Audited licenses, install paths, APIs and security models ([`UPSTREAM_AUDIT.md`](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/UPSTREAM_AUDIT.md)).
+- Ran the compatibility spike ([`acceptance/phase0-spike.md`](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase0-spike.md)):
   - OpenClaw + Ollama chat, streaming, sessions, cancellation, auth and tool denial: **pass**.
   - Ollama tool calling on qwen3:8b and qwen3:14b with VRAM measurements: **pass**.
   - 3D render benchmark during inference, including 30 fps mode: **pass (preliminary, browser)**.
   - Model-driven subagent spawn: **fail** with local models → VOID will create worker runs itself.
   - UFO desktop test: **blocked** (no isolated account/VM).
   - Hermes / Agent Zero benchmark: **not run** (not needed).
-- Wrote [ADR-001](adr/ADR-001-runtime.md) and the architecture, requirements, roadmap, security, API and operations docs.
-- `scripts/phase0-smoke.ps1` reproduces the core spike in about one minute.
+- Wrote [ADR-001](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/adr/ADR-001-runtime.md) and the architecture, requirements, roadmap, security, API and operations docs.
+- `scripts/phase0-smoke.ps1` reproduced the core spike in about one minute.
 
 ### Open items before Phase 1
 

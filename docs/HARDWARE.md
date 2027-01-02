@@ -49,4 +49,4 @@ The setup program and Settings → Models suggest the same. Only the first model
 | 12 to 16 GB | Gemma 4 12B (8 GB) | gpt-oss 20B (13.8 GB) | also MiniMax H3 for videos |
 | 20 GB and more | Gemma 4 26B (16 GB) | gpt-oss 20B (13.8 GB) | the same |
 
-Any other open model that Ollama runs can be added in Settings → Models.
+Both also look up what came out since this version and fits the PC, and list it separately: [Newer models](OPERATIONS.md#newer-models). Any other open model that Ollama runs can be added in Settings → Models.

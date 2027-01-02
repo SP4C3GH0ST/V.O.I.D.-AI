@@ -15,7 +15,7 @@ Every route except `/healthz` needs `Authorization: Bearer <per-launch token>` a
 | `GET /v1/conversations?limit=&q=` | List the owner's conversations, pinned first, then most recently used | `limit` 1–200; `q` searches titles, owner messages and finished replies (case-insensitive, wildcards literal) |
 | `GET /v1/conversations/{id}` | One conversation | 404 if not the owner's |
 | `PATCH /v1/conversations/{id}` | Change `{"title"?, "pinned"?}` | Title 1–120 characters; audited without the title text |
-| `DELETE /v1/conversations/{id}` | Delete a conversation with its runs and events | 204; 409 while a run is active; audited. OpenClaw's own session file is not removed (see SECURITY) |
+| `DELETE /v1/conversations/{id}` | Delete a conversation with its runs and events | 204; 409 while a run is active; audited. With the optional OpenClaw runtime, its own session file is not removed |
 | `GET /v1/conversations/{id}/history?limit=` | Newest events in order, without the deltas of succeeded runs | `limit` 1–5000 |
 | `POST /v1/conversations/{id}/messages` | Submit `{"text", "model"?, "reasoning"?}`; starts a run | 202 with the run and the conversation (titled from its first message); `reasoning` defaults to true and is forced on for a repeated message; 409 if a run is active in the conversation; 429 at 2 concurrent runs; 422 for a non-local model (audited) or text over 16,000 characters; 413 for bodies over 64,000 bytes |
 | `GET /v1/runs/{id}` | Run status | `queued`, `running`, `succeeded`, `failed`, `cancelled` |

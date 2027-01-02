@@ -1,0 +1,48 @@
+name: Something does not work
+description: V.O.I.D. does not install, does not start, or does something wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Everybody can read this. Leave out names, addresses, keys and private files.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead? A picture helps.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "In V.O.I.D.: Settings, Updates."
+      placeholder: 0.8.35
+    validations:
+      required: true
+  - type: dropdown
+    id: way
+    attributes:
+      label: How did you install it?
+      options: [With the setup program, With the ZIP file, With Git]
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: Your PC
+      description: Windows version, graphics card with its memory, and the PC's memory.
+      placeholder: Windows 11, RTX 4060 with 8 GB, 16 GB
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Language model
+      description: The line under the answer names it.
+  - type: textarea
+    id: log
+    attributes:
+      label: What scripts\doctor.ps1 says, or the end of the log
+      description: "Logs are in %LOCALAPPDATA%\\VOID\\logs. Look through them before you paste them here."
+      render: text

@@ -1,25 +1,26 @@
 # Roadmap
 
-Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each ends at a gate that needs evidence in [`acceptance/`](acceptance/) and the owner's approval.
+What each phase adds, what it has to prove, and what was shown so far. A phase ends at a gate: its tests have passed, and the owner has looked at it. The evidence was written down when the gate was tested; the links lead to it in the history of this repository.
 
-**Phases 0 to 7 are pushed; hardening through 2 Jan 2027 is pushed; Phase 8 is being built.** "Pushed" means the code is on `main`; test results for each push are in [`PROGRESS.md`](PROGRESS.md). It does not by itself mean that the gate passed.
+**Phases 0 to 7 and the updates H1 to H35 are on `main`. Phase 8 is being built.** "Pushed" means the code is on `main`; test results for each push are in [`PROGRESS.md`](PROGRESS.md). It does not by itself mean that the gate passed.
 
 | Phase | Scope | Gate tests | Commit | Status |
 |---|---|---|---|---|
-| 0 | Upstream audit, compatibility spike, ADRs | Smoke demo | `bd1ad54` | **Gate passed** 2026-12-23. [Evidence](acceptance/phase0-spike.md) |
-| 1 | FastAPI, Postgres, Electron, runtime adapter, policy broker | T01, T05, T12, T25 | `190d23f` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase1.md) |
-| 2 | 3D brain, main screens, orb | T02, T22 preliminary | `07b7cc5` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase2.md) |
-| 3 | Voice, Windows bridge, web, approvals | T03–T05, T11, T14, T17 | `57a9979`, `a0e91bb` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase3.md). Extended since: conversations, face, research, voice recognition of the owner, low power, notifications |
-| 4 | Memory (pgvector) and model routing | T12–T14, T18, T24 basic | `d007362` | **Built, review open.** T18 and T24 partial. [Evidence](acceptance/phase4.md) |
-| 5 | Agent factory | T06, T07, T11, T18 | `73ff1e3` | **Built, review open.** T07 and T18 partial. [Evidence](acceptance/phase5.md) |
-| 6 | Durable projects, scheduler, effect ledger | T08–T10, T19, T21, T24 | `eed5fd5` and later fixes | **Built, gate not fully passed.** T08, T10, T21 and T24 partial; T19 not run. [Evidence](acceptance/phase6.md) |
-| 7 | Tool factory, sandbox, learned skills, evaluator | T11, T15–T18 | | **Built, review open.** [Evidence](acceptance/phase7.md) |
-| — | Post-7 hardening (voice, browser URLs, research, icons) | Unit suites + notes | 25 Dec 2026 | **Pushed.** [Notes](acceptance/hardening-2026-12-25.md) |
-| — | Post-7 hardening H1–H5 (voice stop, desktop, PC hands, general work, security) | Unit suites + notes | 28 Dec 2026 | **Pushed.** [Notes](acceptance/hardening-2026-12-28.md) |
+| 0 | Looking at programs of others, compatibility tests, first decisions | Smoke demo | `bd1ad54` | **Gate passed** 2026-12-23. [Evidence](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase0-spike.md) |
+| 1 | FastAPI, Postgres, Electron, runtime adapter, policy broker | T01, T05, T12, T25 | `190d23f` | **Gate passed** 2026-12-24. [Evidence](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase1.md) |
+| 2 | 3D brain, main screens, orb | T02, T22 preliminary | `07b7cc5` | **Gate passed** 2026-12-24. [Evidence](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase2.md) |
+| 3 | Voice, Windows bridge, web, approvals | T03–T05, T11, T14, T17 | `57a9979`, `a0e91bb` | **Gate passed** 2026-12-24. [Evidence](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase3.md). Extended since: conversations, face, research, voice recognition of the owner, low power, notifications |
+| 4 | Memory (pgvector) and model routing | T12–T14, T18, T24 basic | `d007362` | **Built, review open.** T18 and T24 partial. [Evidence](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase4.md) |
+| 5 | Agent factory | T06, T07, T11, T18 | `73ff1e3` | **Built, review open.** T07 and T18 partial. [Evidence](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase5.md) |
+| 6 | Durable projects, scheduler, effect ledger | T08–T10, T19, T21, T24 | `eed5fd5` and later fixes | **Built, gate not fully passed.** T08, T10, T21 and T24 partial; T19 not run. [Evidence](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase6.md) |
+| 7 | Tool factory, sandbox, learned skills, evaluator | T11, T15–T18 | | **Built, review open.** [Evidence](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/phase7.md) |
+| — | Post-7 hardening (voice, browser URLs, research, icons) | Unit suites + notes | 25 Dec 2026 | **Pushed.** [Notes](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/hardening-2026-12-25.md) |
+| — | Post-7 hardening H1–H5 (voice stop, desktop, PC hands, general work, security) | Unit suites + notes | 28 Dec 2026 | **Pushed.** [Notes](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/blob/2bc58a834ebe84e44b9e5a923c603ac8c7475241/docs/acceptance/hardening-2026-12-28.md) |
 | — | Post-7 hardening H8–H13 (personal split, projects, desktop, code checks) | Unit, database and desktop suites | 29 Dec 2026 | **Pushed.** [Notes](PROGRESS.md) |
 | — | Post-7 hardening H14–H32 (conversation, tasks, PC control, install, voices, documents, Code, learning, any open model, pictures and videos, one list of models, quick answers first, fixed packages below OpenClaw) | Unit, database, desktop and live suites | 30 and 31 Dec 2026 | **Pushed.** [Notes](PROGRESS.md) |
 | — | H33 Public release: review, three weak spots closed, licences of others and its own, film of the program, faster videos from a slow drive, thumbnails from the owner's photos, its own icon, a Windows setup program, the smallest PC measured | Unit, database, desktop | 1 and 2 Jan 2027 | **Pushed.** [Notes](PROGRESS.md) |
 | 8 | H34 Updates from the window: now, on closing, or later, with the way back | Unit, interface, desktop, trial of the setup program | 2 Jan 2027 | **Pushed.** [Notes](PROGRESS.md) |
+| 8 | H35 First release, 0.8.35: signed versions, newest models looked up, more commands refused, documents renewed | Unit, database, interface, desktop, trial of the setup program | 2 Jan 2027 | **Pushed.** [Notes](PROGRESS.md) |
 | 8 | Phone access, installer, hardening | T20, T22–T25 | | **Being built.** A first installer came with H18, a Windows setup program with H33, updates with H34; phone access is not started |
 | 9 | Polished avatar (optional) | | | Not started as a phase; an early talking face came with Phase 3 |
 
@@ -62,17 +63,4 @@ Passed: an automated test or recorded check covers the whole requirement. Partia
 3. Steps that run in parallel and join (T08), and a way to resolve an uncertain effect (T10).
 4. The owner's review of Phases 4, 5 and 6.
 
-The spec names LangGraph for Phase 6; V.O.I.D. uses its own small executor instead ([ADR-002](adr/ADR-002-own-loop-and-executor.md)).
-
-## Phase 1 entry conditions
-
-- Reboot completed so WSL2 and Docker Desktop are usable (Postgres runs in Docker on loopback).
-- ADR-001 approved (done).
-- Standard local Windows test account: setup script ready (`scripts\setup-test-account.ps1`, owner-run elevated because the dev account is not an administrator). UFO stays disabled until the account exists.
-
-## Phase 1 adapter notes carried from the spike
-
-- Readiness: poll `session_status` via `/tools/invoke` for 200; `/v1/models` answers before the runtime is ready.
-- Treat HTTP disconnect as "cancel requested"; confirm from session status.
-- Add `plugins.allow` to load only the Ollama provider plugin.
-- Budget ~3,750 prompt tokens of OpenClaw overhead per turn.
+The first plan named LangGraph for Phase 6. V.O.I.D. uses a small executor of its own instead; [`ARCHITECTURE.md`](ARCHITECTURE.md#why-it-runs-models-and-tasks-itself) says why.
