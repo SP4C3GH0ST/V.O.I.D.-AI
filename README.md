@@ -4,9 +4,9 @@
 
 The language models, speech recognition, voice, pictures and videos all run on your PC. Only web searches, the pages it reads and the downloads you ask for use the internet.
 
-[![V.O.I.D. at work: a question, a document, a spoken conversation, a picture, a video and a change to a program](docs/video/preview.webp)](docs/video/void-at-work.mp4)
+[![V.O.I.D. at work: a question, a document, a spoken conversation, a picture, a video and a change to a program](docs/video/preview.webp)](docs/video/void-at-work.mp4?raw=true)
 
-**[▶ Watch the whole film](docs/video/void-at-work.mp4)** (4 minutes 51 seconds, with sound). It was recorded in the real program with the real models. Waiting times are shortened, and each one says by how much. [What is in it](docs/video/README.md)
+**[▶ Get the whole film](docs/video/void-at-work.mp4?raw=true)** (4 minutes 51 seconds, with sound, 22 MB). GitHub has no player for it, so your browser downloads it first. It was recorded in the real program with the real models. Waiting times are shortened, and each one says by how much. [What is in it](docs/video/README.md)
 
 - [What it does](#what-it-does)
 - [What you need](#what-you-need)

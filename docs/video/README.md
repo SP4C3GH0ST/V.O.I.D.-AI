@@ -1,6 +1,6 @@
 # V.O.I.D. at work
 
-**[▶ void-at-work.mp4](void-at-work.mp4)**: 4 minutes 51 seconds, 1920 × 1080, with sound and captions. If your browser does not play it on this page, press the download button there and open the file.
+**[▶ void-at-work.mp4](void-at-work.mp4?raw=true)**: 4 minutes 51 seconds, 1920 × 1080, with sound and captions, 22 MB. GitHub has no player for it: the link downloads the file, and any video player opens it.
 
 | At | What you see |
 |---|---|
