@@ -281,7 +281,8 @@ Not a numbered build-spec phase. Security controls added on top of Phases 3 and 
 | Adding a model by its path | Only the owner, from Settings. Whole paths on the PC's own drives; places in the network are refused before anything is opened, so no sign-in leaves the PC. Lengths in a file are checked before they are believed. Showing a file in Explorer works only for models in the list | `tests/test_model_library.py`, `test_a_model_on_this_pc_is_looked_at_and_added` |
 | Trying models out | Answers are judged by rules, and nothing a model writes is run as a program: a query goes to an empty database in memory that can only read, and a page opens in the hidden, locked browser. Results stay in the owner's personal folder | `test_a_query_of_a_model_can_only_read` |
 | Videos | Same engine, same checks, same rules as pictures. Each file says that AI made it, and with which model. Only V.O.I.D.'s own pictures can be made to move | `tests/test_pictures.py` |
-| What is not painted or filmed | Sexual pictures, minors in any such context, and lifelike pictures of real people. The chat model judges, and a word list counts without it. The Picture and Video buttons go the same way | `test_what_is_not_painted`, `test_what_is_refused_never_reaches_the_engine` |
+| What is not painted or filmed | Sexual pictures, and minors in any such context. People who really exist are painted or animated, not shown as in a photo. The chat model judges, and a word list counts without it. The Picture and Video buttons go the same way | `test_what_is_not_painted`, `test_what_is_refused_never_reaches_the_engine`, `test_someone_real_is_drawn_and_not_refused` |
+| Thumbnails from photos | Only photos the owner attached, read from the workspace, up to 100 million pixels, and nothing but picture formats. The model that cuts people out has a pinned address, size and SHA-256, is fetched after a yes and runs inside V.O.I.D. on the processor. People are not repainted or changed. The same two refusals count for the words | `tests/test_thumbnail.py` |
 | Picture and Video buttons | The window sends a fixed form: kind, model, format, length, quality. Unknown fields, lengths and formats are refused | `test_what_is_set_beside_the_message_box_counts`, `void/pictures/wish.py` |
 | Packages below OpenClaw | Packages with known faults are replaced by fixed versions, and its own copy of npm is left out | `runtime/openclaw/package.json`, `npm audit` |
 
@@ -289,12 +290,13 @@ Not a numbered build-spec phase. Security controls added on top of Phases 3 and 
 
 ## H33 — Public release (1 January 2027)
 
-Before this repository was made ready for everyone, the program was read through once more for weak spots. Two were found and closed:
+Before this repository was made ready for everyone, the program was read through once more for weak spots. On the first day in public GitHub's code scanning looked at it too. Three were found and closed:
 
 | Weak spot | Now | Verified by |
 |---|---|---|
 | A personal script could reach Python's own file functions by a detour, and one without an end would have stopped V.O.I.D. | The detours are refused, and each script runs alone, without secrets and with a time limit | `tests/test_personal.py` |
 | A web page could have tried to talk the model into writing a script and running it | In a reply that has read web pages, code is started or kept only when the owner's own words ask for code | `test_a_web_page_cannot_get_code_started` |
+| A website whose name only ends like a known one, such as `notyoutube.com`, passed as that site when V.O.I.D. opened a page or chose a browser window | Names are compared as a whole | `test_a_site_is_told_from_one_that_only_looks_like_it` |
 
 Also looked at, without findings: the key on all 126 routes of the API, the checks on paths and links, the window's bridge, Code and its terminal, the downloads, and the installer.
 
@@ -302,14 +304,15 @@ Also looked at, without findings: the key on all 126 routes of the API, the chec
 
 ## Checks before each push
 
-| Check | Result on 31 December 2026 |
+| Check | Result on 2 January 2027 |
 |---|---|
 | `npm audit` in the main folder, `runtime/openclaw` and `spikes/openclaw-runtime` | No known faults |
 | `pip-audit` over the locked Python packages | One: Pillow 13.0.0, CVE-2026-137940. No fixed version is released yet; V.O.I.D. does not use the affected part |
 | Search for personal data in everything that is pushed: names, addresses, accounts, device names, folders, keys | Nothing found |
-| Unit, database, interface and window tests | 1,052, 89, 80 and 55 passed |
+| Unit, database, interface and window tests | 1,134 unit tests, 91 database tests and 81 interface tests passed on 2 January 2027, one was skipped. The 55 window tests passed on 31 December 2026; the parts of the window that changed since were tried on their own |
 | GitHub: Dependabot alerts | One open, the same fault in Pillow. There were 109 before H31 |
-| GitHub: secret scanning and code scanning | Not switched on for this repository. The search for keys above is done by hand instead |
+| GitHub: secret scanning | On since 1 January 2027, nothing found. A push that contains a key is refused |
+| GitHub: code scanning (CodeQL) | On since 1 January 2027. 19 hints at first: 8 belonged to the lookalike names above and are fixed. The other 11 were read one by one and are harmless, each with its reason on GitHub |
 
 To repeat the first two:
 
@@ -345,6 +348,10 @@ uv export --frozen --no-hashes --no-emit-project -o requirements.audit.txt; uvx 
 
 ## Report a problem
 
-Open an issue in this repository. Say what you did, what happened and what you expected. When the details should not be seen by everyone, write only that you found something, and wait for a private contact. Leave out personal data; the logs in `%LOCALAPPDATA%\VOID\logs` can contain names of apps and files.
+**A weak spot:** report it in private, with [Report a vulnerability](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/security/advisories/new). Only the owner of the repository sees it.
+
+**Anything else:** open an [issue](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/issues). Say what you did, what happened and what you expected.
+
+Leave out personal data: the logs in `%LOCALAPPDATA%\VOID\logs` can contain names of apps and files.
 
 Findings and fixes are recorded in [`PROGRESS.md`](PROGRESS.md).

@@ -1,13 +1,23 @@
 # Progress log
 
-**Current state:** Phases 0 to 7 pushed; hardening of 25, 28, 29, 30 and 31 Dec 2026 on top, and the public release (H33) on 1 Jan 2027. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+**Current state:** Phases 0 to 7 pushed; hardening of 25, 28, 29, 30 and 31 Dec 2026 on top, and the public release (H33) on 1 and 2 Jan 2027. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
 
-## H33 Public release (1 Jan 2027, Phase 8)
+## H33 Public release (1 and 2 Jan 2027, Phases 3, 7 and 8)
 
-- **Two weak spots closed.** A personal script could reach Python's own file functions by a detour; it now runs alone, without V.O.I.D.'s secrets and with a time limit. And text from a web page can no longer get a script started or kept that the owner did not ask for. Details: [`SECURITY.md`](SECURITY.md#h33--public-release-1-january-2027).
+- **A film of the program at work**, recorded in the real window with the real models: [`docs/video`](video/). Waiting times in it are shortened, and each one says by how much.
+- **Three weak spots closed.** A personal script could reach Python's own file functions by a detour; it now runs alone, without V.O.I.D.'s secrets and with a time limit. Text from a web page can no longer get a script started or kept that the owner did not ask for. And a website whose name only looks like a known one no longer passes for it. Details: [`SECURITY.md`](SECURITY.md#h33--public-release-1-january-2027).
 - Personal scripts can do more than before: lists, loops, functions and the modules they were always meant to have.
+- **On a PC without a graphics card** replies start in "Quick" until the owner chooses, because thinking first takes minutes there. Tried with such a PC simulated on this one: no card, 16 GB, one model of 3.3 GB, and the fast processor of this PC. Short answers took 47 and 63 seconds in Quick. In Balanced they took 1¾ and 3¾ minutes, the longer one with about 1½ minutes for loading the model. All of them were right, and the model used its tools.
+- **Long work is no longer cut off while it moves on.** A reply ended after 20 minutes in total, and a step of a task after 8 to 40. On a slow drive a video of five seconds takes longer than that, and on a PC without a graphics card a long report can. The limit now counts from the last step that was reached, and the message says so.
+- **Videos from a slow drive are made about twice as fast:** five seconds with sound took 11 minutes instead of 23 from a USB hard drive, with the 16 GB card of this PC. The video model is larger than a 16 GB card, so the engine looks into its file again at every step, and Windows had forgotten the beginning by the time it reached the end. V.O.I.D. now holds on to as much of the file as there is room for.
+- **Fewer refusals for pictures and videos.** A request with a known person in it was refused, sometimes, and film characters fell under that too. Now only sexual content and minors in such a context are refused. Characters of films, comics and games look as real as the owner asks, and people who really exist are painted. "Make a thumbnail" and "a hyper realistic edit of ..." are understood without the Picture button.
+- **Thumbnails from the owner's own photos.** Attach up to six photos and ask for a thumbnail: the people are cut out on the processor in about a second each and set before a bold background with a title, in the formats for videos, Shorts and squares. Nobody's face is covered by a neighbour. "Another title", "make the background red" and one more photo change only that. The photos stay as they are, apart from light and colour. The small model for cutting out (176 MB) is fetched after a yes.
+- The window no longer gets a few pixels taller each time a file opens beside the chat (at 125 % and 150 % display size).
+- The buttons under the message box stay together. On a window about 1,500 pixels wide, the usual size on a laptop, the arrow for sending stood alone on a second line.
+- "Five slides" in words counts like "5 slides". Before, only digits did. The number is a guide for the length, not exact.
 - **Looked through for the public:** every file for keys and personal details, all earlier versions for keys, all packages for known faults, and the places where V.O.I.D. touches the PC, the network and the disk by reading them. Details of the PC it was built on are out of the documents.
 - **Licences of parts made by others** are now in the repository, with a list: [`THIRD_PARTY.md`](THIRD_PARTY.md). The stock picture behind the taskbar icon is no longer included as a file.
+- GitHub now looks for keys, known faults in packages and weak spots in the code by itself, and takes reports of weak spots in private.
 
 ## Hardening: hearing, documents, Code, learning, pictures (30 and 31 Dec 2026)
 

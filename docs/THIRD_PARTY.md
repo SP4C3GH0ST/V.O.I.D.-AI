@@ -26,6 +26,7 @@ The yellow brain in the window (`apps/desktop/assets/icon.png`) was made with an
 | Z-Image Turbo, FLUX.2 klein (pictures) | Apache-2.0 |
 | Krea 2 Turbo (pictures) | Krea 2 Community License: business use only below 1 million US dollars of yearly revenue |
 | MiniMax H3 (videos) | MiniMax community licence: not for use in the EU, the UK, South Korea and the USA |
+| ISNet, packed by IMG.LY (cuts people out of photos for thumbnails) | MIT |
 | OpenClaw (optional) | MIT |
 
 Programs that were studied before the work began, with their exact versions: [`UPSTREAM_AUDIT.md`](UPSTREAM_AUDIT.md).

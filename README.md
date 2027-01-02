@@ -4,7 +4,9 @@
 
 The language models, speech recognition, voice, pictures and videos all run on your PC. Only web searches, the pages it reads and the downloads you ask for use the internet.
 
-![The V.O.I.D. window: chats on the left, a new conversation in the middle, the 3D brain and the state of each part on the right](docs/images/home.png)
+[![V.O.I.D. at work: a question, a document, a spoken conversation, a picture, a video and a change to a program](docs/video/preview.webp)](docs/video/void-at-work.mp4)
+
+**[▶ Watch the whole film](docs/video/void-at-work.mp4)** (4 minutes 51 seconds, with sound). It was recorded in the real program with the real models. Waiting times are shortened, and each one says by how much. [What is in it](docs/video/README.md)
 
 - [What it does](#what-it-does)
 - [What you need](#what-you-need)
@@ -25,7 +27,7 @@ The language models, speech recognition, voice, pictures and videos all run on y
 | **Talks with you** | By voice or in chat, from greeting to goodbye. You can talk over it at any time. It can learn your voice and at least two more. |
 | **Shows its work** | You see each step while it happens. Afterwards one line sums it up and opens on a click. |
 | **Makes finished files** | Reports, Word files, slides, workbooks, PDFs and web pages, shown beside the chat. |
-| **Paints and films** | Pictures, logos, wallpapers, and short videos with sound, from a description. |
+| **Paints and films** | Pictures, logos, wallpapers, and short videos with sound, from a description. Thumbnails from your own photos. |
 | **Looks things up** | Reads news, Wikipedia and web pages, and names its sources. |
 | **Writes code with you** | An editor with a folder tree, a terminal, and changes that you take or leave. |
 | **Works in your apps** | Opens them, searches in them, records, changes volume and brightness. Only in apps that you allowed. |
@@ -40,7 +42,7 @@ It does not pay, sign in to websites, or act on messages. The models that fit on
 | | |
 |---|---|
 | **Windows** | Windows 11 |
-| **Graphics card** | NVIDIA. It is built and tested with 16 GB of graphics memory. With 8 to 10 GB it uses smaller models. Without an NVIDIA card it works, but much slower |
+| **Graphics card** | NVIDIA. It is built and tested with 16 GB of graphics memory. With 8 to 10 GB it uses smaller models. Without an NVIDIA card it works, but slowly: in a test on a fast processor alone, a short answer took about a minute. Cards by AMD and Intel have not been tested |
 | **Memory** | 32 GB is what it is tested with |
 | **Drive** | About 20 GB for V.O.I.D. and its tools, and 8 GB for the usual language model. More models need more room. Keep them on an SSD: from a USB hard drive each one takes minutes to load |
 | **Programs** | Node.js 24 (from 24.16) or 26 (from 26.1), uv, Docker Desktop, Ollama. The installer brings what is missing |
@@ -87,6 +89,8 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1     
 </details>
 
 ## First steps
+
+![The V.O.I.D. window: chats on the left, a new conversation in the middle, the 3D brain and the state of each part on the right](docs/images/home.png)
 
 1. **Say hello.** Type into the message box, or press **Initiate link** under the brain and talk.
 2. **Tell it your name:** "Call me Alex."
@@ -138,11 +142,13 @@ Press **Picture** or **Video** under the message box, choose the format, quality
 
 Then go on in words: "make it wider", "another one", "as an oil painting", "make it move".
 
+**Thumbnails from your photos:** attach one to six photos and write "make a thumbnail for my video about …". V.O.I.D. cuts the people out, sets them before a bold background and writes the title. The photos themselves are not repainted, and it needs no graphics card. Then: "give it another title", "make the background red", "make it vertical". Use photos that you may use.
+
 ![A video of waves at sunset, ready to play in the chat](docs/images/video.png)
 
 - With 16 GB of graphics memory, a picture takes about half a minute from an SSD. From a USB hard drive, and for a video, count on several minutes.
 - V.O.I.D. asks before it fetches a model for this. Each has a licence of its own, shown beside it.
-- It does not make sexual pictures or lifelike pictures of real people. Every video carries the note that AI made it.
+- It does not make sexual pictures. Invented people and characters from films look as real as you ask; people who really exist are painted, like on a film poster. Every video carries the note that AI made it.
 
 ### Code
 
@@ -212,7 +218,7 @@ Each model has a licence, which is between you and its maker. Two have condition
 
 ![The Permissions page: three rules at the top, and a list of apps with a Grant button beside each](docs/images/permissions.png)
 
-[`docs/SECURITY.md`](docs/SECURITY.md) lists every safeguard with its test, the known risks, and what leaves the PC.
+[`docs/SECURITY.md`](docs/SECURITY.md) lists every safeguard with its test, the known risks, and what leaves the PC. Found a weak spot? [Report it in private](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/security/advisories/new).
 
 ## Update, back up, remove
 
@@ -250,7 +256,7 @@ The copy goes to `%LOCALAPPDATA%\VOID\backups`. Restoring one has not been teste
 
 ## Where the project stands
 
-Phases 0 to 7 and the updates H1 to H32 are on `main`. Phase 8 is next. Last updated 31 December 2026.
+Phases 0 to 7 and the updates H1 to H33 are on `main`. Phase 8 is next. Last updated 2 January 2027.
 
 | Phase | What it adds | Status |
 |---|---|---|
@@ -292,6 +298,7 @@ The updates after Phase 7. The commits on `main` begin with these numbers:
 | **H30** | 4 | A small model answers while a large one loads |
 | **H31** | 1 | Packages with known faults replaced |
 | **H32** | 3, 4 | Picture and Video buttons, models by name, calmer loading |
+| **H33** | 3, 7, 8 | Public release: security review, licences, the film, quicker start without a graphics card, thumbnails from your photos |
 
 [`docs/ROADMAP.md`](docs/ROADMAP.md) says what each phase has to prove, and which tests passed, are partial or were not run. [`docs/PROGRESS.md`](docs/PROGRESS.md) describes every update.
 
