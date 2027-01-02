@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from void.runtime import reckon, research
@@ -78,3 +80,53 @@ def test_words_in_the_chat_need_no_search(text: str) -> None:
 )
 def test_what_needs_a_look_is_still_looked_up(text: str) -> None:
     assert not research.on_hand(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The north gate counted 4,120 people, the river gate 2,880. How many came through both gates together?",
+        "I earn 5000 and spend 1,250 on rent and 430 on food. How much is left?",
+        "Dinner was 96 euros and we are 4. What does it cost per person?",
+        "Anna is 41 and Ben is 17. What is the difference?",
+    ],
+)
+def test_questions_that_have_to_be_calculated(text: str) -> None:
+    assert reckon.to_work_out(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "What is 17 percent of 2,340?",
+        "Who won the cup in 1998 and in 2014?",
+        "Let us work together on this",
+        "My meeting starts at 14:30 and takes 95 minutes. When does it end?",
+    ],
+)
+def test_questions_that_need_no_calculation_of_their_own(text: str) -> None:
+    assert not reckon.to_work_out(text)
+
+
+def test_only_a_calculation_with_the_numbers_of_the_text_counts() -> None:
+    text = "The north gate counted 4,120 people and the river gate 2,880, a quarter of them pupils. How many together?"
+
+    def told(calculation: str) -> str:
+        return reckon.worked_out(json.dumps({"calculation": calculation}), text)
+
+    assert "4,120 + 2,880 = 7,000" in told("4120 + 2880") and "digits, as 7,000" in told(
+        "4,120+2,880 = 6,990"
+    )
+    assert "(4,120 + 2,880) / 4 = 1,750" in told("(4120 + 2880) \u00f7 4")
+    for wrong in (
+        "",
+        "7000",
+        "4120 + 2990",
+        "4120 / 0",
+        "4120 +",
+        "add them",
+        "__import__('os')",
+        "4120 ** 9 ** 9",
+    ):
+        assert told(wrong) == "", wrong
+    assert reckon.worked_out("no form", text) == ""

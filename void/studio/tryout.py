@@ -67,6 +67,33 @@ _WATCH = """<script>(() => {
     }
     return [...out].slice(0, 40);
   };
+  // What to change in what reaches over the right edge, and in the grid or row that it stands in.
+  const slim = () => {
+    const out = new Set(), name = (el) => {
+      const named = el.tagName.toLowerCase() + [...el.classList].map((c) => "." + CSS.escape(c)).join("");
+      return el.id ? "#" + CSS.escape(el.id) : el.classList.length ? named : path(el);
+    };
+    const row = (el) => {
+      const d = getComputedStyle(el).display;
+      if (d.includes("grid")) out.add(name(el) + " { grid-template-columns: minmax(0, 1fr) !important; }");
+      else if (d.includes("flex")) out.add(name(el) + " { flex-wrap: wrap !important; }");
+    };
+    for (const el of document.body.querySelectorAll("*")) {
+      const box = el.getBoundingClientRect(), s = getComputedStyle(el), tag = el.tagName.toLowerCase();
+      if (el.closest("svg") !== null && tag !== "svg" || s.position === "fixed" || !box.width) continue;
+      if (box.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1 || box.right <= innerWidth + 1 && s.overflowX !== "visible") continue;
+      row(el);
+      if (el.parentElement !== document.body) row(el.parentElement);
+      if (/^(canvas|img|svg|video)$/.test(tag)) out.add(name(el) + " { max-width: 100% !important; height: auto !important; }");
+      else if (/^(table|pre)$/.test(tag)) out.add(name(el) + " { display: block; max-width: 100%; overflow-x: auto; }");
+      else {
+        out.add(name(el) + " { max-width: 100% !important; min-width: 0 !important; box-sizing: border-box; overflow-wrap: anywhere; white-space: normal !important; }");
+        const size = parseFloat(s.fontSize);
+        if (size > 28) out.add(name(el) + " { font-size: clamp(1.6rem, 9vw, " + size + "px) !important; }");
+      }
+    }
+    return [...out].slice(0, 60);
+  };
   setTimeout(() => {
     const edge = [], faint = [], dim = new Map();
     for (const el of document.querySelectorAll("h1,h2,h3,h4,p,li,dt,dd,td,th,label,button,a")) {
@@ -81,7 +108,8 @@ _WATCH = """<script>(() => {
         if ((a + 0.05) / (b + 0.05) < 3) { faint.push(text.slice(0, 40)); dim.set(el, clear(ink.slice(0, 3), ground)); }
       }
     }
-    parent.postMessage({ void: name, wrong, over: document.documentElement.scrollWidth - innerWidth, edge: edge.slice(0, 3), faint: faint.slice(0, 3), mend: rules(dim),
+    const over = document.documentElement.scrollWidth - innerWidth;
+    parent.postMessage({ void: name, wrong, over, slim: over > 8 ? slim() : [], edge: edge.slice(0, 3), faint: faint.slice(0, 3), mend: rules(dim),
       seen: (document.body.innerText || "").trim().length, drawn: document.querySelectorAll("canvas,svg,img").length }, "*");
   }, 1500);
 })();</script>"""
@@ -92,6 +120,7 @@ addEventListener("message", (e) => { if (e.data && e.data.void) { got[e.data.voi
 
 
 _FAINT = "text is hardly readable against its background"
+_BROAD = "pixels too wide"
 
 
 def problems(page: str, *, timeout_s: float = 40.0) -> list[str]:
@@ -100,18 +129,30 @@ def problems(page: str, *, timeout_s: float = 40.0) -> list[str]:
     return ["the page never comes to rest: a loop without an end blocks it"] if dom is None else read(dom)
 
 
-def clearer(page: str, found: list[str], *, timeout_s: float = 40.0) -> str:
-    """The page with readable colours where its text was too faint: the same hue, made lighter or darker.
+def mended(page: str, found: list[str], *, timeout_s: float = 40.0) -> str:
+    """The page with what its styles got wrong put right: text too faint to read gets the same hue lighter or darker, and
+    what is too wide for a window is made to fit it.
 
-    Done here and not by the model, which would write the whole page again and often choose badly a second time.
+    Done here and not by the model, which would write the whole page again and often err a second time. The caller
+    tries the page out again and decides.
     """
-    if not any(f.startswith(_FAINT) for f in found):
-        return page
-    rules = [r for r in _told(_opened(page, timeout_s) or "")[0].get("mend") or [] if "<" not in r]
+    faint, broad = any(f.startswith(_FAINT) for f in found), any(_BROAD in f for f in found)
     head = re.search(r"</head\s*>", page, re.I)
-    if not rules or head is None:
+    if not (faint or broad) or head is None:
         return page
-    css = "\n/* Text that was too faint to read */\n" + "\n".join(rules) + "\n"
+    wide, narrow = _told(_opened(page, timeout_s) or "")
+    css = ""
+    if rules := [r for r in wide.get("mend") or [] if "<" not in r] if faint else []:
+        css += "\n/* Text that was too faint to read */\n" + "\n".join(rules) + "\n"
+    for told, width in ((wide, 1_100), (narrow, 700)):
+        if rules := [r for r in told.get("slim") or [] if "<" not in r] if broad else []:
+            css += (
+                f"\n/* What was too wide for the window */\n@media (max-width: {width}px) {{\n"
+                + "\n".join(rules)
+                + "\n}\n"
+            )
+    if not css:
+        return page
     last = page[: head.start()].lower().rfind("</style")
     if last < 0:
         last, css = head.start(), f"<style>{css}</style>\n"

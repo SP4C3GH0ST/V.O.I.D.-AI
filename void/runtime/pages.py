@@ -128,9 +128,11 @@ async def write(
         if html and not found:
             yield Stage("Trying it out in a browser")
             found = await asyncio.to_thread(tryout.problems, html)
-            clear = await asyncio.to_thread(tryout.clearer, html, found)
-            if clear != html:
-                html, found = clear, await asyncio.to_thread(tryout.problems, clear)
+            better = await asyncio.to_thread(tryout.mended, html, found)
+            if better != html:
+                left = await asyncio.to_thread(tryout.problems, better)
+                if len(left) < len(found):
+                    html, found = better, left
         page = Page(html, title_of(html), tuple(found))
         if html and (best is None or len(page.problems) < len(best.problems)):
             best = page

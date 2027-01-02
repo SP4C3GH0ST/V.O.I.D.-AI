@@ -1,16 +1,19 @@
-"""Sums that V.O.I.D. works out itself. A language model guesses at arithmetic, and a small one guesses wrong.
+"""Sums that V.O.I.D. works out itself. A language model guesses at arithmetic, and now and then it guesses wrong.
 
-Only what stands plainly in the request: "17 percent of 2,340", "1234 * 56", "2340 minus 15 %". The result is handed to
-the model as a fact, which then answers in its own words.
+What stands plainly in the request is read from it: "17 percent of 2,340", "1234 * 56". Where the numbers are spread
+over a text ("how many came through both gates together?") the model says which calculation it is, and only that. Either
+way the result is handed to the model as a fact, and it answers in its own words.
 """
 
 from __future__ import annotations
 
 import ast
+import json
 import operator
 import re
 from collections.abc import Callable
 from decimal import Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
+from typing import Any
 
 _NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
 _PERCENT = r"(?:%|per\s?cent)"
@@ -39,7 +42,10 @@ def _value(text: str) -> Decimal:
 
 
 def _said(value: Decimal) -> str:
+    # A result without an end, such as 3,847 / 3, is said with two digits behind the point.
     rounded = round(value, 6)
+    if rounded != value:
+        rounded = round(value, 2 if abs(value) >= 1 else 4)
     whole, _, rest = f"{rounded:,f}".partition(".")
     return f"{whole}.{rest.rstrip('0')}".rstrip(".")
 
@@ -98,7 +104,10 @@ def sums(text: str) -> list[str]:
 
 def note(text: str) -> str:
     """What the model reads with the request. Empty when there is nothing to work out."""
-    done = sums(text)
+    return _told(sums(text))
+
+
+def _told(done: list[str]) -> str:
     if not done:
         return ""
     results = " and ".join(d.rpartition("= ")[2] for d in done)
@@ -106,3 +115,65 @@ def note(text: str) -> str:
         f"\n\n[VOID worked this out exactly: {'; '.join(done)}. Give the result in digits, as {results}, "
         "and do not spell it out in words.]"
     )
+
+
+_ASKS = re.compile(
+    r"\b(?:(?:al)?together|in\s+total|in\s+all|totals?|sum|adds?\s+up|combined|average|difference|left\s+over|remain(?:s|ing)?|"
+    r"how\s+(?:much|many)\s+(?:\w+\s+){0,2}(?:more|less|fewer|left)|per\s+(?:person|head|hour|day|week|month|year|piece)|"
+    r"split|each\s+(?:pay|pays|get|gets)|what\s+(?:share|percentage)|times\s+(?:more|as)|"
+    r"how\s+much\s+(?:\w+\s+){1,5}(?:cost|costs|pay|earn|owe|save|spend))\b",
+    re.I,
+)
+_KNOWN = frozenset(Decimal(n) for n in (24, 30, 52, 60, 100, 365, 1000, 3600))
+"""Numbers that belong to a calculation without standing in the text, besides the small ones."""
+FORM: dict[str, Any] = {
+    "type": "object",
+    "properties": {"calculation": {"type": "string"}},
+    "required": ["calculation"],
+}
+
+
+def to_work_out(text: str) -> bool:
+    """A question whose answer has to be calculated from numbers in the text."""
+    # Where a question stands in a long text: at its beginning or at its end.
+    asked = text if len(text) < 700 else text[:300] + "\n" + text[-300:]
+    return bool(_ASKS.search(asked)) and len(set(re.findall(_NUMBER, text))) >= 2 and not sums(text)
+
+
+def question(text: str) -> str:
+    return (
+        f"{text}\n\n---\nDo not answer yet. Which calculation gives the answer to my question above? Write it with "
+        "digits, + - * / and brackets, and only with numbers that I gave, such as 120 + 45 or (900 - 300) / 4. Do not "
+        "work it out. Leave it empty when nothing has to be calculated."
+    )
+
+
+def worked_out(content: str, text: str) -> str:
+    """The note with the result of the calculation the model named. Empty when it is none, or not made of the numbers in
+    the text.
+    """
+    try:
+        said = str(json.loads(content)["calculation"])
+    except (ValueError, KeyError, TypeError):
+        return ""
+    plain = re.sub(r"(?<=\d),(?=\d{3}\b)", "", said.partition("=")[0])
+    for sign, ours in {"\u00d7": "*", "\u00f7": "/", "\u2212": "-", "\u2013": "-"}.items():
+        plain = plain.replace(sign, ours)
+    plain = re.sub(r"\s*([-+*/])\s*", r" \1 ", plain.strip(" .$\u20ac\u00a3"))
+    if (
+        len(plain) > 200
+        or not re.fullmatch(r"[\d\s.()+*/-]+", plain)
+        or not re.search(r"[\d)] [-+*/] [\d(]", plain)
+    ):
+        return ""
+    given = {_value(n) for n in re.findall(_NUMBER, text)}
+    used = [Decimal(n) for n in re.findall(r"\d+(?:\.\d+)?", plain)]
+    if not any(n in given for n in used) or any(n not in given and n not in _KNOWN and n > 12 for n in used):
+        return ""
+    try:
+        with localcontext() as context:
+            context.prec = 40
+            shown = re.sub(r"\d+(?:\.\d+)?", lambda m: _said(Decimal(m[0])), plain)
+            return _told([f"{shown} = {_said(_work(ast.parse(plain, mode='eval').body))}"])
+    except (SyntaxError, ValueError, RecursionError, ArithmeticError):
+        return ""

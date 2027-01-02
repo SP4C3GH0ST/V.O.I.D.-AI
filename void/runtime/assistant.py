@@ -1467,6 +1467,8 @@ class AssistantRuntime:
             async for event in self._look_up(plan, toolbox, looked_up):
                 yield event
             messages[-1]["content"] += "\n\n" + research.brief(plan, bool(looked_up), spoken=spoken)
+            if not looked_up and not needed_forced and not needed_files and reckon.to_work_out(asked):
+                messages[-1]["content"] += await self._reckoned(planner, messages, toolbox, asked)
             messages.extend(looked_up)
         for step in range(step_cap + 1):
             if step == 0 and needed_close and "close_app" not in used_tools:
@@ -2595,6 +2597,19 @@ class AssistantRuntime:
         plan = research.read_plan("".join(content))
         log.debug("plan: %s", plan)
         return plan
+
+    async def _reckoned(self, model: str, messages: list[Message], toolbox: Toolbox, text: str) -> str:
+        """The exact result of what the question comes down to, as a note for the model. Empty when there is nothing."""
+        ask = [*messages[:-1], {"role": "user", "content": reckon.question(text)}]
+        said: list[str] = []
+        try:
+            async for part in self._chat(
+                model, ask, toolbox.specs(), False, reckon.FORM, {"num_predict": 120}
+            ):
+                said.append((part.get("message") or {}).get("content") or "")
+        except (RuntimeError_, RuntimeUnavailable) as e:
+            log.info("the calculation is left to the answer: %s", e)
+        return reckon.worked_out("".join(said), text)
 
     async def _look_up(
         self, plan: research.Plan, toolbox: Toolbox, found: list[Message]

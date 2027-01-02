@@ -307,12 +307,28 @@ def test_faint_text_is_made_readable_without_the_model() -> None:
     <p>Fine as it is</p><p style="color:#1a1a20">Lost in the dark</p></body></html>"""
     found = tryout.problems(page)
     assert [f for f in found if "hardly readable" in f]
-    clear = tryout.clearer(page, found)
+    clear = tryout.mended(page, found)
     assert tryout.problems(clear) == []
     added = clear.split("/* Text that was too faint to read */")[1].split("</style>")[0].strip().splitlines()
     assert len(added) == 3 and added[0].startswith("button.go {") and "button.stop:not(:hover)" in added[1]
     assert "p:nth-child(" in added[2]
-    assert tryout.clearer(clear, []) == clear
+    assert tryout.mended(clear, []) == clear
+
+
+@pytest.mark.skipif(pdf.browser() is None, reason="no browser on this PC")
+def test_a_page_that_is_too_wide_is_made_to_fit_without_the_model() -> None:
+    page = """<!doctype html><html><head><title>Watch</title><style>
+    body { margin: 0; padding: 2rem; font-family: sans-serif } h1 { font-size: 120px; white-space: nowrap }
+    .laps { display: grid; grid-template-columns: repeat(4, 240px); gap: 1rem } .row { display: flex; gap: 1rem }
+    .row button { min-width: 180px } canvas { width: 900px }
+    </style></head><body><h1>Stopwatch for all</h1><div class="row"><button>Start</button><button>Stop</button>
+    <button>Lap</button></div><div class="laps"><p>One</p><p>Two</p><p>Three</p><p>Four</p></div>
+    <canvas width="900" height="200"></canvas></body></html>"""
+    found = tryout.problems(page)
+    assert len([f for f in found if "too wide" in f]) == 2
+    fits = tryout.mended(page, found)
+    assert tryout.problems(fits) == []
+    assert "@media (max-width: 700px)" in fits and fits.count("<style") == 1
 
 
 @pytest.mark.parametrize(
