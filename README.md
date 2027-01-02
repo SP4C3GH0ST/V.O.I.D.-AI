@@ -41,13 +41,29 @@ It does not pay, sign in to websites, or act on messages. The models that fit on
 
 | | |
 |---|---|
-| **Windows** | Windows 11 |
-| **Graphics card** | NVIDIA. It is built and tested with 16 GB of graphics memory. With 8 to 10 GB it uses smaller models. Without an NVIDIA card it works, but slowly: in a test on a fast processor alone, a short answer took about a minute. Cards by AMD and Intel have not been tested |
-| **Memory** | 32 GB is what it is tested with |
-| **Drive** | About 20 GB for V.O.I.D. and its tools, and 8 GB for the usual language model. More models need more room. Keep them on an SSD: from a USB hard drive each one takes minutes to load |
+| **Windows** | Windows 11, 64 bit |
+| **Graphics card** | NVIDIA with at least 8 GB of its own memory. 12 GB or more is better, because a larger language model fits. Below 8 GB it starts to make real mistakes, and without a card a short answer takes about a minute. Cards by AMD and Intel have not been tested |
+| **Memory** | At least 16 GB. 32 GB is better |
+| **Drive** | About 25 GB on a PC that has none of the programs, and more for larger models. Each kind of model can go on a drive of its own. Keep them on an SSD: from a USB hard drive each one takes minutes to load |
 | **Programs** | Node.js 24 (from 24.16) or 26 (from 26.1), uv, Docker Desktop, Ollama. The installer brings what is missing |
 
+How this was measured, and which models V.O.I.D. picks for which card: [`docs/HARDWARE.md`](docs/HARDWARE.md).
+
 ## Install
+
+There are two ways. Both fetch the same things and ask before they do.
+
+### With the setup program
+
+1. **Get `VOID-Setup-….exe`** from the [releases](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/releases), once there is one there. You can also make it yourself: `scripts\package.ps1`.
+2. **Start it.** Windows says "unknown publisher", because the program is not signed: a certificate costs money every year. Press **More info → Run anyway** if you got the file from this page. Its SHA-256 is beside it, to compare.
+3. **Answer the pages.** The setup looks at your PC and says whether it is strong enough. You choose where everything goes: V.O.I.D. itself, the language models, the models for pictures and videos, the ones for hearing and speaking, and the files V.O.I.D. makes for you. Each can be on a drive of its own. Then it suggests models for your graphics card, with size and licence, and counts what each drive has to take. Nothing is changed before the last page.
+4. **Wait for the downloads.** A window shows how far they are. If Docker asks for a restart, restart, then open **V.O.I.D. setup and repair** in the Start menu: it goes on where it stopped.
+5. **Start V.O.I.D.** with the new icon on the desktop.
+
+Uninstall it under Windows Settings → Apps. Your chats, settings, models and files stay.
+
+### With the files from this page
 
 1. **Get the files.** On this page, press **Code → Download ZIP** and unpack it into a folder where it can stay, for example `C:\VOID`. With Git:
 
@@ -63,7 +79,7 @@ It does not pay, sign in to websites, or act on messages. The models that fit on
 
 5. **Start V.O.I.D.** with the new icon on the desktop. The first start loads the model, which takes seconds from an SSD and minutes from a hard drive.
 
-It has been tried in a clean copy on a PC that already had the four programs, not yet on a PC that has none of them.
+Both ways have been tried on a PC that already had the four programs, not yet on a PC that has none of them.
 
 To see what is missing without changing anything:
 

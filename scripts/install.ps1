@@ -4,15 +4,21 @@
 .DESCRIPTION
   Started by "Install VOID.cmd". It first shows what is there and what is missing, then asks before each program or
   model it would add. Programs come from winget. The rest is done by setup.ps1, setup_voice.py and make-shortcut.ps1.
+  The Windows setup program asks all of this beforehand and writes the answers down. Then nothing is asked twice.
+.PARAMETER Choices
+  The file with those answers: { language, pictures, voice, files, programs, fetch }. The first four are folders, and every
+  one of them can be left out.
 .PARAMETER Check
   Only show what is there and what is missing. Changes nothing.
 .PARAMETER Yes
   Answer yes to every question except the optional models.
 #>
 [CmdletBinding()]
-param([switch]$Check, [switch]$Yes)
+param([switch]$Check, [switch]$Yes, [string]$Choices = '')
 . "$PSScriptRoot\lib.ps1"
 Set-Location $script:Root
+if (-not $Choices) { $Choices = Join-Path $script:DataDir 'setup.json' }
+$chosen = if (Test-Path -LiteralPath $Choices) { Get-Content -LiteralPath $Choices -Raw -Encoding UTF8 | ConvertFrom-Json }
 
 $programs = @(
     @{ Name = 'Node.js'; Command = 'node'; Id = 'OpenJS.NodeJS.LTS'; Why = 'runs the window' }
@@ -33,6 +39,30 @@ function Confirm-Step([string]$Question, [switch]$Optional) {
     return $answer -in 'y', 'yes'
 }
 
+# Where Ollama keeps models already, or nothing. Those stay where they are.
+function Get-OllamaFolder {
+    $named = [Environment]::GetEnvironmentVariable('OLLAMA_MODELS', 'User'), [Environment]::GetEnvironmentVariable('OLLAMA_MODELS', 'Machine')
+    foreach ($folder in $named + (Join-Path $env:USERPROFILE '.ollama\models')) {
+        if ($folder -and (Get-ChildItem -LiteralPath (Join-Path $folder 'blobs') -ErrorAction SilentlyContinue | Select-Object -First 1)) { return $folder }
+    }
+}
+
+# Before Ollama is installed or started, so that it never writes to the old place.
+function Set-OllamaFolder([string]$Folder) {
+    New-Item -ItemType Directory -Force $Folder | Out-Null
+    if ($has = Get-OllamaFolder) {
+        Write-Ok "language models: they stay with Ollama's others in $has"
+        return
+    }
+    if ([Environment]::GetEnvironmentVariable('OLLAMA_MODELS', 'User') -ne $Folder) {
+        [Environment]::SetEnvironmentVariable('OLLAMA_MODELS', $Folder, 'User')
+        # It has no model yet, and reads the folder only when it starts.
+        Get-Process 'ollama app', 'ollama' -ErrorAction SilentlyContinue | Stop-Process -Force
+    }
+    $env:OLLAMA_MODELS = $Folder
+    Write-Ok "language models: $Folder"
+}
+
 function Test-Program($Program) {
     if (-not (Test-Command $Program.Command)) { return $false }
     return ($Program.Command -ne 'node') -or (Test-NodeVersion)
@@ -49,7 +79,6 @@ function Wait-Docker([int]$TimeoutSec) {
 }
 
 Write-Host "`nV.O.I.D. on this PC`n" -ForegroundColor Yellow
-if ([Environment]::OSVersion.Version.Build -lt 22000) { Write-Warn2 'made for Windows 11; older versions are not tested' }
 
 Write-Step 'Programs'
 $missing = @()
@@ -57,16 +86,14 @@ foreach ($p in $programs) {
     if (Test-Program $p) { Write-Ok $p.Name } else { Write-Warn2 "$($p.Name) is missing ($($p.Why))"; $missing += $p }
 }
 
-Write-Step 'Hardware'
-$gpu = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object Name -match 'NVIDIA' | Select-Object -First 1
-if ($gpu) { Write-Ok $gpu.Name } else { Write-Warn2 'no NVIDIA graphics card found: V.O.I.D. works, but answers and speech are much slower' }
-$models = Get-ModelAdvice
-$free = [math]::Round((Get-PSDrive -Name (Split-Path -Qualifier $script:Root).TrimEnd(':')).Free / 1GB)
-$need = [math]::Ceiling(($models | Where-Object { $_.needed -and -not $_.installed } | ForEach-Object { $_.gb } | Measure-Object -Sum).Sum)
-if (-not (Test-Path $script:Python)) { $need += 20 }
-if ($free -ge $need) { Write-Ok "$free GB free" } else { Write-Warn2 "$free GB free; about $need GB is needed" }
+Write-Step 'This PC'
+# Room is counted only before the first time. The setup program has counted it already, drive by drive.
+$where = if (-not $chosen -and -not (Test-Path -LiteralPath $script:Python)) { @{ Folder = $script:Root } } else { @{} }
+& "$PSScriptRoot\check-pc.ps1" @where
+$weak = $LASTEXITCODE -eq 3
 
 Write-Step 'Language models'
+$models = Get-ModelAdvice
 if (-not $models) { Write-Host '  chosen for this PC once V.O.I.D. is set up' }
 foreach ($m in $models) {
     if ($m.installed) { Write-Ok $m.name }
@@ -74,14 +101,29 @@ foreach ($m in $models) {
 }
 
 if ($Check) { Write-Host "`nNothing was changed." ; exit 0 }
+if ($weak -and -not $chosen -and -not $Yes -and -not (Confirm-Step 'This PC is below the minimum. Go on all the same?' -Optional)) {
+    Write-Host "`nNothing was changed."
+    exit 1
+}
 if (Test-PortListening 8765) { throw 'V.O.I.D. is running. Close its window first, then start this again.' }
+
+if ($chosen.language -or $chosen.files) {
+    Write-Step 'Folders'
+    if ($chosen.language) { Set-OllamaFolder $chosen.language }
+    if ($chosen.files) {
+        $personal = New-Item -ItemType Directory -Force (Join-Path $script:DataDir 'personal')
+        New-Item -ItemType Directory -Force $chosen.files | Out-Null
+        [IO.File]::WriteAllText((Join-Path $personal.FullName 'files.json'), (@{ folder = $chosen.files } | ConvertTo-Json))
+        Write-Ok "what V.O.I.D. makes for you: $($chosen.files)"
+    }
+}
 
 if ($missing) {
     if (-not (Test-Command 'winget')) {
         throw "winget is not on this PC. Install 'App Installer' from the Microsoft Store, or install by hand: $($missing.Name -join ', ')."
     }
     foreach ($p in $missing) {
-        if (-not (Confirm-Step "Install $($p.Name) ($($p.Id)) with winget?")) { throw "$($p.Name) is needed. Nothing else was installed." }
+        if (-not $chosen.programs -and -not (Confirm-Step "Install $($p.Name) ($($p.Id)) with winget?")) { throw "$($p.Name) is needed. Nothing else was installed." }
         winget install --id $p.Id -e --source winget --accept-source-agreements --accept-package-agreements
         Update-ProcessPath
         if (-not (Test-Program $p)) {
@@ -109,11 +151,23 @@ Write-Ok 'running'
 
 & "$PSScriptRoot\setup.ps1"
 
+$places = @(foreach ($kind in 'voice', 'pictures') { if ($chosen.$kind) { "--$kind"; $chosen.$kind } })
+if ($places) {
+    & $script:Python -m void.personal.models @places | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "These folders could not be used for the models: $($places -join ' ')" }
+}
+
 Write-Step 'Language models for this PC'
-foreach ($m in (Get-ModelAdvice | Where-Object { -not $_.installed })) {
-    if (-not (Confirm-Step "Download $($m.name) ($($m.gb) GB, licence $($m.licence), for: $($m.why))?" -Optional:(-not $m.needed))) { continue }
+$advice = @(Get-ModelAdvice | Where-Object { -not $_.installed })
+if ($null -ne $chosen.fetch) { $advice = @($advice | Where-Object { $_.needed -or "language:$($_.name)" -in $chosen.fetch }) }
+foreach ($m in $advice) {
+    if ($null -eq $chosen.fetch -and -not (Confirm-Step "Download $($m.name) ($($m.gb) GB, licence $($m.licence), for: $($m.why))?" -Optional:(-not $m.needed))) { continue }
     ollama pull $m.name
     if ($LASTEXITCODE -ne 0) { throw "$($m.name) could not be downloaded. Start this again to go on." }
+}
+foreach ($id in @($chosen.fetch | Where-Object { $_ -match '^(picture|video):' } | ForEach-Object { $_ -replace '^\w+:' })) {
+    & $script:Python -m void.pictures get $id
+    if ($LASTEXITCODE -ne 0) { Write-Warn2 "$id is not complete; V.O.I.D. offers it again under Settings, Models" }
 }
 Write-Host '  more of them, and models for pictures and videos, are in V.O.I.D. under Settings, Models'
 

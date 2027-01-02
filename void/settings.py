@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from enum import StrEnum
 from functools import lru_cache
@@ -24,8 +25,15 @@ def _default_data_dir() -> Path:
 
 
 def _default_workspace_dir() -> Path:
-    """Owner-visible files (docs, sheets, notes) land in Downloads\\VOID."""
-    return Path.home() / "Downloads" / "VOID"
+    """Owner-visible files (docs, sheets, notes) land in the folder chosen in the setup program, or Downloads\\VOID."""
+    usual = Path.home() / "Downloads" / "VOID"
+    try:
+        chosen = json.loads((_default_data_dir() / "personal" / "files.json").read_text(encoding="utf-8"))
+        folder = Path(str(chosen["folder"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return usual
+    # A drive that is not plugged in today must not keep V.O.I.D. from starting.
+    return folder if folder.is_absolute() and Path(folder.anchor).exists() else usual
 
 
 class Settings(BaseSettings):

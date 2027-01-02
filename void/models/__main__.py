@@ -23,6 +23,7 @@ def wanted(pc: Pc, installed: set[str]) -> list[dict[str, object]]:
         lines.append(
             {
                 "name": model,
+                "title": known.name if known else model,
                 "gb": known.gb if known else 0,
                 "why": ", ".join(ROLES[r] for r in roles).lower(),
                 "needed": any(r in NEEDED for r in roles),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -156,6 +157,26 @@ def folder_for(kind: str) -> Path | None:
     return Path(value) if value else None
 
 
+VOICE, PICTURES = ("whisper", "kokoro", "speaker"), ("image", "video")
+
+
+def settle_in(*, voice: Path | None = None, pictures: Path | None = None) -> dict[str, str]:
+    """Gives every kind of model that has no place yet one in the folder chosen for it. What is here already stays.
+
+    Ollama looks after its own models: it is told about its folder by OLLAMA_MODELS, before it starts.
+    """
+    known = load_models()
+    chosen = {kind: voice for kind in VOICE} | {kind: pictures for kind in PICTURES}
+    fresh = {
+        kind: folder / kind
+        for kind, folder in chosen.items()
+        if folder is not None and not (known.get(kind) and Path(known[kind]).is_dir())
+    }
+    for place in fresh.values():
+        place.mkdir(parents=True, exist_ok=True)
+    return save_models({kind: str(place) for kind, place in fresh.items()})
+
+
 def status() -> dict[str, Any]:
     stored = load_models()
     rows = []
@@ -192,3 +213,12 @@ def _hint(kind: str) -> str:
         "image": "The folder that contains the picture model, with diffusion_models, text_encoders and vae in it.",
         "video": "The folder that contains the video model, with diffusion_models, text_encoders and vae in it.",
     }.get(kind, "Choose the folder that holds these model files.")
+
+
+if __name__ == "__main__":
+    # `python -m void.personal.models --voice <folder> --pictures <folder>`, for the installer.
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--voice", type=Path)
+    parser.add_argument("--pictures", type=Path)
+    for found_kind, found_place in settle_in(**vars(parser.parse_args())).items():
+        print(f"{found_kind}: {found_place or '-'}")

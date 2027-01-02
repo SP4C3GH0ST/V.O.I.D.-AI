@@ -19,7 +19,7 @@ Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each ends at a 
 | — | Post-7 hardening H8–H13 (personal split, projects, desktop, code checks) | Unit, database and desktop suites | 29 Dec 2026 | **Pushed.** [Notes](PROGRESS.md) |
 | — | Post-7 hardening H14–H32 (conversation, tasks, PC control, install, voices, documents, Code, learning, any open model, pictures and videos, one list of models, quick answers first, fixed packages below OpenClaw) | Unit, database, desktop and live suites | 30 and 31 Dec 2026 | **Pushed.** [Notes](PROGRESS.md) |
 | — | H33 Public release: review, three weak spots closed, licences of others, film of the program, faster videos from a slow drive, thumbnails from the owner's photos | Unit, database, desktop | 1 and 2 Jan 2027 | **Pushed.** [Notes](PROGRESS.md) |
-| 8 | Phone access, installer, hardening | T20, T22–T25 | | **Next.** A first installer came with H18; phone access is not started |
+| 8 | Phone access, installer, hardening | T20, T22–T25 | | **Next.** A first installer came with H18, a Windows setup program with H33; phone access is not started |
 | 9 | Polished avatar (optional) | | | Not started as a phase; an early talking face came with Phase 3 |
 
 ## Acceptance tests
@@ -50,7 +50,7 @@ Passed: an automated test or recorded check covers the whole requirement. Partia
 | T20 | Phone access | Not started | Phase 8 |
 | T21 | Schedules | Partial | No overlap and correct clock changes. A restart at the moment a run starts is not tested |
 | T22 | Performance | Preliminary | Final measurement in Phase 8 |
-| T23 | Installer | Partial | `Install VOID.cmd` was tried in a clean copy on a PC with the programs in place. Not tried on a PC without them |
+| T23 | Installer | Partial | `Install VOID.cmd` and the Windows setup program were tried on a PC with the programs in place. Not tried on a PC without them |
 | T24 | Backup restored elsewhere | Not run | `scripts/backup-db.ps1` makes backups; none has been restored |
 | T25 | A missing service is reported, not hidden | Passed | |
 

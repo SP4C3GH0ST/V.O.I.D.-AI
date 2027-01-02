@@ -300,6 +300,8 @@ Before this repository was made ready for everyone, the program was read through
 
 Also looked at, without findings: the key on all 126 routes of the API, the checks on paths and links, the window's bridge, Code and its terminal, the downloads, and the installer.
 
+**The Windows setup program** (2 January 2027): it installs for one user, without administrator rights, and changes nothing before its last page. It holds only what is committed in this repository; each of its files is compared with the commit after a trial installation (`scripts\try-package.ps1`). Programs, models and packages are not inside: they come from their makers afterwards, as with `Install VOID.cmd`. The one setting it makes is where Ollama keeps its models, and only when Ollama has none yet. Uninstalling removes only the icons and the database container of this very copy, and keeps the chats. It is **not signed**, so Windows cannot tell who made it: compare the SHA-256 with the one beside the file, and take it from this repository only.
+
 ---
 
 ## Checks before each push

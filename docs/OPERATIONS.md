@@ -8,6 +8,18 @@ Double-click `Install VOID.cmd`. It lists what is there and what is missing, ask
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\install.ps1 -Check
 ```
 
+### The Windows setup program
+
+`installer/void.iss` is the script for [Inno Setup](https://jrsoftware.org/isinfo.php) 7. It looks at the PC (`scripts\check-pc.ps1`), asks for the folders and the models, copies the files, and starts `Install VOID.cmd` with the answers, which are in `%LOCALAPPDATA%\VOID\setup.json`. What it suggests for which card is the advice of the program itself, as a table (`python -m void.models.table`).
+
+```powershell
+winget install JRSoftware.InnoSetup
+.\scripts\package.ps1                                            # dist\VOID-Setup-<version>.exe, from the last commit
+.\scripts\try-package.ps1 -Setup .\dist\VOID-Setup-0.1.0.exe     # installs it unseen, compares, uninstalls
+```
+
+GitHub does the same on a clean Windows PC after each change to it, and also builds the window there (`.github/workflows/package.yml`). That PC has no graphics card and no Docker Desktop, so V.O.I.D. is not started on it.
+
 Nothing personal is installed. Each owner's name, voice, app names, habits and scripts are learned on their own PC and stay in `%LOCALAPPDATA%\VOID`.
 
 ## What has to be installed
