@@ -106,6 +106,7 @@ def test_a_very_large_table_of_words_needs_no_memory(tmp_path: Path, monkeypatch
     assert end - start == 5_000
     assert sum(b - a for a, b in gguf.loaded_parts(tmp_path / "a.gguf", size)) == size - 5_000
     assert gguf.resting(_model(tmp_path / "b.gguf", {**tables, "per_layer_token_embd.weight": 900})) == 0
+    assert gguf.beside(tmp_path / "b.gguf") == 900 and gguf.beside(tmp_path / "a.gguf") == 0
 
 
 def test_the_first_layers_are_found_where_the_file_says(tmp_path: Path) -> None:

@@ -148,6 +148,12 @@ def resting(path: Path) -> int:
     return found if found > TABLE_ON_DRIVE else 0
 
 
+def beside(path: Path) -> int:
+    """Bytes of a smaller table of that kind. llama.cpp keeps it in the PC's memory and never puts it on the card."""
+    found = sum(end - start for piece in shards(path) for start, end in _looked_up(piece))
+    return found if found <= TABLE_ON_DRIVE else 0
+
+
 @lru_cache(maxsize=256)
 def loaded_parts(path: Path, size: int) -> tuple[tuple[int, int], ...]:
     """What of this file is read when the model is loaded, as (from byte, to byte)."""

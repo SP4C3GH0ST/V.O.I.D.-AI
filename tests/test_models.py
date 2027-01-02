@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import struct
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ import pytest
 from void.models import choice, fetch, suite
 from void.models.facts import Facts, licence_name, read_facts
 from void.models.fetch import Fetcher, FetchError
+from void.models.learned import Measured
 from void.models.pc import Pc, _fastest, fast_cores, quick_first, this_pc
 from void.models.shelf import BEST, ROLES, SHELF, advice, best
 from void.models.tune import WINDOW, tune
@@ -153,7 +155,43 @@ def test_no_words_are_guessed_ahead_without_room_on_the_card() -> None:
     assert tune(_facts("m", 19.0, settings=drafts, sparse=True), HERE).options["draft_num_predict"] == 0
 
 
+def test_a_table_in_the_memory_leaves_the_card_to_the_rest() -> None:
+    """Gemma 4 E4B, measured: 6.6 GB as a file, of which 2.3 GB never go on the card. It needs 4.9 GB there."""
+    whole = _facts("m", 6.6, per_token=28_672, layers=42)
+    split = replace(whole, beside=2_312_000_000)
+    assert whole.fits(SMALL, WINDOW) == "shared" and tune(whole, SMALL).options["num_gpu"] < 42
+    assert split.fits(SMALL, WINDOW) == "card" and "num_gpu" not in tune(split, SMALL).options
+    assert 4.7 < split.card_needs_gb(WINDOW) < 5.2 and split.needs_gb(WINDOW) == whole.needs_gb(WINDOW)
+
+
+def test_a_small_pc_needs_one_model_for_talking_and_while_a_game_runs() -> None:
+    said = advice(SMALL)
+    assert said["chat"] == said["light"] == said["seeing"] == "gemma4:e4b"
+    assert advice(HERE)["light"] == "qwen3:8b" and advice(HERE)["chat"] == "gemma4:12b"
+
+
 # Choosing
+
+
+def test_a_large_model_is_chosen_only_where_the_card_holds_all_of_it() -> None:
+    strong = Pc("A large card", 24.0, 64.0, 16)
+    for pc, talks in (
+        (strong, "gemma4:26b"),
+        (Pc("20 GB", 20.0, 32.0, 8), "gemma4:26b"),
+        (HERE, "gemma4:12b"),
+    ):
+        installed = {
+            "gemma4:12b": _facts("gemma4:12b", 8.0),
+            "gemma4:26b": _facts("gemma4:26b", 16.0, sparse=True),
+        }
+        assert advice(pc)["chat"] == advice(pc)["documents"] == talks
+        assert best("chat", installed, pc)[0] == talks
+    assert advice(strong)["code"] == "gpt-oss:20b"
+    measured = {
+        name: Measured(name, "2027-01-02", "here", marks={"chat": mark}, writes=90.0)
+        for name, mark in (("gemma4:12b", 1.0), ("gemma4:26b", 0.5))
+    }
+    assert best("chat", installed, strong, measured)[0] == "gemma4:12b", "what was measured here counts more"
 
 
 def test_the_best_one_that_runs_here_is_picked() -> None:

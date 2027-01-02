@@ -22,7 +22,7 @@ from void.runtime.writer import (
     unsupported,
     without,
 )
-from void.studio import tryout
+from void.studio import pdf, tryout
 from void.studio.story import Item
 
 
@@ -296,6 +296,23 @@ def test_the_try_out_is_read_in_plain_words() -> None:
     found = tryout.read(dom)
     assert len(found) == 3 and found[0] == "script error: x is not defined" and "90" in found[1]
     assert tryout.read("<html>") == []
+
+
+@pytest.mark.skipif(pdf.browser() is None, reason="no browser on this PC")
+def test_faint_text_is_made_readable_without_the_model() -> None:
+    page = """<!doctype html><html><head><title>Watch</title><style>
+    body { background: #101014; color: #eee; padding: 2rem } button { padding: 1rem; border: 0 }
+    .go { background: #ffe600; color: #fff } .stop { background: #222; color: #333 } .stop:hover { color: #fff }
+    </style></head><body><h1>Stopwatch</h1><button class="go">Start</button><button class="stop">Stop</button>
+    <p>Fine as it is</p><p style="color:#1a1a20">Lost in the dark</p></body></html>"""
+    found = tryout.problems(page)
+    assert [f for f in found if "hardly readable" in f]
+    clear = tryout.clearer(page, found)
+    assert tryout.problems(clear) == []
+    added = clear.split("/* Text that was too faint to read */")[1].split("</style>")[0].strip().splitlines()
+    assert len(added) == 3 and added[0].startswith("button.go {") and "button.stop:not(:hover)" in added[1]
+    assert "p:nth-child(" in added[2]
+    assert tryout.clearer(clear, []) == clear
 
 
 @pytest.mark.parametrize(

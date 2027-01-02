@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from void.studio.pdf import browser
 
@@ -37,8 +38,37 @@ _WATCH = """<script>(() => {
     }
     return [255, 255, 255];
   };
+  const clear = (ink, ground) => {
+    const on = light(ground), ratio = (c) => { const [a, b] = [light(c), on].sort((x, y) => y - x); return (a + 0.05) / (b + 0.05); };
+    const end = ratio([255, 255, 255]) > ratio([0, 0, 0]) ? 255 : 0;
+    for (let t = 0; ; t += 0.1) {
+      const c = ink.map((v) => Math.round(v + (end - v) * Math.min(t, 1)));
+      if (ratio(c) >= 4.6 || t >= 1) return "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
+    }
+  };
+  const hovers = (el, rules) => [...rules].some((r) => r.selectorText && r.selectorText.includes(":hover") && r.style.color
+    ? el.matches(r.selectorText.replace(/:hover/g, "")) : r.cssRules && r.cssRules.length && hovers(el, r.cssRules));
+  const path = (el) => {
+    const steps = [];
+    for (let e = el; e && e !== document.body; e = e.parentElement) {
+      if (e.id) { steps.unshift("#" + CSS.escape(e.id)); return steps.join(" > "); }
+      steps.unshift(e.tagName.toLowerCase() + ":nth-child(" + ([...e.parentElement.children].indexOf(e) + 1) + ")");
+    }
+    return ["body", ...steps].join(" > ");
+  };
+  const rules = (dim) => {
+    const out = new Set();
+    for (const [el, color] of dim) {
+      const named = el.tagName.toLowerCase() + [...el.classList].map((c) => "." + CSS.escape(c)).join("");
+      const same = [...document.querySelectorAll(named)].every((e) => dim.get(e) === color);
+      let over = false;
+      try { over = [...document.styleSheets].some((s) => hovers(el, s.cssRules)); } catch (e) { /* not readable */ }
+      out.add((same ? named : path(el)) + (over ? ":not(:hover)" : "") + " { color: " + color + " !important; }");
+    }
+    return [...out].slice(0, 40);
+  };
   setTimeout(() => {
-    const edge = [], faint = [];
+    const edge = [], faint = [], dim = new Map();
     for (const el of document.querySelectorAll("h1,h2,h3,h4,p,li,dt,dd,td,th,label,button,a")) {
       const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(" ").trim();
       const box = el.getBoundingClientRect(), s = getComputedStyle(el);
@@ -48,10 +78,10 @@ _WATCH = """<script>(() => {
       const ground = behind(el), ink = rgb(s.color);
       if (ground && (ink.length < 4 || ink[3] > 0.95)) {
         const [a, b] = [light(ink.slice(0, 3)), light(ground)].sort((x, y) => y - x);
-        if ((a + 0.05) / (b + 0.05) < 3) faint.push(text.slice(0, 40));
+        if ((a + 0.05) / (b + 0.05) < 3) { faint.push(text.slice(0, 40)); dim.set(el, clear(ink.slice(0, 3), ground)); }
       }
     }
-    parent.postMessage({ void: name, wrong, over: document.documentElement.scrollWidth - innerWidth, edge: edge.slice(0, 3), faint: faint.slice(0, 3),
+    parent.postMessage({ void: name, wrong, over: document.documentElement.scrollWidth - innerWidth, edge: edge.slice(0, 3), faint: faint.slice(0, 3), mend: rules(dim),
       seen: (document.body.innerText || "").trim().length, drawn: document.querySelectorAll("canvas,svg,img").length }, "*");
   }, 1500);
 })();</script>"""
@@ -61,11 +91,38 @@ addEventListener("message", (e) => { if (e.data && e.data.void) { got[e.data.voi
 </script><iframe src="page.html?void=wide" width="1000" height="800"></iframe><iframe src="page.html?void=narrow" width="390" height="800"></iframe></body></html>"""
 
 
+_FAINT = "text is hardly readable against its background"
+
+
 def problems(page: str, *, timeout_s: float = 40.0) -> list[str]:
     """What went wrong while the page ran, in plain words. Empty when all is well or this PC has no browser."""
+    dom = _opened(page, timeout_s)
+    return ["the page never comes to rest: a loop without an end blocks it"] if dom is None else read(dom)
+
+
+def clearer(page: str, found: list[str], *, timeout_s: float = 40.0) -> str:
+    """The page with readable colours where its text was too faint: the same hue, made lighter or darker.
+
+    Done here and not by the model, which would write the whole page again and often choose badly a second time.
+    """
+    if not any(f.startswith(_FAINT) for f in found):
+        return page
+    rules = [r for r in _told(_opened(page, timeout_s) or "")[0].get("mend") or [] if "<" not in r]
+    head = re.search(r"</head\s*>", page, re.I)
+    if not rules or head is None:
+        return page
+    css = "\n/* Text that was too faint to read */\n" + "\n".join(rules) + "\n"
+    last = page[: head.start()].lower().rfind("</style")
+    if last < 0:
+        last, css = head.start(), f"<style>{css}</style>\n"
+    return page[:last] + css + page[last:]
+
+
+def _opened(page: str, timeout_s: float) -> str | None:
+    """The document after the page ran in it. None when it never came to rest."""
     app = browser()
     if app is None:
-        return []
+        return ""
     head = _LOCK + _WATCH
     tried = (
         re.sub(r"(<head[^>]*>)", lambda m: m[1] + head, page, count=1, flags=re.I)
@@ -93,21 +150,24 @@ def problems(page: str, *, timeout_s: float = 40.0) -> list[str]:
                 creationflags=flags,
             )
         except subprocess.TimeoutExpired:
-            return ["the page never comes to rest: a loop without an end blocks it"]
+            return None
         except OSError:
-            return []
-    return read(ran.stdout.decode("utf-8", "replace"))
+            return ""
+    return ran.stdout.decode("utf-8", "replace")
+
+
+def _told(dom: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """What the page said of itself in a wide and in a narrow window."""
+    found = re.search(r'data-void-tried="([^"]*)"', dom)
+    try:
+        told = json.loads(markup.unescape(found[1])) if found else {}
+        return told.get("wide") or {}, told.get("narrow") or {}
+    except (ValueError, AttributeError):
+        return {}, {}
 
 
 def read(dom: str) -> list[str]:
-    found = re.search(r'data-void-tried="([^"]*)"', dom)
-    if found is None:
-        return []
-    try:
-        told = json.loads(markup.unescape(found[1]))
-        wide, narrow = told.get("wide") or {}, told.get("narrow") or {}
-    except (ValueError, AttributeError):
-        return []
+    wide, narrow = _told(dom)
     out = [f"script error: {m}" for m in dict.fromkeys(wide.get("wrong") or narrow.get("wrong") or [])]
     if int(wide.get("over") or 0) > 8:
         out.append(f"at 1000 pixels wide the page is {wide['over']} pixels too wide, so it scrolls sideways")
@@ -120,7 +180,7 @@ def read(dom: str) -> list[str]:
             f"text touches the edge of the window, such as \u201c{edge[0]}\u201d: give that section padding at the sides"
         )
     if faint := wide.get("faint"):
-        out.append(f"text is hardly readable against its background, such as \u201c{faint[0]}\u201d")
+        out.append(f"{_FAINT}, such as \u201c{faint[0]}\u201d")
     if wide and int(wide.get("seen") or 0) < 3 and not int(wide.get("drawn") or 0):
         out.append("the page stays empty")
     return out

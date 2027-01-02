@@ -6,6 +6,7 @@ decision is a separate short step with a fixed form, and the searching and readi
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Literal
 
@@ -100,6 +101,26 @@ def question(text: str, spoken: bool, today: datetime) -> str:
     return _ASK.format(
         text=text, today=f"{today:%A %d %B %Y}", heard=_HEARD if spoken else "", articles=MAX_ARTICLES
     )
+
+
+_POLITE = r"^\W*(?:(?:now|please|ok(?:ay)?|and|then|also|can\s+you|could\s+you|void|hey)\W+)*"
+_REWORK = re.compile(
+    _POLITE + r"(?:"
+    r"(?:translate|rewrite|reword|rephrase|paraphrase|proofread|shorten|simplify|summari[sz]e|say|put|write|make)\s+"
+    r"(?:that|it|them|(?:all\s+of\s+)?(?:the\s+)?(?:above|last\s+\w+)|your\s+(?:last\s+)?(?:answer|reply|text|e-?mail|message)|"
+    r"this(?=\s*(?:[:.!?\n]|$|in(?:to)?\b|text|message|e-?mail|sentence|paragraph|poem|letter)))\b"
+    r"(?!.*\b(?:search|look\s+up|online|web|news|latest|today)\b)"
+    r"|(?:(?:the\s+)?same|that|it|this|again|and)?\s*(?:in|into|auf)\s+[a-z]+(?:\s+please)?\W*$"
+    r"|(?:a\s+(?:bit|little|lot)\s+|much\s+|even\s+)?(?:shorter|longer|simpler|friendlier|more\s+\w+|less\s+\w+)(?:\s+please)?\W*$)",
+    re.I | re.S,
+)
+
+
+def on_hand(text: str) -> bool:
+    """A wish about words that stand in the chat already: "now translate that into German", "shorter". There is nothing
+    to look up for it, and a small model that looks something up all the same forgets what it was asked for.
+    """
+    return bool(_REWORK.match(text)) and not re.search(r"https?://|www\.", text, re.I)
 
 
 def _tidy(items: list[str], most: int) -> list[str]:

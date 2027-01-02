@@ -29,6 +29,8 @@ class Facts:
     """The file, in bytes: close to what the weights take in memory."""
     resting: int = 0
     """The part of it that stays on the drive while the model works."""
+    beside: int = 0
+    """The part of it that stays in the PC's memory, even when all the rest is on the graphics card."""
     family: str = ""
     parameters: float = 0.0
     """In billions."""
@@ -73,6 +75,10 @@ class Facts:
     def needs_gb(self, window: int) -> float:
         return (self.size - self.resting + self.fixed + self.per_token * window) / GB + SCRATCH_GB
 
+    def card_needs_gb(self, window: int) -> float:
+        """What the graphics card has to hold for the model to run at its full speed."""
+        return self.needs_gb(window) - self.beside / GB
+
     def layers_on_card(self, pc: Pc, window: int) -> int:
         """How many layers go on the graphics card of a model that is too large for it. -1: Ollama decides.
 
@@ -81,8 +87,8 @@ class Facts:
         """
         if not self.layers or pc.cards > 1 or pc.card_gb <= 0 or self.fits(pc, window) == "card":
             return -1
-        weights = (self.size - self.resting) / GB
-        room = pc.card_gb - DESKTOP_GB - BRIM_GB - (self.needs_gb(window) - weights)
+        weights = (self.size - self.resting - self.beside) / GB
+        room = pc.card_gb - DESKTOP_GB - BRIM_GB - (self.card_needs_gb(window) - weights)
         return max(0, min(self.layers, int(self.layers * room / weights))) if weights > 0 else -1
 
     def heavy(self, pc: Pc, window: int) -> bool:
@@ -90,11 +96,11 @@ class Facts:
         return self.fits(pc, window) != "card" and self.needs_gb(window) > pc.memory_gb / 2
 
     def fits(self, pc: Pc, window: int) -> Fit:
-        needs, card = self.needs_gb(window), max(0.0, pc.card_gb - DESKTOP_GB)
-        if needs <= card:
+        card = max(0.0, pc.card_gb - DESKTOP_GB)
+        if self.card_needs_gb(window) <= card:
             return "card"
         # Windows and V.O.I.D. itself need their part of the PC's memory.
-        return "shared" if needs <= card + max(0.0, pc.memory_gb - 8.0) * 0.8 else "no"
+        return "shared" if self.needs_gb(window) <= card + max(0.0, pc.memory_gb - 8.0) * 0.8 else "no"
 
 
 _LICENCES = (

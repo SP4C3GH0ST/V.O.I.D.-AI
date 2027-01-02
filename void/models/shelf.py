@@ -36,7 +36,7 @@ class Book:
     licence: str = APACHE
     licence_url: str = APACHE_URL
     rests: float = 0.0
-    """What of it stays on the drive while it works, in the same GB."""
+    """What of it is never on the graphics card, but on the drive or in the PC's memory, in the same GB."""
 
     @property
     def page(self) -> str:
@@ -51,8 +51,9 @@ class Book:
 
 SHELF: tuple[Book, ...] = (
     Book("gemma4:12b", "Gemma 4 12B", "Google", "Everyday talk, voice, documents and seeing the screen", 8.0),
-    Book("gemma4:e4b", "Gemma 4 E4B", "Google", "The same for a graphics card with 8 to 10 GB", 6.6),
-    Book("gemma4:e2b", "Gemma 4 E2B", "Google", "The same for a small graphics card, or for none", 4.6),
+    Book("gemma4:26b", "Gemma 4 26B", "Google", "The same, better, for a card with 20 GB or more", 16.0, True),
+    Book("gemma4:e4b", "Gemma 4 E4B", "Google", "The same for a graphics card with 8 to 10 GB", 6.6, rests=2.3),
+    Book("gemma4:e2b", "Gemma 4 E2B", "Google", "The same for a small graphics card, or for none", 4.6, rests=1.9),
     Book("inkling-2-mini:26b-a5b", "Inkling 2 Mini", "Thinking Machines", "Pages, code and long work", 19.0, True),
     Book("qwen4:35b-a3b", "Qwen 4 35B", "Alibaba", "Code and long work, with much memory and a fast drive", 37.0, True),
     Book(QWEN_4, "Qwen 4 35B compact", "Alibaba", "The same for 16 GB cards and a fast SSD", 26.4, True, rests=11.5),
@@ -84,6 +85,9 @@ BEST: dict[str, tuple[str, ...]] = {
     "seeing": ("gemma4:12b", "gemma4:e4b", "gemma4:e2b"),
     "light": ("qwen3:8b", "gemma4:e4b", "gemma4:e2b"),
 }
+
+LARGE: dict[str, tuple[str, ...]] = dict.fromkeys(("chat", "documents", "deep", "seeing"), ("gemma4:26b",))
+"""Better than the first one of `BEST`, where the whole of it is on the graphics card. Elsewhere that one is quicker."""
 
 
 def _plain(model: str) -> str:
@@ -128,10 +132,13 @@ def best(
     if role == "seeing":
         able = {n: f for n, f in able.items() if f is not None or n in BEST["seeing"]}
     order = BEST.get(role, ())
+    large = [
+        n for n in LARGE.get(role, ()) if (f := able.get(n)) is not None and f.fits(pc, WINDOW) == "card"
+    ]
 
     def rank(name: str) -> tuple[int, float, int, float, str]:
         facts = able[name]
-        listed = order.index(name) if name in order else len(order)
+        listed = -1 if name in large else order.index(name) if name in order else len(order)
         shown = worth(role, m) if (m := (measured or {}).get(name)) is not None else None
         # What the list promises, between the first place and a model nobody listed.
         value = shown if shown is not None else 0.9 - 0.08 * listed
@@ -147,13 +154,17 @@ def advice(pc: Pc) -> dict[str, str]:
     found: dict[str, str] = {}
     for role, order in BEST.items():
         books = [b for name in order for b in SHELF if b.id == name]
-        well = [b for b in books if b.fits(pc) == "card" or (b.sparse and b.fits(pc) == "shared")]
+        well = [b for b in SHELF if b.id in LARGE.get(role, ()) and b.fits(pc) == "card"]
+        well += [b for b in books if b.fits(pc) == "card" or (b.sparse and b.fits(pc) == "shared")]
         # Without a card that holds any of them the smallest one is the only one that is not a torment.
         choice = well[0] if well else min(books, key=lambda b: b.gb) if books else None
         if choice is not None and (room > 0 or choice.gb <= 7 or choice.sparse):
             found[role] = choice.id
         elif books:
             found[role] = min(books, key=lambda b: b.gb).id
+    if found.get("chat") in BEST["light"]:
+        # It is small enough to stay when a game needs the card. Another one would only cost room on the drive.
+        found["light"] = found["chat"]
     return found
 
 

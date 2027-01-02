@@ -73,5 +73,5 @@ def tune(facts: Facts | None, pc: Pc, window: int = WINDOW, measured: Measured |
         options["use_mmap"] = True
     if measured is not None:
         options |= measured.options
-    crowded = pc.card_gb > 0 and facts.needs_gb(window) + LISTENING_GB > pc.card_gb - DESKTOP_GB
+    crowded = pc.card_gb > 0 and facts.card_needs_gb(window) + LISTENING_GB > pc.card_gb - DESKTOP_GB
     return Tune(window, options, facts.tools, facts.thinking, facts.context, crowded)

@@ -94,13 +94,15 @@ PER_LAYER = ".embedding_length_per_layer_input"
 """A model that says this has a table in which it looks up every word. It can be larger than all the rest."""
 
 
-def resting_of(name: str) -> int:
-    """Bytes of the model that stay on the drive while it works. 0 when its file cannot be read."""
+def off_the_card(name: str) -> tuple[int, int]:
+    """Bytes of the model that are never on the graphics card: on the drive, and in the PC's memory. Both 0 when its
+    file cannot be read.
+    """
     files = files_of(fetch.store(), name).get("model", [])
     try:
-        return sum(gguf.resting(p) for p in files)
+        return sum(gguf.resting(p) for p in files), sum(gguf.beside(p) for p in files)
     except (OSError, gguf.NotGguf):
-        return 0
+        return 0, 0
 
 
 def _abilities(facts: Facts | None) -> tuple[str, ...]:

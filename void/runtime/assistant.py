@@ -24,7 +24,7 @@ import httpx
 from void.domain.models import ComponentHealth
 from void.models import learned
 from void.models.choice import load_choices
-from void.models.collection import PER_LAYER, resting_of
+from void.models.collection import PER_LAYER, off_the_card
 from void.models.conductor import Conductor
 from void.models.facts import Facts, read_facts
 from void.models.forms import may_miss, spelled_out
@@ -41,7 +41,7 @@ from void.pictures.catalog import CUTTER, PictureModel
 from void.pictures.catalog import Kind as PictureKind
 from void.pictures.library import LibraryError
 from void.pictures.studio import Studio
-from void.runtime import claims, coding, learning, orders, research
+from void.runtime import claims, coding, learning, orders, reckon, research
 from void.runtime.app_search import AppSearch, on_this_pc, requested_result, shorten
 from void.runtime.base import (
     Chunk,
@@ -692,7 +692,8 @@ class AssistantRuntime:
                 shown = r.json()
                 facts = read_facts(name, shown, self._sizes.get(name, 0))
                 if any(str(k).endswith(PER_LAYER) for k in shown.get("model_info") or ()):
-                    facts = replace(facts, resting=await asyncio.to_thread(resting_of, name))
+                    on_drive, in_memory = await asyncio.to_thread(off_the_card, name)
+                    facts = replace(facts, resting=on_drive, beside=in_memory)
                 self._facts[name] = facts
             elif r.status_code == 404:
                 self._facts[name] = None
@@ -1256,7 +1257,7 @@ class AssistantRuntime:
         if document:
             system += "\n\n# The document you made in this conversation\n" + document
         system += clock_line(datetime.now())
-        user_text = with_time(text, datetime.now())
+        user_text = with_time(text, datetime.now()) + reckon.note(asked)
         if needed_files:
             tools = ", ".join(f"`{t}`" for t in needed_files)
             user_text += (
@@ -1459,6 +1460,7 @@ class AssistantRuntime:
                 or need_move_risk
                 or need_notice_text
                 or site_action
+                or research.on_hand(asked)
             ):
                 plan = plan.model_copy(update={"searches": [], "articles": [], "news": []})
             looked_up: list[Message] = []
