@@ -202,6 +202,7 @@ _BY_OTHERS = {
     "browser_search",
     "browser_click",
 }
+_SEES = {"screen_see", "screen_read", "view_image"}
 _STARTS_CODE = {"run_script", "save_personal_script", "run_personal_script", "save_personal_adapter"}
 _ABOUT_CODE = re.compile(
     r"\b(codes?|coding|scripts?|programs?|python|run|execute|tests?|tested|try\s+it|bugs?|functions?|simulat\w+|"
@@ -960,6 +961,7 @@ class Toolbox:
             or (self._notices_asked and bool(_WANTS_NOTICE_TEXT.search(owner_text)))
         )
         self._private = False
+        self._saw_screen = False
         self._read_others = False
         """Text from the internet came into this turn. It must not get code started that the owner did not ask for."""
         self._owner_text = owner_text
@@ -1154,6 +1156,8 @@ class Toolbox:
         result = self._run(name, args)
         if name in _BY_OTHERS:
             self._read_others = True
+        if name in _SEES:
+            self._saw_screen = True
         if result.verified and name not in _READS and not name.startswith("screen_"):
             self.changes += 1
         if self._stopped:
@@ -2436,11 +2440,21 @@ class Toolbox:
         return ToolResult(f"Volume {state}", True, f"Done. Windows reports the speakers at {state}.")
 
     def _run_python(self, args: dict[str, Any]) -> ToolResult:
-        done = workbench.run_python(self._workspace, str(args.get("code") or ""))
+        done = workbench.run_python(
+            self._workspace,
+            str(args.get("code") or ""),
+            owner=self._owner_text,
+            read_others=self._read_others or self._saw_screen,
+        )
         return self._ran("Ran code", done)
 
     def _run_shell(self, args: dict[str, Any]) -> ToolResult:
-        done = workbench.run_shell(self._workspace, str(args.get("command") or ""))
+        done = workbench.run_shell(
+            self._workspace,
+            str(args.get("command") or ""),
+            owner=self._owner_text,
+            read_others=self._read_others or self._saw_screen,
+        )
         return self._ran("Ran a command", done)
 
     @staticmethod

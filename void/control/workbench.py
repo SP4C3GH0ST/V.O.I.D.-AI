@@ -117,14 +117,16 @@ def _result(done: subprocess.CompletedProcess[str]) -> dict[str, object]:
     }
 
 
-def run_python(workspace: Path, code: str, *, timeout_s: float = TIMEOUT_S) -> dict[str, object]:
+def run_python(
+    workspace: Path, code: str, *, timeout_s: float = TIMEOUT_S, owner: str = "", read_others: bool = False
+) -> dict[str, object]:
     """Run Python VOID wrote, with VOID's interpreter (Pillow and the standard library are installed)."""
     if not code.strip():
         raise WorkbenchError("no code to run")
     if len(code) > MAX_CODE:
         raise WorkbenchError("that code is too long to run")
     try:
-        refuse_if_unsafe(code)
+        refuse_if_unsafe(code, owner=owner, read_others=read_others)
     except ValueError as e:
         raise WorkbenchError(str(e)) from e
     folder = work_dir(workspace)
@@ -136,14 +138,16 @@ def run_python(workspace: Path, code: str, *, timeout_s: float = TIMEOUT_S) -> d
         script.unlink(missing_ok=True)
 
 
-def run_shell(workspace: Path, command: str, *, timeout_s: float = TIMEOUT_S) -> dict[str, object]:
+def run_shell(
+    workspace: Path, command: str, *, timeout_s: float = TIMEOUT_S, owner: str = "", read_others: bool = False
+) -> dict[str, object]:
     """Run a PowerShell command on this PC."""
     if not command.strip():
         raise WorkbenchError("no command to run")
     if len(command) > MAX_CODE:
         raise WorkbenchError("that command is too long to run")
     try:
-        refuse_if_unsafe(command)
+        refuse_if_unsafe(command, owner=owner, read_others=read_others)
     except ValueError as e:
         raise WorkbenchError(str(e)) from e
     return _run(
