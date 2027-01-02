@@ -58,6 +58,8 @@ async def _run(
         body = json.loads(request.content)
         if "say" in str(body.get("format")):  # "remember that ..."
             return _reply(json.dumps(form or {}))
+        if "calculations" in str(body.get("format")):
+            return _reply(json.dumps(form or {}))
         if "headers" in str(body.get("format")):  # the form of a file the model only talked about
             return _reply(json.dumps(form or {}))
         if "format" in body:  # the planning step before every answer
@@ -115,6 +117,25 @@ async def test_facts_are_looked_up_before_the_model_answers(
     ]
     asked = next(m["content"] for m in sent if m["content"].startswith("tell it"))
     assert "the story" in asked and ("900" in asked or "briefing" in asked)
+
+
+@pytest.mark.parametrize("looks_up", [False, True])
+async def test_a_sum_is_worked_out_before_the_model_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, looks_up: bool
+) -> None:
+    monkeypatch.setattr(
+        search, "article", lambda name: {"title": name, "url": "https://x.org", "text": "Museums"}
+    )
+    text = "The north gate counted 4,120 people, the river gate 2,880. How many came through both together?"
+    plan = {"length": "short"} | ({"articles": ["Museum"]} if looks_up else {})
+    form = {"calculations": ["4120 + 2880"]}
+    _, bodies = await _run(tmp_path, lambda _n, _b: _reply("7,000."), plan, form, text=text)
+    asked = next(m["content"] for m in bodies[0]["messages"] if "north gate" in m["content"])
+    assert "4,120 + 2,880 = 7,000" in asked
+    _, bodies = await _run(
+        tmp_path, lambda _n, _b: _reply("7,000."), plan, {"calculations": "none"}, text=text
+    )
+    assert all("worked this out" not in m["content"] for m in bodies[0]["messages"])
 
 
 async def test_an_unusable_plan_does_not_stop_the_answer(tmp_path: Path) -> None:

@@ -1467,7 +1467,7 @@ class AssistantRuntime:
             async for event in self._look_up(plan, toolbox, looked_up):
                 yield event
             messages[-1]["content"] += "\n\n" + research.brief(plan, bool(looked_up), spoken=spoken)
-            if not looked_up and not needed_forced and not needed_files and reckon.to_work_out(asked):
+            if not needed_forced and not needed_files and reckon.to_work_out(asked):
                 messages[-1]["content"] += await self._reckoned(planner, messages, toolbox, asked)
             messages.extend(looked_up)
         for step in range(step_cap + 1):

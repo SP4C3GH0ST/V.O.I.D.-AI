@@ -128,8 +128,8 @@ _KNOWN = frozenset(Decimal(n) for n in (24, 30, 52, 60, 100, 365, 1000, 3600))
 """Numbers that belong to a calculation without standing in the text, besides the small ones."""
 FORM: dict[str, Any] = {
     "type": "object",
-    "properties": {"calculation": {"type": "string"}},
-    "required": ["calculation"],
+    "properties": {"calculations": {"type": "array", "items": {"type": "string"}, "maxItems": 4}},
+    "required": ["calculations"],
 }
 
 
@@ -144,18 +144,34 @@ def question(text: str) -> str:
     return (
         f"{text}\n\n---\nDo not answer yet. Which calculation gives the answer to my question above? Write it with "
         "digits, + - * / and brackets, and only with numbers that I gave, such as 120 + 45 or (900 - 300) / 4. Do not "
-        "work it out. Leave it empty when nothing has to be calculated."
+        "work it out. One calculation for each result that I ask for, and none when nothing has to be calculated."
     )
 
 
 def worked_out(content: str, text: str) -> str:
-    """The note with the result of the calculation the model named. Empty when it is none, or not made of the numbers in
-    the text.
+    """The note with the results of the calculations the model named. Empty when there is none, or when one is not made
+    of the numbers in the text or of the results before it.
     """
     try:
-        said = str(json.loads(content)["calculation"])
+        named = [str(c) for c in json.loads(content)["calculations"]][:4]
     except (ValueError, KeyError, TypeError):
         return ""
+    given = {_value(n) for n in re.findall(_NUMBER, text)}
+    done: list[str] = []
+    for calculation in named:
+        if not calculation.strip():
+            continue
+        worked = _exactly(calculation, given)
+        if worked is None:
+            return ""
+        shown, result = worked
+        given |= {result, round(result, 2)}
+        done.append(f"{shown} = {_said(result)}")
+    return _told(list(dict.fromkeys(done)))
+
+
+def _exactly(said: str, given: set[Decimal]) -> tuple[str, Decimal] | None:
+    """A calculation as it is shown, and its result. None when it is none, or holds a number from nowhere."""
     plain = re.sub(r"(?<=\d),(?=\d{3}\b)", "", said.partition("=")[0])
     for sign, ours in {"\u00d7": "*", "\u00f7": "/", "\u2212": "-", "\u2013": "-"}.items():
         plain = plain.replace(sign, ours)
@@ -165,15 +181,14 @@ def worked_out(content: str, text: str) -> str:
         or not re.fullmatch(r"[\d\s.()+*/-]+", plain)
         or not re.search(r"[\d)] [-+*/] [\d(]", plain)
     ):
-        return ""
-    given = {_value(n) for n in re.findall(_NUMBER, text)}
+        return None
     used = [Decimal(n) for n in re.findall(r"\d+(?:\.\d+)?", plain)]
     if not any(n in given for n in used) or any(n not in given and n not in _KNOWN and n > 12 for n in used):
-        return ""
+        return None
     try:
         with localcontext() as context:
             context.prec = 40
             shown = re.sub(r"\d+(?:\.\d+)?", lambda m: _said(Decimal(m[0])), plain)
-            return _told([f"{shown} = {_said(_work(ast.parse(plain, mode='eval').body))}"])
+            return shown, _work(ast.parse(plain, mode="eval").body)
     except (SyntaxError, ValueError, RecursionError, ArithmeticError):
-        return ""
+        return None

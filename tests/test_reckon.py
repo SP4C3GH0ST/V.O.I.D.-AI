@@ -111,8 +111,8 @@ def test_questions_that_need_no_calculation_of_their_own(text: str) -> None:
 def test_only_a_calculation_with_the_numbers_of_the_text_counts() -> None:
     text = "The north gate counted 4,120 people and the river gate 2,880, a quarter of them pupils. How many together?"
 
-    def told(calculation: str) -> str:
-        return reckon.worked_out(json.dumps({"calculation": calculation}), text)
+    def told(*calculations: str) -> str:
+        return reckon.worked_out(json.dumps({"calculations": calculations}), text)
 
     assert "4,120 + 2,880 = 7,000" in told("4120 + 2880") and "digits, as 7,000" in told(
         "4,120+2,880 = 6,990"
@@ -129,4 +129,7 @@ def test_only_a_calculation_with_the_numbers_of_the_text_counts() -> None:
         "4120 ** 9 ** 9",
     ):
         assert told(wrong) == "", wrong
-    assert reckon.worked_out("no form", text) == ""
+    assert reckon.worked_out("no form", text) == "" == told()
+    both = told("4120 - 2880", "1240 / 4")
+    assert "4,120 - 2,880 = 1,240; 1,240 / 4 = 310" in both and "as 1,240 and 310" in both
+    assert told("4120 + 2880", "7000 * 13.5") == "", "one that is made up spoils the rest"
