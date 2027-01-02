@@ -10,9 +10,8 @@ What is in this repository and was not made for V.O.I.D. Packages that are fetch
 | Share Tech Mono, a font | `apps/desktop/src/fonts/share-tech-mono-400.woff2` | Carrois Type Design, Ralph du Carrois | SIL Open Font License 1.1, [`OFL-ShareTechMono.txt`](../apps/desktop/src/fonts/OFL-ShareTechMono.txt) |
 | The shape of the face | `apps/desktop/src/core/head.bin` | ICT-FaceKit, USC Institute for Creative Technologies | MIT, [`head.LICENSE.txt`](../apps/desktop/src/core/head.LICENSE.txt) |
 | The model that takes echo out of the microphone sound | `void/voice/models/echo.onnx` | DTLN-aec, Nils L. Westhausen and Bernd T. Meyer | MIT, [`LICENSE.txt`](../void/voice/models/LICENSE.txt) |
-| The picture in the taskbar and tray icon | `void.ico`, `tray.png`, `icon-taskbar.png` in `apps/desktop/assets` | A stock picture from Pngtree, changed | Pngtree's terms, not those of this repository. The picture itself is not included. Whoever passes V.O.I.D. on should use an icon of their own |
 
-The yellow brain in the window (`apps/desktop/assets/icon.png`) was made with an image generator from a description. The 3D brain is drawn by the program from formulas, and the animated icon and the start screen come from it.
+The yellow brain in the window (`apps/desktop/assets/icon.png`) was made with an image generator from a description, and the icon in the taskbar and the tray is drawn from it (`scripts/make_taskbar_icon.py`). The 3D brain is drawn by the program from formulas, and the animated icon and the start screen come from it.
 
 ## Fetched on the owner's PC, and not part of the repository
 

@@ -2,7 +2,7 @@ import { nativeImage, type BrowserWindow, type Tray } from "electron";
 import path from "node:path";
 
 /**
- * OS chrome uses the black zoomed mesh (void.ico / tray.png) so taskbar matches the shortcut.
+ * OS chrome uses the yellow net on a black tile (void.ico / tray.png) so taskbar matches the shortcut.
  * The in-app topbar brand uses yellow icon.png from the renderer — do not overwrite with that here.
  */
 export function applyStaticIcon(assets: string, window: BrowserWindow, tray: Tray): () => void {

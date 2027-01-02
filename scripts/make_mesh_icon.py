@@ -1,7 +1,8 @@
-"""Build VOID mesh-brain marks (two variants).
+"""Build the VOID mesh-brain mark of the window.
 
 - icon.png (+ public favicon): neon yellow mesh for the in-app window brand — full brain, no crop
-- void.ico + tray.png: black mesh — taskbar, tray, Desktop/Start shortcuts (full brain)
+
+The icon of the taskbar, the tray and the shortcuts comes from make_taskbar_icon.py.
 
 Do not use make_icons.py for the app mark (that rebuilds the old procedural gold brain).
 
@@ -67,15 +68,6 @@ def yellow_window(arr: np.ndarray) -> Image.Image:
     return _fit_square(mesh, margin=0.20).resize((1024, 1024), Image.Resampling.LANCZOS)
 
 
-def black_taskbar(arr: np.ndarray) -> Image.Image:
-    """Black wire mesh — taskbar / tray / shortcuts (full brain fitted)."""
-    lum = _luminance(arr)
-    alpha = np.where(lum > 18, 255, np.where(lum > 8, ((lum - 8) / 10 * 255), 0)).astype(np.uint8)
-    mesh = Image.fromarray(np.dstack([np.zeros((*alpha.shape, 3), np.uint8), alpha]), "RGBA")
-    mesh = mesh.filter(ImageFilter.MaxFilter(5))
-    return _fit_square(mesh, margin=0.20).resize((1024, 1024), Image.Resampling.LANCZOS)
-
-
 def _write_ico(master: Image.Image, path: Path) -> None:
     sizes = [(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)]
     icons = [master.resize(s, Image.Resampling.LANCZOS) for s in sizes]
@@ -92,11 +84,8 @@ def main() -> None:
         shutil.copy(src, local)
 
     window = yellow_window(arr)
-    taskbar = black_taskbar(arr)
 
     window.save(OUT / "icon.png")
-    taskbar.resize((64, 64), Image.Resampling.LANCZOS).save(OUT / "tray.png")
-    _write_ico(taskbar, OUT / "void.ico")
 
     shutil.copy(OUT / "icon.png", PUB / "icon.png")
     _write_ico(window, PUB / "favicon.ico")
@@ -109,7 +98,6 @@ def main() -> None:
         (OUT / name).unlink(missing_ok=True)
 
     print(f"window brand:  {OUT / 'icon.png'}  (yellow, full)")
-    print(f"taskbar/shortcut: {OUT / 'void.ico'} + tray.png  (black, full)")
 
 
 if __name__ == "__main__":
