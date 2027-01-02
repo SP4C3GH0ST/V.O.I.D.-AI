@@ -19,10 +19,12 @@ Sixteen everyday requests, sent through the real program: a greeting, 17 percent
 
 | Graphics card | Memory | Language model | Right | All sixteen took |
 |---|---|---|---|---|
+| 24 GB, answers only, see below | 64 GB | Gemma 4 26B | 16 of 16 | not measured |
 | 16 GB, the PC it was built on | 32 GB | Gemma 4 12B, gpt-oss 20B for pages | 15 of 16 | about 2½ minutes, models on a slow USB drive |
 | 8 GB | 16 GB | Gemma 4 E4B | 16 of 16 | 86 seconds |
 | 6 GB | 16 GB | Gemma 4 E2B | 13 of 16 | 105 seconds |
 
+- **With 24 GB** only the answers were tested. The model does not fit in the 16 GB of the test PC, so a part of it ran from normal memory, and the sixteen tasks took almost five minutes there. Expect less on a card that holds it whole.
 - **With 16 GB** the miss was an explanation in three sentences instead of two.
 - **With 8 GB** three earlier rounds of fifteen requests had one miss each: a right result written out in words, three sentences instead of two, and a question asked back instead of "I do not know". So expect a slip now and then.
 - **With 6 GB** the misses were real ones: it did not add two numbers that stood in the text, got three of five word problems wrong, and a Word document of "about one page" had about 80 words. That is why 8 GB is the minimum.

@@ -18,7 +18,7 @@ Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each ends at a 
 | — | Post-7 hardening H1–H5 (voice stop, desktop, PC hands, general work, security) | Unit suites + notes | 28 Dec 2026 | **Pushed.** [Notes](acceptance/hardening-2026-12-28.md) |
 | — | Post-7 hardening H8–H13 (personal split, projects, desktop, code checks) | Unit, database and desktop suites | 29 Dec 2026 | **Pushed.** [Notes](PROGRESS.md) |
 | — | Post-7 hardening H14–H32 (conversation, tasks, PC control, install, voices, documents, Code, learning, any open model, pictures and videos, one list of models, quick answers first, fixed packages below OpenClaw) | Unit, database, desktop and live suites | 30 and 31 Dec 2026 | **Pushed.** [Notes](PROGRESS.md) |
-| — | H33 Public release: review, three weak spots closed, licences of others, film of the program, faster videos from a slow drive, thumbnails from the owner's photos | Unit, database, desktop | 1 and 2 Jan 2027 | **Pushed.** [Notes](PROGRESS.md) |
+| — | H33 Public release: review, three weak spots closed, licences of others and its own, film of the program, faster videos from a slow drive, thumbnails from the owner's photos, its own icon, a Windows setup program, the smallest PC measured | Unit, database, desktop | 1 and 2 Jan 2027 | **Pushed.** [Notes](PROGRESS.md) |
 | 8 | Phone access, installer, hardening | T20, T22–T25 | | **Next.** A first installer came with H18, a Windows setup program with H33; phone access is not started |
 | 9 | Polished avatar (optional) | | | Not started as a phase; an early talking face came with Phase 3 |
 
