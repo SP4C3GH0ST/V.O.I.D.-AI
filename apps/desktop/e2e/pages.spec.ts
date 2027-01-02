@@ -34,6 +34,8 @@ test("a memory category shows its memories below, also after the speech list", a
   const { page } = main;
   await page.getByRole("button", { name: "Memory", exact: true }).click();
   const kinds = page.getByRole("group", { name: "Memory classifications" });
+  // The folders come from a second request, a moment after the memories.
+  await expect(kinds.getByRole("button", { name: "voice (1)" })).toBeVisible();
   const names = await kinds.getByRole("button").allTextContents();
   expect(names).toEqual(expect.arrayContaining(["All (4)", "preference (2)", "home (2)", "voice (1)"]));
 
