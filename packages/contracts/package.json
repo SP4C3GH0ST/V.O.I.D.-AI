@@ -2,6 +2,7 @@
   "name": "@void/contracts",
   "version": "0.1.0",
   "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
   "description": "TypeScript types generated from the V.O.I.D. API OpenAPI document. Do not edit src/api.ts by hand.",
   "type": "module",
   "types": "./src/index.ts",

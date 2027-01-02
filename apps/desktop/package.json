@@ -2,6 +2,7 @@
   "name": "@void/desktop",
   "version": "0.1.0",
   "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
   "description": "V.O.I.D. desktop shell. The renderer is sandboxed; only the main process talks to the local API.",
   "main": "dist-electron/main.js",
   "scripts": {

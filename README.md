@@ -336,4 +336,14 @@ After a change to the API, run `npm run contracts`. GitHub runs the checks on ev
 | [`docs/acceptance/`](docs/acceptance/), [`docs/adr/`](docs/adr/) | Evidence for each phase, and decisions |
 | [`VOID_BUILD_SPEC.md`](VOID_BUILD_SPEC.md) | The full plan |
 
-V.O.I.D. builds on open source, among others FastAPI, PostgreSQL, Electron, React, Three.js, Monaco, Ollama, faster-whisper, Kokoro and stable-diffusion.cpp. [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md) names the parts made by others and their licences. This repository has no licence of its own yet: you may look at it and fork it on GitHub, and all other rights stay with its owner.
+V.O.I.D. builds on open source, among others FastAPI, PostgreSQL, Electron, React, Three.js, Monaco, Ollama, faster-whisper, Kokoro and stable-diffusion.cpp. [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md) names the parts made by others and their licences.
+
+## Licence
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md). In short, and the full text is what counts:
+
+- **You may** use V.O.I.D. free of charge, look into all of it, change it, and pass it on with or without your changes, for yourself, for study, and in schools, charities and public institutions.
+- **You may not** sell it, build it into something that is sold, or use it in a business. For that, ask its owner first.
+- Whoever gets a copy from you has to get the licence and its first line too.
+
+The code is open to everyone, but this is not "open source" in the strict sense of the word, because that would allow commercial use. Parts made by others keep their own licences. If you want to send a change, read [`CONTRIBUTING.md`](CONTRIBUTING.md).

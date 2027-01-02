@@ -1,6 +1,6 @@
 # Parts made by others
 
-What is in this repository and was not made for V.O.I.D. Packages that are fetched when it is installed (see `uv.lock` and the `package-lock.json` files) come with their own licence and are not listed one by one.
+What is in this repository and was not made for V.O.I.D. These parts keep their own licences; [`LICENSE.md`](../LICENSE.md) is for the rest. Packages that are fetched when it is installed (see `uv.lock` and the `package-lock.json` files) come with their own licence and are not listed one by one.
 
 ## In the repository
 

@@ -17,6 +17,7 @@
 - The buttons under the message box stay together. On a window about 1,500 pixels wide, the usual size on a laptop, the arrow for sending stood alone on a second line.
 - "Five slides" in words counts like "5 slides". Before, only digits did. The number is a guide for the length, not exact.
 - **Looked through for the public:** every file for keys and personal details, all earlier versions for keys, all packages for known faults, and the places where V.O.I.D. touches the PC, the network and the disk by reading them. Details of the PC it was built on are out of the documents.
+- **A licence:** [PolyForm Noncommercial 1.0.0](../LICENSE.md). Anyone may use, change and share V.O.I.D. free of charge, and nobody may sell it or use it in a business without asking its owner. [`CONTRIBUTING.md`](../CONTRIBUTING.md) says what goes for changes by others.
 - **Licences of parts made by others** are now in the repository, with a list: [`THIRD_PARTY.md`](THIRD_PARTY.md). The icon in the taskbar came from a stock picture; it is now V.O.I.D.'s own yellow net.
 - GitHub now looks for keys, known faults in packages and weak spots in the code by itself, and takes reports of weak spots in private.
 
