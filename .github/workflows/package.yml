@@ -25,9 +25,9 @@ jobs:
         shell: powershell
     steps:
       - run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "26"
       - run: uv sync --frozen
@@ -41,11 +41,18 @@ jobs:
         run: |
           .\scripts\package.ps1 -OutDir "$env:RUNNER_TEMP\out"
           .\scripts\package.ps1 -OutDir "$env:RUNNER_TEMP\newer" -PretendedVersion 99.0.0
+      - name: Look for newer models
+        run: |
+          # Only a warning: the page belongs to Ollama and may change. Then scripts/new-models.ps1 has to follow.
+          .venv\Scripts\python.exe -m void.models.table | Out-File "$env:RUNNER_TEMP\table.tsv" -Encoding utf8
+          try { $new = @(.\scripts\new-models.ps1 -Table "$env:RUNNER_TEMP\table.tsv" -Card 16 -Memory 32) } catch { $new = @(); Write-Host $_ }
+          $new   # the first line names the columns
+          if ($new.Count -lt 2) { Write-Host '::warning::No newer models were found in the library of Ollama. Is the page still built as scripts/new-models.ps1 expects?' }
       - name: Install, compare, update, uninstall
         run: |
           $setup = (Get-Item "$env:RUNNER_TEMP\out\VOID-Setup-*.exe").FullName
           .\scripts\try-package.ps1 -Setup $setup -Prepare -Throwaway -Newer "$env:RUNNER_TEMP\newer\VOID-Setup-99.0.0.exe"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: VOID-Setup
           path: ${{ runner.temp }}/out
