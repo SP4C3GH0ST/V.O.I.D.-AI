@@ -56,7 +56,7 @@ def test_open_website_refuses_youtube_watch_for_music(tmp_path: Path) -> None:
 
 
 def test_asr_rufus_dussault_inner_bloom_is_the_real_track() -> None:
-    ask = "Can you open YouTube music and play Rufus Dussault's Inner Bloom?"
+    ask = "Please open YouTube Music and play Rufus Dussault's Inner Bloom"
     action = requested_site_action(ask)
     assert action is not None and action.play
     assert action.query is not None

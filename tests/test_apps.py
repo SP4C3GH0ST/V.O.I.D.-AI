@@ -141,8 +141,8 @@ def test_play_ask_keeps_watch_url_and_retry_offers_open(tmp_path: Path, opened: 
     box._readable.add(watch)
     assert box.run("open_website", {"url": results}).verified
     assert opened[-1] == watch
-    # "I don't see any video" still authorizes open_website / focus.
-    retry = Toolbox(tmp_path, "I don't see any video. I don't see any video.")
+    # "I can't see the video" still authorizes open_website / focus.
+    retry = Toolbox(tmp_path, "I can't see the video. There is no video.")
     names = {s["function"]["name"] for s in retry.specs()}
     assert "open_website" in names and "focus_window" in names
     assert apps.first_youtube_watch([results, watch]) == watch

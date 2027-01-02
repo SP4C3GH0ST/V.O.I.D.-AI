@@ -58,21 +58,21 @@ def test_a_complaint_does_not_search_the_pasted_chat() -> None:
         "DID NOT PLAY MUSIC INSTEAD SEARCHED THIS Can you create an artifact like a proper, "
         "colorful website about Formula 1. Run it right here."
     )
-    history = [{"role": "user", "content": "play Michael Kiva Nuka's Hero on YouTube Music"}]
+    history = [{"role": "user", "content": "please play Michael Kiva Nuka's Solid Ground on YouTube Music"}]
     action = requested_site_action(complaint, history)
     assert action is not None
     assert action.site == "music.youtube.com"
     assert action.query is not None
     assert "kiwanuka" in action.query.lower()
-    assert "hero" in action.query.lower()
+    assert "solid ground" in action.query.lower()
     assert "artifact" not in action.query.lower()
     assert "formula" not in action.query.lower()
 
 
 def test_play_keeps_the_song_title() -> None:
-    action = requested_site_action("play Michael Kiva Nuka's Hero on YouTube Music")
+    action = requested_site_action("please play Michael Kiva Nuka's Solid Ground on YouTube Music")
     assert action is not None and action.play
-    assert action.query is not None and "hero" in action.query.lower()
+    assert action.query is not None and "solid ground" in action.query.lower()
     assert "kiwanuka" in action.query.lower()
     assert "youtube" not in action.query.lower()
 

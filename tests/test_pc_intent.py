@@ -8,7 +8,7 @@ def test_close_settings() -> None:
 
 def test_edge_search_query() -> None:
     assert (
-        requested_edge_search("Can you open Microsoft Edge and on it search cute cat pictures?")
-        == "cute cat pictures"
+        requested_edge_search("Could you open Microsoft Edge and on it search old lighthouse pictures?")
+        == "old lighthouse pictures"
     )
     assert requested_edge_search("Open Chrome and search cats") is None

@@ -28,7 +28,7 @@ REAL = Use("Audacity.exe", 70, "Desk microphone", 0.2)
     ("said", "order"),
     [
         (
-            "Listen. I want you to open Audacity and on it start recording a track.",
+            "Okay. I want you to open Audacity and on it start recording.",
             Order(RECORD, "Audacity", True),
         ),
         (
@@ -157,7 +157,7 @@ async def test_the_app_is_opened_once_and_recorded_in_once(
 ) -> None:
     pc = Recorder(monkeypatch)
     pc.dialogs = [("Welcome to Audacity!", ["OK", "Close"]), ("New version", ["Install", "Remind me later"])]
-    said = "Listen. I want you to open Audacity and on it start recording a track."
+    said = "Okay. I want you to open Audacity and on it start recording."
     chunks, bodies = await _run(tmp_path, lambda _n, _b: _reply("not needed"), text=said)
     assert bodies == [], "no model is needed for this"
     assert pc.starts == 1 and pc.pressed == ["Remind me later", "Close", "Record"] and pc.on

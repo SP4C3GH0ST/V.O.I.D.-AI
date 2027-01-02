@@ -48,7 +48,7 @@ def test_brightness_ask_does_not_become_a_research_project() -> None:
     assert "set_brightness" in note
     assert "propose_agents" not in note
     assert "create_project" not in note
-    assert "set_brightness" in requested_pc_tools("Can you increase the brightness of the second monitor?")
+    assert "set_brightness" in requested_pc_tools("Please increase the brightness of the left monitor")
     assert is_pc_control_topic("Globex Monitor Brightness Automation")
 
 
