@@ -117,9 +117,11 @@ async def write(
             f"\n\nFacts to use, and the only figures you may give:\n\n{material}" if material else ""
         )
     best: Page | None = None
+    was = now
+    """The page that is to be given back whole, with something changed in it."""
     for attempt in range(3):
         html = ""
-        async for piece in _spoken(speak, rules, asked, window):
+        async for piece in _spoken(speak, rules, asked, window, again=was):
             if isinstance(piece, Stage):
                 yield piece
             else:
@@ -142,11 +144,13 @@ async def write(
         if attempt < 2:
             yield Stage("Fixing what does not work yet")
             if html and re.search(r"</html>\s*$", html, re.I):
+                was = html
                 asked = _MEND.format(
                     html=html,
                     wish="It has these faults:\n" + "\n".join(f"- {f}" for f in found) + "\nPut them right.",
                 )
             else:
+                was = ""
                 asked = (
                     f"{request}\n\nYour last answer was cut off. Write a complete page in at most 450 lines."
                 )
@@ -154,11 +158,26 @@ async def write(
         yield best
 
 
-async def _spoken(speak: Speak, rules: str, asked: str, window: int) -> AsyncIterator[Stage | str]:
+def _room(read: int, again: int, window: int) -> tuple[int, int]:
+    """How long the answer may get, and the conversation it needs, in tokens. `again`: the page that is given back.
+
+    A longer conversation than usual makes Ollama load the whole model anew, from a slow drive for minutes. So an
+    answer gets less room than it could have, as long as it surely fits.
+    """
+    most = min(8_400, int(again * 1.4) + 1_000) if again else 8_400
+    least = int(again * 1.15) + 500 if again else 6_500
+    left = window - read - 200
+    most = min(most, max(left, least))
+    return most, read + most + 200
+
+
+async def _spoken(
+    speak: Speak, rules: str, asked: str, window: int, *, again: str = ""
+) -> AsyncIterator[Stage | str]:
     """The model's page as it is being written, with a line on how far it is."""
     # Three and a half characters make about one token of HTML.
-    needs = int((len(rules) + len(asked)) / 3.4) + 8_600
-    options: dict[str, Any] = {"temperature": 0.7, "num_predict": 8_400}
+    most, needs = _room(int((len(rules) + len(asked)) / 3.4), int(len(again) / 3.4), window)
+    options: dict[str, Any] = {"temperature": 0.7, "num_predict": most}
     if needs > window:
         options["num_ctx"] = min(32_768, (needs // 4_096 + 1) * 4_096)
     said, shown = "", 0

@@ -264,6 +264,18 @@ async def test_a_page_with_faults_is_mended(tmp_path: Path, monkeypatch: pytest.
     assert pages.save(tmp_path, page, path) == path and pages.save(tmp_path, page) != path
 
 
+def test_mending_a_page_does_not_load_the_model_anew() -> None:
+    usual = 12_288
+    for page in (2_000, 3_500, 4_600):
+        most, needs = pages._room(900 + page, page, usual)
+        assert needs <= usual and most > page * 1.15
+    assert pages._room(900, 0, usual) == (8_400, 9_500)
+    assert pages._room(5_000, 0, usual) == (7_088, usual), "a page with facts to use"
+    most, needs = pages._room(8_500, 7_600, usual)
+    assert most > 7_600 * 1.15 or most == 8_400
+    assert needs > usual, "only a page that would be cut off gets a longer conversation"
+
+
 def test_wishes_about_a_page() -> None:
     assert pages.wants_change("make the snake faster") and pages.wants_change("the score is not counting")
     assert not pages.wants_change("make it louder, the volume is low") and not pages.wants_change(
