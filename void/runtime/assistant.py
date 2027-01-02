@@ -35,7 +35,9 @@ from void.models.tune import Tune, tune
 from void.personal import habits
 from void.personal.profile import address, lighting_app, names_own_app, tile_app
 from void.pictures import studio as paintings
+from void.pictures import thumbnail
 from void.pictures import wish as wishes
+from void.pictures.catalog import CUTTER, PictureModel
 from void.pictures.catalog import Kind as PictureKind
 from void.pictures.library import LibraryError
 from void.pictures.studio import Studio
@@ -2240,19 +2242,27 @@ class AssistantRuntime:
         studio = self._studio
         name = address()
         sir = f", {name}" if name else ""
-        if studio is None or studio.engine.build is None:
+        rest = wishes.agreed(asked)
+        text = asked if rest is None else rest
+        before = await asyncio.to_thread(paintings.last, self._workspace, key, history)
+        photos: wishes.How | None = None
+        if studio is not None and (wanted is None or wanted.kind == "picture"):
+            if thumbnail.wanted(text):
+                photos = "new"
+            elif before is not None and before.layout:
+                photos = thumbnail.then(text)
+        if studio is None or (studio.engine.build is None and photos is None):
             if wanted is not None:
                 yield Delta(said := f"I cannot make {wanted.kind}s on this kind of computer{sir}.")
                 yield Completed(said)
             return
-        rest = wishes.agreed(asked)
-        text = asked if rest is None else rest
-        before = await asyncio.to_thread(paintings.last, self._workspace, key, history)
         filmed = before is not None and before.kind == "video"
         painted = before is not None and not filmed
         kind: PictureKind = "video"
         how: wishes.How | None
-        if wanted is not None:
+        if photos is not None:
+            kind, how = "picture", photos
+        elif wanted is not None:
             kind, how = wishes.settled(text, wanted.kind, had_picture=painted, had_video=filmed)
         else:
             how = wishes.film(text, had_picture=painted, had_video=filmed)
@@ -2260,9 +2270,10 @@ class AssistantRuntime:
                 kind, how = "picture", wishes.wish(text, had_picture=painted)
         if how is None:
             return
-        maker = await asyncio.to_thread(
-            studio.pick, kind, paintings.settings_for(kind, how, wanted, before).model
-        )
+        maker: PictureModel | None = CUTTER
+        if photos is None:
+            chosen = paintings.settings_for(kind, how, wanted, before).model
+            maker = await asyncio.to_thread(studio.pick, kind, chosen)
         if maker is None:
             said = (
                 f"I cannot make videos here{sir}: the licence of the video model I know leaves this country out. "
@@ -2308,6 +2319,22 @@ class AssistantRuntime:
 
         async def ask(prompt: str, form: dict[str, Any]) -> str:
             return await self.fill(model, prompt, form, 900)
+
+        if photos is not None:
+            making = paintings.from_photos(
+                photos,
+                text,
+                ask=ask,
+                workspace=self._workspace,
+                key=key,
+                before=before,
+                address=name,
+                wanted=wanted,
+            )
+            async with reading(making) as events:
+                async for event in events:
+                    yield event
+            return
 
         painting = paintings.make(
             how,

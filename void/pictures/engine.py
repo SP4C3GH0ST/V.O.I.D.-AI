@@ -12,6 +12,7 @@ import binascii
 import contextlib
 import json
 import logging
+import mmap
 import os
 import re
 import secrets
@@ -19,6 +20,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 from collections.abc import AsyncGenerator, Mapping
@@ -58,6 +60,12 @@ _IN_BITS: tuple[Role, ...] = ("llm", "connector")
 MEMORY_LEFT = 3 * pc.GB
 """What the other programs of this PC keep while a model is read ahead."""
 _PIECE = 8 * 1024 * 1024
+ITS_OWN = 4 * pc.GB
+"""What the engine itself keeps in the memory while it films."""
+LEFT_OVER = 2 * pc.GB
+"""What stays free beside that."""
+FROM_THE_FILE = ("--params-backend", "disk")
+"""It gives back what it has used, and looks into the file again at the next step."""
 
 _COUNTED = re.compile(r"\|\s*(\d+)/(\d+) - +[\d.]+(?:s/it|it/s)")
 
@@ -117,6 +125,40 @@ async def read_ahead(parts: Mapping[Role, Path]) -> AsyncGenerator[Step]:
                 yield Step("reading", min(99, done * 100 // total), 100)
         finally:
             file.close()
+
+
+def to_keep(model: PictureModel, parts: Mapping[Role, Path]) -> tuple[Path, int] | None:
+    """The file of a video model that is looked into again at every step, and how much of it can stay in the memory.
+
+    That happens when it is larger than the graphics card. From a slow drive it takes minutes each time: Windows
+    forgets the beginning while it reads the end, unless all of it fits.
+    """
+    path = parts.get("diffusion_model")
+    if model.kind != "video" or path is None or not path.is_file() or not pc.slow(path):
+        return None
+    size = path.stat().st_size
+    card = (pc.graphics_memory_gb() - pc.card_in_use_gb() - SPARE_GB) * pc.GB
+    most = min(size, pc.free_memory() - ITS_OWN - LEFT_OVER)
+    return (path, most) if size + 2 * pc.GB > card and most > size / 3 else None
+
+
+def keep(path: Path, most: int, here: threading.Event, enough: threading.Event) -> None:
+    """Read the first part of a file in one go, say that it is `here`, and hold on to it until that is enough.
+
+    The engine finds this part in the memory at every step. Windows may still take it back at any time when another
+    program needs the room.
+    """
+    with (
+        contextlib.suppress(OSError, ValueError),
+        path.open("rb", 0) as file,
+        mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as held,
+    ):
+        at = 0
+        while at < most and not enough.is_set() and (got := len(file.read(_PIECE))):
+            _ = held[at : at + got : mmap.PAGESIZE]
+            at += got
+        here.set()
+        enough.wait()
 
 
 async def fetch(
@@ -337,12 +379,22 @@ class Engine:
 
     async def paint(self, job: Job, parts: Mapping[Role, Path]) -> AsyncGenerator[Step | Painted]:
         """One picture or video. The engine is gone again afterwards, whatever happened."""
+        here, enough, keeping = threading.Event(), threading.Event(), None
         try:
             async with contextlib.aclosing(read_ahead(parts)) as reading:
                 async for step in reading:
                     yield step
+            if kept := await asyncio.to_thread(to_keep, job.model, parts):
+                yield Step("loading")
+                keeping = threading.Thread(
+                    target=keep, args=(*kept, here, enough), name="keep-model", daemon=True
+                )
+                keeping.start()
+                # Not at the same time as the engine: two that read from one hard disk make it jump about.
+                while keeping.is_alive() and not here.is_set():  # noqa: ASYNC110
+                    await asyncio.sleep(ASK_EVERY_S)
             yield Step("starting")
-            client = await self._start(parts, job.model.flags)
+            client = await self._start(parts, (*job.model.flags, *(FROM_THE_FILE if kept else ())))
             films = job.model.kind == "video"
             order = _order(job, parts.get("adapter"))
             asked = await client.post(f"/sdcpp/v1/{'vid' if films else 'img'}_gen", json=order)
@@ -374,7 +426,10 @@ class Engine:
         except httpx.HTTPError as e:
             raise EngineError(f"The picture engine broke off. {self._last_words()}".strip()) from e
         finally:
+            enough.set()
             await asyncio.shield(self.stop())
+            if keeping is not None:
+                await asyncio.to_thread(keeping.join, 5)
 
     async def stop(self) -> None:
         client, self._client = self._client, None

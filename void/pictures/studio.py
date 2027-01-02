@@ -23,7 +23,7 @@ from void.models.choice import load_choices
 from void.models.facts import Facts
 from void.models.learned import Measured, all_measured, counts, signature
 from void.personal import models
-from void.pictures import library, reel
+from void.pictures import library, reel, thumbnail
 from void.pictures.catalog import MODELS, OFFERED, Kind, Part, PictureModel
 from void.pictures.engine import Engine, EngineError, Job, Painted, Step, fetch_parts
 from void.pictures.library import LibraryError
@@ -33,10 +33,12 @@ from void.pictures.wish import (
     PLAN_FORM,
     REFUSALS,
     SETUP,
+    THUMBNAIL,
     How,
     Made,
     Plan,
     Wanted,
+    draw,
     edit_prompt,
     film_frames,
     film_prompt,
@@ -49,6 +51,7 @@ from void.pictures.wish import (
     seconds_in,
     shape_in,
     size_for,
+    without_actors,
 )
 from void.runtime.base import Chunk, Completed, Delta, Stage, ToolFinished, ToolStarted
 
@@ -143,7 +146,7 @@ class Studio:
         found = library.find(model)
         have = found.parts if found is not None else {}
         parts = tuple(p for p in model.parts if p.role not in have)
-        return Missing(model, self.engine.program() is None, parts)
+        return Missing(model, model.engine and self.engine.program() is None, parts)
 
     def ready(self, kind: Kind) -> bool:
         model = self.pick(kind)
@@ -266,7 +269,7 @@ class Studio:
                 if folder is None or await asyncio.to_thread(pc.free, folder) < needs:
                     raise LibraryError(f"No drive has {_gb(needs)} free for {model.name}.")
                 await fetch_parts(missing.parts, folder, show)
-                if await asyncio.to_thread(library.own_folder, model.kind) is None:
+                if model.engine and await asyncio.to_thread(library.own_folder, model.kind) is None:
                     await asyncio.to_thread(models.save_models, {library.FOLDERS[model.kind]: str(folder)})
             work.done = work.total
 
@@ -276,6 +279,9 @@ class Studio:
         """Where a new model goes: to the others of its kind, else to the best of V.O.I.D.'s own folders."""
         if (own := library.own_folder(model.kind)) is not None:
             return own
+        if not model.engine:
+            # Far too small to settle where the large ones go.
+            return models._data_dir() / "models" / library.FOLDERS[model.kind]
         found = library.find(model)
         options = library.targets(found, model)
         if found is not None and found.folder in options:
@@ -403,14 +409,16 @@ def offer(missing: Missing, studio: Studio, text: str, sir: str, wanted: Wanted 
     build, model = studio.engine.build, missing.model
     if missing.engine and build is not None:
         needs.append(f"a small picture engine ({build.name}, {_gb(build.size)}, from GitHub)")
+    thing = model.kind if model.engine else "thumbnail"
     if missing.parts:
+        what = f"the {model.kind} model" if model.engine else "a small model that cuts people out of photos:"
         needs.append(
-            f"the {model.kind} model {model.name} ({_gb(sum(p.size for p in missing.parts))}, from Hugging Face, "
+            f"{what} {model.name} ({_gb(sum(p.size for p in missing.parts))}, from Hugging Face, "
             f"under the {model.licence})"
         )
     terms = f" About its licence: {model.terms}" if missing.parts and model.terms else ""
     said = (
-        f"I can make that{sir}. For the first {model.kind} I need to fetch {' and '.join(needs)}.{terms} "
+        f"I can make that{sir}. For the first {thing} I need to fetch {' and '.join(needs)}.{terms} "
         "It then runs on this PC only. Shall I?"
     )
     state: dict[str, Any] = {"kind": "offer", "ask": SETUP + text}
@@ -428,6 +436,8 @@ class _Order:
     title: str
     shape: str
     seconds: float = 0.0
+    drawn: bool = False
+    """It is a painting or an animation because someone real is in it."""
 
 
 async def make(
@@ -531,9 +541,113 @@ async def make(
     yield ToolFinished(
         call, TOOLS[kind], f"{path.name}: {width} by {height} pixels, {length}{took}", True, detail
     )
-    yield Delta(said := f"Here is **{order.title}**{sir}, {length}{width} by {height} pixels.")
+    said = f"Here is **{order.title}**{sir}, {length}{width} by {height} pixels."
+    if order.drawn:
+        said += " It is painted, as someone real is in it."
+        if kind == "picture" and THUMBNAIL.search(text):
+            said += " Attach photos of them and I make it with those instead."
+    yield Delta(said)
     options = [] if spoken else await asyncio.to_thread(_next, kind, studio)
     yield Completed(opening + said, extra={"options": options} if options else {})
+
+
+async def from_photos(
+    how: How,
+    text: str,
+    *,
+    ask: Ask,
+    workspace: Path,
+    key: str,
+    before: Made | None = None,
+    address: str = "",
+    wanted: Wanted | None = None,
+) -> AsyncIterator[Chunk]:
+    """A thumbnail from the photos in the message. It needs no picture model and no graphics card."""
+    sir = f", {address}" if address else ""
+    said, photos = thumbnail.split(text)
+    now = thumbnail.read_note(before.layout) if before is not None and how != "new" else None
+    if how == "move":
+        yield Delta(
+            words := f"A thumbnail from photos stays still{sir}. I can change its words, colours and order."
+        )
+        yield Completed(words)
+        return
+    every = list(dict.fromkeys([*(now.photos if now else ()), *photos]))
+    used = every[: thumbnail.MOST]
+    yield Stage("Choosing the words")
+    order = thumbnail.order(said, used, now, another=how == "again")
+    chosen = thumbnail.read_words(await ask(order, thumbnail.FORM)) or thumbnail.read_words(
+        await ask(order, thumbnail.FORM)
+    )
+    judged = chosen and Plan(prompt=f"{chosen.title} {chosen.line}", refuse=chosen.refuse, why=chosen.why)
+    why = not_allowed(said, judged) if judged else "nothing usable"
+    if chosen is None or why:
+        answer = REFUSALS.get(why, "The model gave me no usable words{sir}. Please ask me again.")
+        yield Delta(answer := answer.format(sir=sir, thing="thumbnail", things="thumbnails"))
+        yield Completed(answer)
+        return
+    named = shape_in(said) or (wanted.shape if wanted is not None else "")
+    layout = thumbnail.Layout(
+        photos=thumbnail.arranged(used, chosen.order),
+        title=chosen.title,
+        line=chosen.line,
+        ground=chosen.ground,
+        ink=chosen.ink,
+        shape=thumbnail.shape_of(named, now.shape if now else "wide"),
+        seed=now.seed if now is not None and how == "change" else _seed(),
+    )
+    if layout == now:
+        answer = f"I can change the words, the colours, the order and the photos of it{sir}. Which of these, and how?"
+        yield Delta(answer)
+        yield Completed(answer)
+        return
+    call, began, at = uuid4().hex, time.monotonic(), [0]
+    path = documents.new_file(workspace, FOLDERS["picture"], layout.title, ".png")
+    yield ToolStarted(call, TOOLS["picture"], "Making the thumbnail from your photos", path.name)
+
+    def work() -> bytes:
+        images = [thumbnail.load(workspace, photo) for photo in layout.photos]
+        people = thumbnail.cut_all(images, lambda number: at.__setitem__(0, number))
+        at[0] = -1
+        return thumbnail.compose(people, layout)
+
+    job, shown = asyncio.create_task(asyncio.to_thread(work)), 0
+    try:
+        while not job.done():
+            await asyncio.wait([job], timeout=0.1)
+            if at[0] != shown:
+                shown = at[0]
+                putting = "Putting it together"
+                yield Stage(putting if shown < 0 else f"Cutting out photo {shown} of {len(layout.photos)}")
+        await asyncio.to_thread(path.write_bytes, job.result())
+    except Exception as e:
+        if not isinstance(e, LibraryError):
+            log.exception("The thumbnail failed")
+        why = str(e) if isinstance(e, LibraryError) else "The log has the details."
+        yield ToolFinished(call, TOOLS["picture"], f"No thumbnail: {why}", False, {})
+        yield Delta(answer := f"The thumbnail did not work out{sir}. {why}")
+        yield Completed(answer)
+        return
+    width, height = thumbnail.SIZES[layout.shape]
+    made = Made(
+        path.name, layout.title, layout.title, layout.shape, layout.seed, width, height, layout=layout.note()
+    )
+    await asyncio.to_thread(_keep, workspace, key, made)
+    shown_as = {"name": path.name, "path": path.relative_to(workspace).as_posix(), "location": str(path)}
+    detail = {"file": shown_as, "picture": True, "width": width, "height": height, "output": layout.title}
+    took = f"{round(time.monotonic() - began)} s"
+    yield ToolFinished(
+        call, TOOLS["picture"], f"{path.name}: {width} by {height} pixels, {took}", True, detail
+    )
+    answer = f"Here is **{layout.title}**{sir}, {width} by {height} pixels, made from your photos."
+    if len(every) > len(used):
+        answer += f" More than {thumbnail.MOST} do not fit, so I left the others out."
+    yield Delta(answer)
+    other = "red" if layout.ground != "red" else "blue"
+    yield Completed(
+        answer,
+        extra={"options": ["Another one", "Give it another title", f"Make the background {other}"]},
+    )
 
 
 def settings_for(kind: Kind, how: How, wanted: Wanted | None, before: Made | None) -> Wanted:
@@ -572,13 +686,16 @@ def _seed() -> int:
     return random.randrange(1, 2**31)  # noqa: S311 - a picture, not a secret
 
 
-async def _plan(order: str, form: dict[str, Any], text: str, ask: Ask) -> Plan | str:
+async def _plan(order: str, form: dict[str, Any], text: str, ask: Ask, *, film: bool = False) -> Plan | str:
     """What the chat model made of the wish, or why it is not done."""
     plan = read_plan(await ask(order, form)) or read_plan(await ask(order, form))
     if plan is None:
         return "nothing usable"
     if why := not_allowed(text, plan):
-        return why if why in REFUSALS else "sexual"
+        return why if why in REFUSALS else "unsaid"
+    without_actors(plan)
+    if plan.real_person:
+        draw(plan, film=film)
     return plan
 
 
@@ -612,7 +729,7 @@ async def _paint(
             if plan.instruction:
                 width, height = changed.width, changed.height
                 job = Job(editor, plan.instruction, width, height, _seed(), source)
-                return _Order(job, plan.prompt, changed.title, changed.shape)
+                return _Order(job, plan.prompt, changed.title, changed.shape, drawn=plan.real_person)
     order = plan_prompt(text, changed.prompt if changed else "", "" if changed else talk)
     plan = await _plan(order, PLAN_FORM, text, ask)
     if isinstance(plan, str):
@@ -620,7 +737,8 @@ async def _paint(
     shape = named or (changed.shape if changed else plan.shape)
     # The same start keeps what was not to change recognisable.
     seed, title = (changed.seed, changed.title) if changed else (_seed(), plan.title or "Picture")
-    return _Order(Job(model, plan.prompt, *await _size(shape, quick), seed), plan.prompt, title, shape)
+    job = Job(model, plan.prompt, *await _size(shape, quick), seed)
+    return _Order(job, plan.prompt, title, shape, drawn=plan.real_person)
 
 
 async def _size(shape: str, quick: bool) -> tuple[int, int]:
@@ -655,7 +773,7 @@ async def _film(
     if how == "again" and before is not None:
         plan: Plan | str = Plan(prompt=before.prompt, title=before.title, shape=before.shape)
     else:
-        plan = await _plan(order, PLAN_FORM, text, ask)
+        plan = await _plan(order, PLAN_FORM, text, ask, film=True)
     if isinstance(plan, str):
         return plan
     kept = before if how in ("again", "change") else None
@@ -665,7 +783,7 @@ async def _film(
     seed = kept.seed if kept and how == "change" else _seed()
     title = kept.title if kept else plan.title or (before.title if before else "Video")
     job = Job(model, plan.prompt, width, height, seed, source, frames)
-    return _Order(job, plan.prompt, title, shape, lasts)
+    return _Order(job, plan.prompt, title, shape, lasts, plan.real_person)
 
 
 def _bytes(path: Path) -> bytes:

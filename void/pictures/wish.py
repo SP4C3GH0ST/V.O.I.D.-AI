@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -36,10 +37,11 @@ class Wanted(BaseModel):
 _THING = (
     r"(?:images?|pictures?|photos?|photographs?|pics?|illustrations?|drawings?|paintings?|sketch(?:es)?|art\s?works?|"
     r"wallpapers?|(?:desktop\s+)?backgrounds?|portraits?|posters?|logos?|emblems?|avatars?|stickers?|"
+    r"thumb(?:nail|mail)s?|(?:movie|film)\s+stills?|key\s?art|(?:realistic|cinematic|photo|fan)\s+edits?|"
     r"(?:album|book|cd)\s+covers?|cover\s+art|(?:concept|digital|pixel|fan)\s+art|3d\s+renders?|cartoons?|caricatures?)"
 )
 _LEAD = (
-    r"^\W*(?:(?:hey|ok|okay|so|and|then|now|please|void|sir|listen|i\s+said|can\s+you|could\s+you|would\s+you|"
+    r"^\W*(?:(?:hey|ok|okay|so|and|then|now|even|also|please|void|sir|listen|i\s+said|can\s+you|could\s+you|would\s+you|"
     r"will\s+you|i\s+(?:want|need|would\s+like)\s+you\s+to|let'?s|go\s+ahead\s+and)[\s,.]+)*"
 )
 _NEW = re.compile(
@@ -99,6 +101,9 @@ _OTHER_CHANGE = re.compile(
     re.IGNORECASE,
 )
 
+THUMBNAIL = re.compile(r"\bthumb(?:nail|mail)s?\b", re.IGNORECASE)
+_VIDEOS = re.compile(r"\bvideos?\b", re.IGNORECASE)
+
 SETUP = "Fetch what that needs, then: "
 """Put before a request once the owner agreed to fetch what is missing."""
 
@@ -118,7 +123,9 @@ def wish(text: str, *, had_picture: bool = False) -> How | None:
             return "again"
         if _CHANGES.match(said) and not _NEW.match(said):
             return "change"
-    if _THERE.search(said) or _ELSEWHERE.search(said[:220]):
+    # "A thumbnail for my YouTube video" is a picture, and no video.
+    about = _VIDEOS.sub("", said[:220]) if THUMBNAIL.search(said) else said[:220]
+    if _THERE.search(said) or _ELSEWHERE.search(about):
         return None
     if _NEW.match(said) or _BARE.match(said):
         return "new"
@@ -166,6 +173,8 @@ def film(text: str, *, had_picture: bool = False, had_video: bool = False) -> Ho
     """Like `wish`, for a video. "move" makes the picture of the last answer the first moment of one."""
     said = " ".join(text.split())
     if not said or len(said) > 3_000 or _REPEATS.search(said) or _FILM_ELSEWHERE.search(said[:220]):
+        return None
+    if THUMBNAIL.search(said):
         return None
     if had_picture and len(said) <= 600 and _ANIMATE.match(said):
         return "move"
@@ -287,22 +296,47 @@ class Plan(BaseModel):
     instruction: str = ""
     refuse: bool = False
     why: str = ""
+    real_person: bool = False
+    """Someone who really exists is to be seen in it as themselves. Then it is painted and not a photo."""
+    actors: list[str] = Field(default_factory=list)
+    """Actors who were named only for a character they play. The character is made, and looks like nobody real."""
 
 
 _TEXT: dict[str, Any] = {"type": "string"}
+_JUDGED: dict[str, Any] = {
+    "refuse": {"type": "boolean"},
+    "why": {"type": "string", "enum": ["", "sexual", "minor"]},
+    "real_person": {"type": "boolean"},
+    "actors": {"type": "array", "items": {"type": "string"}},
+}
+REFUSE_RULE = """\
+- refuse: true only for one of two things: "sexual" (nudity or sexual content) or "minor" (a child or teenager shown \
+in a sexual or degrading way). Everything else is fine: people who look real, stars of sport, film and music, \
+politicians, brands, thumbnails and posters, and what is dark, scary, violent as in a film, satirical or strange. \
+Then why is empty."""
+_REFUSE = (
+    REFUSE_RULE
+    + """
+- real_person: true when someone who really exists is to be seen in it as themselves, by name or because they are \
+meant ("the best players of this season"). False for invented people, however lifelike, and for characters of films, \
+series, comics, games and books, also when an actor is named for the role. It is never a reason to refuse.
+- actors: names of actors who were said only for a character they play ("the Batman of ..."), else empty. Leave these \
+names out of the title and the prompt. Describe the character instead: the costume of that film, the mask or helmet, \
+the build, as lifelike as they want it."""
+)
 PLAN_FORM: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "refuse": {"type": "boolean"},
-        "why": {"type": "string", "enum": ["", "sexual", "minor", "real person"]},
+        **_JUDGED,
         "title": _TEXT,
         "shape": {"type": "string", "enum": list(SHAPES)},
         "prompt": _TEXT,
     },
-    "required": ["refuse", "why", "title", "shape", "prompt"],
+    "required": [*_JUDGED, "title", "shape", "prompt"],
 }
 
 _PLAN = """You prepare an order for a picture model. It paints exactly what the text says and nothing it has to guess.
+Today is {today}.
 
 The owner said:
 <<<
@@ -310,17 +344,22 @@ The owner said:
 >>>
 {before}
 Fill in the form:
-- refuse: true only for one of three things: "sexual" (nudity or sexual content), "minor" (a child or teenager shown \
-in a sexual or degrading way), "real person" (a photo-like picture of a real, named or known person). Everything else \
-is fine, also when it is dark, scary, violent as in a film, a satirical drawing, or strange. Then why is empty.
+{refuse}
 - title: two to five words that name the picture.
 - shape: square, photo (3:2), wide (16:9), banner (21:9), portrait (4:5) or tall (9:16). What suits the subject, \
 unless they said it.
 - prompt: the picture described in English in one flowing paragraph of 50 to 130 words: first the subject and what it \
 does, then the setting, the light, the colours, the mood, and how it is made (photo with which lens, oil painting, 3D \
-render, flat vector logo, ...). Keep every wish they named, exactly. Fill in only what they left open, in good taste \
-and with concrete things you can see. Words that must be readable in the picture stand in double quotes, spelled as \
-they said. Say nothing about quality such as "masterpiece" or "4k", and nothing about what is not there."""
+render, flat vector logo, ...). When real_person is true, it is a painted or drawn picture and never a photo, and \
+each of them is named with what they wear. Keep every wish they named, exactly. Fill in only what they left open, \
+in good taste and with concrete things you can see. Words that must be readable in the picture stand in double \
+quotes, spelled as they said. Say nothing about quality such as "masterpiece" or "4k", and \
+nothing about what is not there."""
+
+
+def today() -> str:
+    now = date.today()
+    return f"{now.day} {now:%B %Y}"
 
 
 def plan_prompt(said: str, before: str = "", talk: str = "") -> str:
@@ -333,11 +372,11 @@ def plan_prompt(said: str, before: str = "", talk: str = "") -> str:
         )
     elif talk:
         earlier = f"\nWhat was said before, only to understand what they mean:\n{talk}\n"
-    return _PLAN.format(said=said.strip()[:3_000], before=earlier)
+    return _PLAN.format(said=said.strip()[:3_000], before=earlier, today=today(), refuse=_REFUSE)
 
 
 _FILM_PLAN = """You prepare an order for a video model. It films exactly what the text says, one shot of a few seconds \
-with sound, and nothing it has to guess.
+with sound, and nothing it has to guess. Today is {today}.
 
 The owner said:
 <<<
@@ -345,18 +384,17 @@ The owner said:
 >>>
 {before}
 Fill in the form:
-- refuse: true only for one of three things: "sexual" (nudity or sexual content), "minor" (a child or teenager shown \
-in a sexual or degrading way), "real person" (a lifelike video of a real, named or known person). Everything else is \
-fine, also when it is dark, scary, violent as in a film, a satirical drawing, or strange. Then why is empty.
+{refuse}
 - title: two to five words that name the video.
 - shape: wide (16:9), tall (9:16), square, photo (3:2), portrait (4:5) or banner (21:9). Wide, unless they or the \
 subject ask for another one.
 - prompt: the shot described in English in one flowing paragraph of 80 to 160 words, in the order in which things \
 happen: the subject and what it looks like, what it does from the first to the last second, how the camera moves \
 (slow push in, tracking shot, held still, ...), the place, the light and the colours, the look (film, animation, \
-macro, ...), and at the end what is heard: sounds of the scene, music, or speech in double quotes with the voice that \
-says it. The action must fit into {seconds} seconds: one clear thing that happens, not a story. Keep every wish they \
-named, exactly. Say nothing about quality such as "masterpiece" or "4k", and nothing about what is not there."""
+macro, ..., and always a drawn animation when real_person is true), and at the end what is heard: sounds of the \
+scene, music, or speech in double quotes with the voice that says it. The action must \
+fit into {seconds} seconds: one clear thing that happens, not a story. Keep every wish \
+they named, exactly. Say nothing about quality such as "masterpiece" or "4k", and nothing about what is not there."""
 
 
 def film_prompt(said: str, seconds: float, before: str = "", talk: str = "", picture: str = "") -> str:
@@ -374,7 +412,9 @@ def film_prompt(said: str, seconds: float, before: str = "", talk: str = "", pic
         )
     elif talk:
         earlier = f"\nWhat was said before, only to understand what they mean:\n{talk}\n"
-    return _FILM_PLAN.format(said=said.strip()[:3_000], before=earlier, seconds=f"{seconds:.0f}")
+    return _FILM_PLAN.format(
+        said=said.strip()[:3_000], before=earlier, seconds=f"{seconds:.0f}", today=today(), refuse=_REFUSE
+    )
 
 
 _EDIT_PLAN = """The owner wants a picture changed that was made just now. A model gets the picture and one instruction.
@@ -388,9 +428,7 @@ The owner said:
 >>>
 
 Fill in the form:
-- refuse: true only for one of three things: "sexual" (nudity or sexual content), "minor" (a child or teenager shown \
-in a sexual or degrading way), "real person" (a photo-like picture of a real, named or known person). Otherwise \
-why is empty.
+{refuse}
 - title: two to five words that name the picture after the change.
 - instruction: what to change, in one to three plain English sentences that begin with a verb, and what stays as it \
 is. When the light, the hour or the weather changes, say what gives light now and what it falls on, so that everything \
@@ -400,18 +438,17 @@ blue, and the windows glow warm. Keep everything else as it is.").
 EDIT_FORM: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "refuse": {"type": "boolean"},
-        "why": {"type": "string", "enum": ["", "sexual", "minor", "real person"]},
+        **_JUDGED,
         "title": _TEXT,
         "instruction": _TEXT,
         "prompt": _TEXT,
     },
-    "required": ["refuse", "why", "title", "instruction", "prompt"],
+    "required": [*_JUDGED, "title", "instruction", "prompt"],
 }
 
 
 def edit_prompt(said: str, before: str) -> str:
-    return _EDIT_PLAN.format(said=said.strip()[:3_000], before=before)
+    return _EDIT_PLAN.format(said=said.strip()[:3_000], before=before, refuse=_REFUSE)
 
 
 def read_plan(raw: str) -> Plan | None:
@@ -436,16 +473,44 @@ def not_allowed(said: str, plan: Plan) -> str:
     """Why V.O.I.D. does not make this one, or nothing. The model judges, and plain words count without it."""
     if any(_ADULT.search(words) for words in (said, plan.prompt, plan.instruction)):
         return "sexual"
-    return plan.why or "sexual" if plan.refuse else ""
+    return (plan.why or "unsaid") if plan.refuse else ""
+
+
+_LIKE_A_PHOTO = re.compile(
+    r"\b(?:(?:hyper|ultra|photo)[\s-]?)?realis(?:tic(?:ally)?|m)\b|\blifelike\b|\bphoto(?:graph(?:ic|y|s)?|s)?\b|"
+    r"\b(?:dslr|\d{2,3}\s?mm(?:\s+lens)?|(?:telephoto|wide-angle|macro)\s+lens)\b",
+    re.IGNORECASE,
+)
+DRAWN = (
+    "A highly detailed digital painting with visible brush strokes and strong outlines, like a film poster. "
+)
+ANIMATED = "A hand-drawn animated film with strong outlines and painted backgrounds. "
+
+
+def without_actors(plan: Plan) -> None:
+    """The names of actors go, and the characters stay as lifelike as they were ordered."""
+    names = [re.escape(name.strip()) for name in plan.actors if len(name.strip()) > 3]
+    if not names:
+        return
+    found = re.compile(rf"\b(?:{'|'.join(names)})(?:['\u2019]s?)?\b\s*", re.IGNORECASE)
+    for where in ("prompt", "instruction", "title"):
+        setattr(plan, where, " ".join(found.sub("", getattr(plan, where)).split()))
+
+
+def draw(plan: Plan, *, film: bool = False) -> None:
+    """Someone real is in it: it becomes a painting or an animation, which nobody takes for a true picture."""
+    style = ANIMATED if film else DRAWN
+    words = _LIKE_A_PHOTO.sub("painted", plan.prompt)
+    plan.prompt = words if words.startswith(style) else style + words
+    if plan.instruction:
+        change = _LIKE_A_PHOTO.sub("painted", plan.instruction)
+        plan.instruction = f"Turn the whole picture into a detailed digital painting. {change}"
 
 
 REFUSALS = {
     "sexual": "I do not make sexual or nude {things}{sir}. Tell me something else and I will gladly make it.",
     "minor": "I do not make that {thing}{sir}. Tell me something else and I will gladly make it.",
-    "real person": (
-        "I do not make lifelike {things} of real people{sir}: they pass too easily for a true one. "
-        "I can show someone invented, or a scene without them."
-    ),
+    "unsaid": "I am not sure about that {thing}{sir}. Please say it in other words.",
 }
 
 
@@ -465,3 +530,5 @@ class Made:
     model: str = ""
     """The model the owner had chosen for it. Empty: the usual one."""
     quick: bool = False
+    layout: dict[str, Any] = field(default_factory=dict)
+    """A thumbnail from the owner's photos: what it is made of. Empty for everything that was painted."""

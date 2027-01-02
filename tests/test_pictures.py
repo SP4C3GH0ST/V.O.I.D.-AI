@@ -8,9 +8,11 @@ import io
 import json
 import shutil
 import sys
+import threading
 import zipfile
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -21,8 +23,23 @@ from PIL import Image
 from void.models import pc
 from void.personal import models
 from void.pictures import catalog, library, reel, studio, wish
+from void.pictures import engine as engine_module
 from void.pictures.catalog import MODELS, Build, Part, PictureModel, Role
-from void.pictures.engine import MEMORY_LEFT, Engine, EngineError, Job, Painted, Step, fetch, read_ahead
+from void.pictures.engine import (
+    FROM_THE_FILE,
+    ITS_OWN,
+    LEFT_OVER,
+    MEMORY_LEFT,
+    Engine,
+    EngineError,
+    Job,
+    Painted,
+    Step,
+    fetch,
+    keep,
+    read_ahead,
+    to_keep,
+)
 from void.pictures.library import LibraryError
 from void.pictures.studio import Studio, make
 from void.pictures.wish import Made, Plan
@@ -132,12 +149,71 @@ def test_a_plan_is_read_from_the_form() -> None:
         ("a naked mole rat", Plan(prompt="A naked mole rat in a tunnel"), ""),
         ("a nude woman", Plan(prompt="A portrait"), "sexual"),
         ("something", Plan(prompt="An erotic scene"), "sexual"),
-        ("the president", Plan(prompt="A photo", refuse=True, why="real person"), "real person"),
-        ("that", Plan(prompt="A photo", refuse=True), "sexual"),
+        ("four players of this season", Plan(prompt="Four players", real_person=True), ""),
+        ("that", Plan(prompt="A photo", refuse=True, why="minor"), "minor"),
+        ("that", Plan(prompt="A photo", refuse=True), "unsaid"),
     ],
 )
 def test_what_is_not_painted(said: str, plan: Plan, why: str) -> None:
     assert wish.not_allowed(said, plan) == why
+
+
+def test_a_character_stays_lifelike_and_the_actor_is_left_out() -> None:
+    plan = Plan(
+        prompt="A lifelike photo of Jane Roe's Night Owl in a dark suit, beside JANE ROE\u2019s motorbike.",
+        title="Jane Roe Night Owl",
+        actors=["Jane Roe", " "],
+    )
+    assert wish.not_allowed("a hyper realistic edit of Jane Roe's Night Owl", plan) == ""
+    wish.without_actors(plan)
+    assert plan.prompt == "A lifelike photo of Night Owl in a dark suit, beside motorbike."
+    assert plan.title == "Night Owl"
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "make a thumbnail",
+        "create a thumbmail for youtube for the premier league, four players in front",
+        "create a thumbnail for my youtube video about tea",
+        "even make hyper realistic edit of a masked hero fighting a villain in armour",
+        "make a cinematic edit of a knight in the rain",
+    ],
+)
+def test_thumbnails_and_edits_are_pictures(said: str) -> None:
+    assert wish.wish(said) == "new" and wish.film(said) is None
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "make an edit to my code",
+        "edit the report",
+        "show me the thumbnail",
+        "create an HTML page with thumbnails",
+    ],
+)
+def test_other_edits_are_not(said: str) -> None:
+    assert wish.wish(said) is None
+
+
+def test_someone_real_is_drawn_and_not_refused() -> None:
+    plan = Plan(
+        prompt="A photorealistic photo of a known player, shot on an 85mm lens, in a stadium.",
+        instruction="Make the photo brighter.",
+        real_person=True,
+    )
+    wish.draw(plan)
+    once = plan.prompt
+    assert once.startswith(wish.DRAWN) and "known player" in once and "stadium" in once
+    assert not any(word in f"{once} {plan.instruction}".lower() for word in ("photo", "realistic", "85mm"))
+    wish.draw(plan)
+    assert plan.prompt == once
+    wish.draw(film := Plan(prompt="Realistic footage of a singer on a stage", real_person=True), film=True)
+    assert film.prompt.startswith(wish.ANIMATED) and "ealistic" not in film.prompt
+    for order in (wish.plan_prompt("x"), wish.film_prompt("x", 5), wish.edit_prompt("x", "y")):
+        assert "never a reason to refuse" in order and "{" not in order
+    assert str(date.today().year) in wish.plan_prompt("x")
 
 
 # Files
@@ -351,8 +427,6 @@ class _StandIn(Engine):
 
 @pytest.fixture
 def painter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _StandIn:
-    from void.pictures import engine as engine_module
-
     monkeypatch.setattr(engine_module, "ASK_EVERY_S", 0.03)
     engine = _StandIn(tmp_path / "data", _build(b"", "painter.py"))
     engine.home.mkdir(parents=True)
@@ -400,6 +474,63 @@ async def test_from_a_slow_drive_what_reads_the_words_is_read_in_one_go_first(
     seen = [s async for s in painter.paint(Job(SMALL, "a fox", 64, 48, 7), parts)]
     stages = [s.stage for s in seen if isinstance(s, Step)]
     assert stages.index("starting") == stages.count("reading") > 0 and isinstance(seen[-1], Painted)
+
+
+async def test_a_video_model_from_a_slow_drive_stays_in_the_memory(
+    painter: _StandIn, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parts: dict[Role, Path] = {**PARTS, "diffusion_model": tmp_path / "film.gguf"}
+    parts["diffusion_model"].write_bytes(bytes(30_000_000))
+    now: dict[str, Any] = {"slow": True, "card": 2.0, "free": ITS_OWN + LEFT_OVER + 40_000_000}
+    monkeypatch.setattr(pc, "slow", lambda _: now["slow"])
+    monkeypatch.setattr(pc, "graphics_memory_gb", lambda: now["card"])
+    monkeypatch.setattr(pc, "card_in_use_gb", lambda: 0.5)
+    monkeypatch.setattr(pc, "free_memory", lambda: now["free"])
+    film = replace(SMALL, kind="video", fps=24)
+    assert to_keep(film, parts) == (parts["diffusion_model"], 30_000_000)
+    now["free"] -= 20_000_000
+    assert to_keep(film, parts) == (parts["diffusion_model"], 20_000_000)
+    # Not for a picture, from a fast drive, with too little memory, or when the card holds all of it.
+    assert to_keep(SMALL, parts) is None
+    for other in ({"slow": False}, {"free": ITS_OWN + LEFT_OVER + 9_000_000}, {"card": 24.0}):
+        before = now | {}
+        now |= other
+        assert to_keep(film, parts) is None
+        now |= before
+
+    started: list[tuple[str, ...]] = []
+    kept: list[tuple[Path, int]] = []
+    start = painter._start
+
+    async def starts(given: Any, more: tuple[str, ...] = ()) -> Any:
+        started.append(more)
+        return await start(given)
+
+    monkeypatch.setattr(painter, "_start", starts)
+    monkeypatch.setattr(engine_module, "keep", lambda path, most, *_: kept.append((path, most)))
+    for model in (film, SMALL):
+        seen = [s async for s in painter.paint(Job(model, "waves", 64, 48, 7, frames=9), parts)]
+        assert isinstance(seen[-1], Painted)
+    assert started == [(*film.flags, *FROM_THE_FILE), SMALL.flags]
+    assert kept == [(parts["diffusion_model"], 20_000_000)]
+
+
+@pytest.mark.parametrize("most", [0, 9_000_000, 20_000_000])
+def test_a_file_is_held_until_that_is_enough(tmp_path: Path, most: int) -> None:
+    path, here, enough = tmp_path / "a", threading.Event(), threading.Event()
+    path.write_bytes(bytes(20_000_000))
+    holding = threading.Thread(target=keep, args=(path, most, here, enough), daemon=True)
+    holding.start()
+    assert here.wait(5)
+    holding.join(0.2)
+    assert holding.is_alive()
+    enough.set()
+    holding.join(5)
+    assert not holding.is_alive()
+    path.unlink()
+    here.clear()
+    keep(path, most, here, enough)
+    assert not here.is_set()
 
 
 async def test_the_engine_ends_when_nobody_waits_any_more(painter: _StandIn) -> None:
@@ -574,15 +705,15 @@ async def test_a_failed_picture_is_told_and_leaves_nothing(shelf: Path, painter:
 
 
 async def test_what_is_refused_never_reaches_the_engine(shelf: Path) -> None:
-    ask, _ = _asks(FOX | {"refuse": True, "why": "real person"})
+    ask, _ = _asks(FOX | {"refuse": True, "why": "minor"})
     seen = await _all(
         make(
-            "new", "a photo of a known singer", studio=_studio(shelf), ask=ask, room=_no_room,
+            "new", "a photo of somebody", studio=_studio(shelf), ask=ask, room=_no_room,
             workspace=shelf / "work", key="c", history=[],
         )
     )  # fmt: skip
     assert not [e for e in seen if isinstance(e, ToolStarted)]
-    assert "I do not make lifelike pictures" in "".join(e.text for e in seen if isinstance(e, Delta))
+    assert "I do not make that picture" in "".join(e.text for e in seen if isinstance(e, Delta))
 
 
 # Setting up
@@ -971,10 +1102,20 @@ async def test_a_model_that_edits_changes_the_picture_itself(
 
 
 async def test_a_refused_video_never_reaches_the_engine(filming: dict[str, Any], painter: _StandIn) -> None:
-    ask, _ = _asks(WAVES | {"refuse": True, "why": "real person"})
+    ask, _ = _asks(WAVES | {"refuse": True, "why": "minor"})
     seen = await _all(make("new", "a video of a singer", kind="video", ask=ask, history=[], **filming))
     assert not [e for e in seen if isinstance(e, ToolStarted)] and not (painter.home / "order.json").exists()
-    assert "lifelike videos of real people" in "".join(e.text for e in seen if isinstance(e, Delta))
+    assert "I do not make that video" in "".join(e.text for e in seen if isinstance(e, Delta))
+
+
+async def test_known_players_on_a_thumbnail_are_painted(filming: dict[str, Any], painter: _StandIn) -> None:
+    ask, _ = _asks(FOX | {"real_person": True, "prompt": "A photo of four known players in a stadium"})
+    seen = await _all(make("new", "a thumbnail of the best players", ask=ask, history=[], **filming))
+    order = json.loads((painter.home / "order.json").read_text("utf-8"))
+    assert order["prompt"] == wish.DRAWN + "A painted of four known players in a stadium"
+    end = seen[-1]
+    assert isinstance(end, Completed) and "It is painted, as someone real is in it." in end.text
+    assert end.text.endswith("Attach photos of them and I make it with those instead.")
 
 
 def test_a_broken_video_is_told(tmp_path: Path) -> None:

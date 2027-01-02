@@ -11,8 +11,8 @@ from typing import Literal
 
 Kind = Literal["picture", "video"]
 """What it makes."""
-Role = Literal["diffusion_model", "llm", "vae", "audio_vae", "connector", "adapter"]
-"""What a file is for the engine. An adapter makes the model need fewer steps."""
+Role = Literal["diffusion_model", "llm", "vae", "audio_vae", "connector", "adapter", "cutter"]
+"""What a file is for the engine. An adapter makes the model need fewer steps. V.O.I.D. itself runs a cutter."""
 
 
 @dataclass(frozen=True)
@@ -52,6 +52,8 @@ class PictureModel:
     """Pictures a second, for a video model."""
     flags: tuple[str, ...] = ()
     """What the engine is told for this model alone."""
+    engine: bool = True
+    """False: V.O.I.D. runs it itself, on the processor, without the picture engine."""
 
     @property
     def size(self) -> int:
@@ -71,6 +73,31 @@ class Build:
     sha256: str
     program: str
 
+
+CUTTER = PictureModel(
+    id="isnet",
+    name="ISNet",
+    maker="Xuebin Qin and others, packed by IMG.LY",
+    about="Cuts people and things out of photos, for thumbnails.",
+    licence="MIT licence",
+    licence_url="https://huggingface.co/imgly/isnet-general-onnx",
+    parts=(
+        Part(
+            "cutter",
+            "cutter",
+            "isnet-general.onnx",
+            176_149_806,
+            "cc2c9f5c1751b9737cb81e708ff0c5e9542c2205daed22418a4fd2ab5d4c481a",
+            "https://huggingface.co/imgly/isnet-general-onnx/resolve/440dea96dd4a3b06bbbf5abec3e26569dd7ec49f/onnx/model.onnx",
+        ),
+    ),
+    steps=1,
+    guidance=0.0,
+    method="",
+    card_gb=0.0,
+    engine=False,
+)
+"""Not among `MODELS`: it paints nothing, so nobody has to choose it."""
 
 _KREA = "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71"
 
