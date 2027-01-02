@@ -15,7 +15,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\install.ps1 
 ```powershell
 winget install JRSoftware.InnoSetup
 .\scripts\package.ps1                                            # dist\VOID-Setup-<version>.exe, from the last commit
-.\scripts\try-package.ps1 -Setup .\dist\VOID-Setup-0.1.0.exe     # installs it unseen, compares, uninstalls
+.\scripts\try-package.ps1 -Setup .\dist\VOID-Setup-1.0.0.exe     # installs it unseen, compares, uninstalls
 ```
 
 GitHub does the same on a clean Windows PC after each change to it, and also builds the window there (`.github/workflows/package.yml`). That PC has no graphics card and no Docker Desktop, so V.O.I.D. is not started on it.

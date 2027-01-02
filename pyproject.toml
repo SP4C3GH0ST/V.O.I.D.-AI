@@ -1,6 +1,6 @@
 [project]
 name = "void"
-version = "0.1.0"
+version = "1.0.0"
 description = "V.O.I.D. - Virtual Orchestration Intelligence Daemon (backend)"
 readme = "README.md"
 license = "PolyForm-Noncommercial-1.0.0"

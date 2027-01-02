@@ -2,7 +2,7 @@
 
 **Current state:** Phases 0 to 7 pushed; hardening of 25, 28, 29, 30 and 31 Dec 2026 on top, and the public release (H33) on 1 and 2 Jan 2027. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
 
-## H33 Public release (1 and 2 Jan 2027, Phases 3, 7 and 8)
+## H33 Public release, version 1.0.0 (1 and 2 Jan 2027, Phases 3, 7 and 8)
 
 - **A film of the program at work**, recorded in the real window with the real models: [`docs/video`](video/). Waiting times in it are shortened, and each one says by how much.
 - **Three weak spots closed.** A personal script could reach Python's own file functions by a detour; it now runs alone, without V.O.I.D.'s secrets and with a time limit. Text from a web page can no longer get a script started or kept that the owner did not ask for. And a website whose name only looks like a known one no longer passes for it. Details: [`SECURITY.md`](SECURITY.md#h33--public-release-1-january-2027).

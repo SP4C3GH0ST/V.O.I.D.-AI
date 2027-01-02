@@ -124,7 +124,7 @@ from void.voice import spotter
 
 log = logging.getLogger("void.api")
 
-API_VERSION = "0.1.0"
+API_VERSION = "1.0.0"
 MIN_TOKEN_CHARS = 32
 MAX_VIDEO_BYTES = 120_000_000
 WARM_ORDER = "warm-model.json"

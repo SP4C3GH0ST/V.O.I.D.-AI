@@ -55,7 +55,7 @@ There are two ways. Both fetch the same things and ask before they do.
 
 ### With the setup program
 
-1. **Get `VOID-Setup-….exe`** from the [releases](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/releases), once there is one there. You can also make it yourself: `scripts\package.ps1`.
+1. **Get `VOID-Setup-1.0.0.exe`** from the [latest release](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/releases/latest). You can also make it yourself: `scripts\package.ps1`.
 2. **Start it.** Windows says "unknown publisher", because the program is not signed: a certificate costs money every year. Press **More info → Run anyway** if you got the file from this page. Its SHA-256 is beside it, to compare.
 3. **Answer the pages.** The setup looks at your PC and says whether it is strong enough. You choose where everything goes: V.O.I.D. itself, the language models, the models for pictures and videos, the ones for hearing and speaking, and the files V.O.I.D. makes for you. Each can be on a drive of its own. Then it suggests models for your graphics card, with size and licence, and counts what each drive has to take. Nothing is changed before the last page.
 4. **Wait for the downloads.** A window shows how far they are. If Docker asks for a restart, restart, then open **V.O.I.D. setup and repair** in the Start menu: it goes on where it stopped.
