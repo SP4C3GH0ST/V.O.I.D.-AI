@@ -36,15 +36,21 @@ const CHOICES: readonly { id: ModeId; label: string }[] = [
   { id: "deep", label: "Deep" },
 ];
 
+/** What was chosen last time. Before the first choice it is "balanced", or "quick" on a PC without a graphics card. */
+export function usualMode(quickFirst: boolean | undefined): ModeId {
+  const saved = localStorage.getItem(MODE_KEY);
+  if (saved === "quick" || saved === "balanced" || saved === "deep") return saved;
+  return quickFirst ? "quick" : "balanced";
+}
+
 export function useMode(
   installed: readonly string[],
   defaultModel: string,
+  quickFirst: boolean | undefined,
 ): [Mode, (id: ModeId) => void, readonly { id: ModeId; label: string }[], string, (model: string) => void, readonly string[]] {
   const models = ["auto", ...(installed.length > 0 ? installed : [defaultModel])];
-  const [id, setId] = useState<ModeId>(() => {
-    const saved = localStorage.getItem(MODE_KEY);
-    return saved === "quick" || saved === "balanced" || saved === "deep" ? saved : "balanced";
-  });
+  const [chosen, setChosen] = useState<ModeId | null>(null);
+  const id = chosen ?? usualMode(quickFirst);
   const [picked, setPicked] = useState<string>(() => localStorage.getItem(MODEL_KEY) ?? "auto");
   const answer = models.includes(picked) ? picked : "auto";
   // Same model for Deep lookup + answer. A second 14B on a 16 GB card evicts the answer model
@@ -69,7 +75,7 @@ export function useMode(
 
   const choose = (next: ModeId) => {
     localStorage.setItem(MODE_KEY, next);
-    setId(next);
+    setChosen(next);
   };
   const chooseModel = (next: string) => {
     if (!models.includes(next)) return;

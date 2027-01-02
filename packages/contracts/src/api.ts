@@ -2254,6 +2254,11 @@ export interface components {
             models?: components["schemas"]["UsableModel"][];
             /** Privacy Mode */
             privacy_mode: string;
+            /**
+             * Quick First
+             * @default false
+             */
+            quick_first: boolean;
             /** Runtime */
             runtime: string;
             /** Runtime Is Fixture */

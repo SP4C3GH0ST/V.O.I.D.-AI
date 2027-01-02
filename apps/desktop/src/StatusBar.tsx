@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { inboxCleared, inboxItems, inboxRead, unreadCount } from "./unread";
 import { EMPTY_METER, lasted, readMeter } from "./meter";
 import { noticeSeen } from "./Notices";
+import { usualMode } from "./conversation/modes";
 import { modelName, models } from "./models";
 import { overview } from "./overview";
 import { panel } from "./panels";
@@ -52,7 +53,7 @@ export function StatusBar({ state, onOpenChats }: { state: VoidState; onOpenChat
   const waiting = all.runs.filter((r) => r.status === "waiting_approval").length;
   const out = meter.completionTokens ?? (meter.written > 0 ? Math.ceil(meter.written) : null);
   const model = modelName(meter.model || savedModel(fallback), known);
-  const mode = meter.mode || (saved("void.mode.v1") ?? "balanced");
+  const mode = meter.mode || usualMode(state.caps?.quick_first);
 
   return (
     <footer className="status-bar" aria-label="Status">

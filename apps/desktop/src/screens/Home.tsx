@@ -100,6 +100,7 @@ export function Home({ state, appearance, setAppearance, visible, request, onOpe
   const [mode, setMode, modes, answerModel, setAnswerModel] = useMode(
     state.caps?.allowed_models ?? NO_MODELS,
     state.caps?.default_model ?? "ollama/gemma4:12b",
+    state.caps?.quick_first,
   );
   // A keypress can arrive before React re-renders, so refs decide where a message goes and whether one is in flight.
   const selectedRef = useRef<string | null>(null);

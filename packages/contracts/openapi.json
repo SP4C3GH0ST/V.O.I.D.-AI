@@ -687,6 +687,11 @@
             "title": "Privacy Mode",
             "type": "string"
           },
+          "quick_first": {
+            "default": false,
+            "title": "Quick First",
+            "type": "boolean"
+          },
           "runtime": {
             "title": "Runtime",
             "type": "string"

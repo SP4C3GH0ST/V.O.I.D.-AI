@@ -203,6 +203,8 @@ class Capabilities(Strict):
     default_model: str
     allowed_models: list[str]
     models: list[UsableModel] = Field(default_factory=list)
+    quick_first: bool = False
+    """No graphics card that could carry a model: replies start in "Quick" until the owner chooses."""
     items: list[Capability]
 
 

@@ -127,63 +127,65 @@ export function Composer(p: Props) {
           make={make}
           onMake={p.canMake ? startMaking : undefined}
         />
-        {!make && <fieldset className="modes">
-          <legend className="sr-only">Reply mode</legend>
-          {p.modes.map((m) => {
-            const Icon = ICONS[m.id];
-            return (
-              <label key={m.id} className={m.id === p.mode.id ? "mode active" : "mode"} title={m.id === p.mode.id ? p.mode.hint : m.label}>
-                <input type="radio" name="mode" className="sr-only" checked={m.id === p.mode.id} onChange={() => p.setMode(m.id)} />
-                <Icon size={14} aria-hidden />
-                <span>{m.label}</span>
-              </label>
-            );
-          })}
-        </fieldset>}
-        <span className="composer-hint">
-          {p.voice.listening && !p.talking
-            ? "Listening… I send it when you pause."
-            : left < 1000
-              ? `${left} characters left`
-              : make
-                ? `Made on this PC. ${make.kind === "video" ? "A video takes some minutes." : "It appears here in the chat."}`
-                : p.mode.hint}
-        </span>
-        {p.voice.speaking && !p.talking && (
-          <button type="button" className="icon-btn" aria-label="Stop speaking" title="Stop speaking (barge-in)" onClick={p.onStopSpeaking}>
-            <Square size={13} fill="currentColor" aria-hidden />
+        <div className="composer-end">
+          {!make && <fieldset className="modes">
+            <legend className="sr-only">Reply mode</legend>
+            {p.modes.map((m) => {
+              const Icon = ICONS[m.id];
+              return (
+                <label key={m.id} className={m.id === p.mode.id ? "mode active" : "mode"} title={m.id === p.mode.id ? p.mode.hint : m.label}>
+                  <input type="radio" name="mode" className="sr-only" checked={m.id === p.mode.id} onChange={() => p.setMode(m.id)} />
+                  <Icon size={14} aria-hidden />
+                  <span>{m.label}</span>
+                </label>
+              );
+            })}
+          </fieldset>}
+          <span className="composer-hint">
+            {p.voice.listening && !p.talking
+              ? "Listening… I send it when you pause."
+              : left < 1000
+                ? `${left} characters left`
+                : make
+                  ? `Made on this PC. ${make.kind === "video" ? "A video takes some minutes." : "It appears here in the chat."}`
+                  : p.mode.hint}
+          </span>
+          {p.voice.speaking && !p.talking && (
+            <button type="button" className="icon-btn" aria-label="Stop speaking" title="Stop speaking (barge-in)" onClick={p.onStopSpeaking}>
+              <Square size={13} fill="currentColor" aria-hidden />
+            </button>
+          )}
+          <button
+            type="button"
+            className={`icon-btn ${p.voice.listening && !p.talking ? "voice-on" : ""}`}
+            aria-label={p.voice.listening ? "Stop listening" : "Speak a message"}
+            aria-pressed={p.voice.listening}
+            title={p.voice.muted ? "Voice is muted" : p.voice.listening ? "Cancel" : "Speak a message: it is sent when you pause, and answered aloud"}
+            disabled={p.talking || p.voice.muted || !p.voice.asrAvailable || (p.running && !p.voice.listening)}
+            onClick={p.onMicToggle}
+          >
+            <Mic size={16} aria-hidden />
           </button>
-        )}
-        <button
-          type="button"
-          className={`icon-btn ${p.voice.listening && !p.talking ? "voice-on" : ""}`}
-          aria-label={p.voice.listening ? "Stop listening" : "Speak a message"}
-          aria-pressed={p.voice.listening}
-          title={p.voice.muted ? "Voice is muted" : p.voice.listening ? "Cancel" : "Speak a message: it is sent when you pause, and answered aloud"}
-          disabled={p.talking || p.voice.muted || !p.voice.asrAvailable || (p.running && !p.voice.listening)}
-          onClick={p.onMicToggle}
-        >
-          <Mic size={16} aria-hidden />
-        </button>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label={p.voice.muted ? "Unmute voice" : "Mute voice"}
-          aria-pressed={p.voice.muted}
-          title={p.voice.muted ? "Unmute voice" : "Mute voice (microphone and speech off)"}
-          onClick={p.onMuteToggle}
-        >
-          {p.voice.muted ? <VolumeX size={16} aria-hidden /> : <Volume2 size={16} aria-hidden />}
-        </button>
-        {p.running ? (
-          <button type="button" className="send stop-reply" aria-label="Stop reply" title="Stop reply" onClick={p.onStop}>
-            <Square size={14} fill="currentColor" aria-hidden />
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={p.voice.muted ? "Unmute voice" : "Mute voice"}
+            aria-pressed={p.voice.muted}
+            title={p.voice.muted ? "Unmute voice" : "Mute voice (microphone and speech off)"}
+            onClick={p.onMuteToggle}
+          >
+            {p.voice.muted ? <VolumeX size={16} aria-hidden /> : <Volume2 size={16} aria-hidden />}
           </button>
-        ) : (
-          <button type="submit" className="send" aria-label="Send" title="Send (Enter)" disabled={(!p.draft.trim() && p.attachments.length === 0) || p.busy}>
-            <ArrowUp size={18} aria-hidden />
-          </button>
-        )}
+          {p.running ? (
+            <button type="button" className="send stop-reply" aria-label="Stop reply" title="Stop reply" onClick={p.onStop}>
+              <Square size={14} fill="currentColor" aria-hidden />
+            </button>
+          ) : (
+            <button type="submit" className="send" aria-label="Send" title="Send (Enter)" disabled={(!p.draft.trim() && p.attachments.length === 0) || p.busy}>
+              <ArrowUp size={18} aria-hidden />
+            </button>
+          )}
+        </div>
       </div>
     </form>
   );

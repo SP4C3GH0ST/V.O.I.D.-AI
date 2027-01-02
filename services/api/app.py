@@ -94,7 +94,7 @@ from void.models.fetch import Fetcher, FetchError
 from void.models.fetch import store as model_store
 from void.models.learned import Measured
 from void.models.optimise import OptimiseError, Optimiser
-from void.models.pc import country, slow, this_pc, volume
+from void.models.pc import country, quick_first, slow, this_pc, volume
 from void.models.shelf import book, called, names, worth
 from void.models.tune import WINDOW
 from void.persistence import agent_repo, memory_repo, project_repo, repo, speech_repo, tool_repo
@@ -1472,6 +1472,7 @@ def _routes(app: FastAPI) -> None:
             default_model=st.settings.default_model,
             allowed_models=sorted(await _usable_models(st)),
             models=await _models_to_choose(st),
+            quick_first=quick_first(await asyncio.to_thread(this_pc)),
             items=[
                 Capability(
                     name="chat",

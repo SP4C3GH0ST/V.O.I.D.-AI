@@ -384,6 +384,8 @@ async def test_reading_ahead_says_how_far_it_is_and_learns_the_drive(
     (tmp_path / "b").write_bytes(b"x" * 1_000)
     seen: list[tuple[str, int, float]] = []
     monkeypatch.setattr(learned, "saw_drive", lambda *a: seen.append(a))
+    # What this PC happens to have free right now does not matter here.
+    monkeypatch.setattr(conducting, "free_memory", lambda: conducting.SPARE_MEMORY + 90_000_000)
     models = _Ollama({})
     conductor = Conductor(
         models, lambda: HERE, lambda _: [tmp_path / "a", tmp_path / "b"], busy=lambda: False

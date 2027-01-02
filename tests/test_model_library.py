@@ -235,6 +235,7 @@ async def test_a_model_on_another_drive_is_copied(tmp_path: Path, monkeypatch: p
     file = _model(tmp_path / "poet.gguf", {"w": 5_000}, tokenizer__chat_template="x")
     (tmp_path / "store" / "blobs").mkdir(parents=True)
     monkeypatch.setattr(adding, "_linked", lambda *_: False)
+    monkeypatch.setattr(adding, "free", lambda _: 10**15)
     ollama = _Ollama(tmp_path / "store")
     work, _ = await _added(file, ollama)
     assert not work.error and list(ollama.sent.values()) == [file.stat().st_size] and file.is_file()

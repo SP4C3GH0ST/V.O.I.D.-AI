@@ -14,7 +14,7 @@ import pytest
 from void.models import choice, fetch, suite
 from void.models.facts import Facts, licence_name, read_facts
 from void.models.fetch import Fetcher, FetchError
-from void.models.pc import Pc, _fastest, fast_cores, this_pc
+from void.models.pc import Pc, _fastest, fast_cores, quick_first, this_pc
 from void.models.shelf import BEST, ROLES, SHELF, advice, best
 from void.models.tune import WINDOW, tune
 from void.runtime.assistant import AssistantRuntime
@@ -198,6 +198,11 @@ def test_every_pc_gets_advice_it_can_carry(pc: Pc) -> None:
     for name in said.values():
         listed = next(b for b in SHELF if b.id == name)
         assert listed.fits(pc) == "card" or listed.sparse or listed.gb <= 7
+
+
+def test_only_a_pc_without_a_card_for_models_starts_in_quick() -> None:
+    assert quick_first(Pc("", 0, 16, 8)) and quick_first(Pc("Graphics part of a processor", 2, 32, 16))
+    assert not quick_first(HERE) and not quick_first(SMALL)
 
 
 def test_this_pc_is_read_without_a_fault() -> None:

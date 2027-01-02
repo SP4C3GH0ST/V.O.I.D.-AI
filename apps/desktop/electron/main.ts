@@ -886,17 +886,34 @@ function fitWindow(width: number): void {
   fitTimer = setTimeout(applyFit, width ? 0 : FIT_SETTLE_MS);
 }
 
+/** What the window was asked to be, and what Windows made of it. At 125% the two differ by a pixel, and handing the
+ * rounded one on each time would let the window grow with every file that is opened. */
+let placed: { asked: Electron.Rectangle; got: Electron.Rectangle } | null = null;
+
+function place(window: BrowserWindow, asked: Electron.Rectangle): void {
+  window.setBounds(asked);
+  placed = { asked, got: window.getBounds() };
+}
+
+function whereItIs(window: BrowserWindow): Electron.Rectangle {
+  const now = window.getBounds();
+  if (!placed) return now;
+  const { asked, got } = placed;
+  const untouched = now.x === got.x && now.y === got.y && now.width === got.width && now.height === got.height;
+  return untouched ? asked : now;
+}
+
 function applyFit(): void {
   fitTimer = null;
   if (!win || win.isDestroyed() || win.isMinimized() || win.isMaximized() || win.isFullScreen()) return;
-  const now = win.getBounds();
+  const now = whereItIs(win);
   const area = screen.getDisplayMatching(now).workArea;
   if (!fitWidth) {
     if (!stretched) return;
     const least = floorSize(area).width;
     const width = Math.max(least, now.width - stretched);
     stretched = 0;
-    win.setBounds({ x: now.x + (now.width - width), y: now.y, width, height: now.height });
+    place(win, { x: now.x + (now.width - width), y: now.y, width, height: now.height });
     return;
   }
   const width = Math.min(area.width, fitWidth);
@@ -904,7 +921,7 @@ function applyFit(): void {
   const more = width - now.width;
   stretched += more;
   const x = Math.min(Math.max(now.x - more, area.x), area.x + area.width - width);
-  win.setBounds({ x, y: now.y, width, height: now.height });
+  place(win, { x, y: now.y, width, height: now.height });
 }
 
 let trayClient: ApiClient | null = null;

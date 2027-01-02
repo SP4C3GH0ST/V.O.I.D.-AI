@@ -270,3 +270,19 @@ def test_the_try_out_is_read_in_plain_words() -> None:
     found = tryout.read(dom)
     assert len(found) == 3 and found[0] == "script error: x is not defined" and "90" in found[1]
     assert tryout.read("<html>") == []
+
+
+@pytest.mark.parametrize(
+    ("said", "size"),
+    [
+        ("make a PowerPoint with 5 slides about tea", "brief"),
+        ("make a PowerPoint with five slides about tea", "brief"),
+        ("make a PowerPoint with ten slides about tea", "deep"),
+        ("write a three-page Word document about tea", "medium"),
+        ("make slides about tea, two slides per country", "deep"),
+        ("write a report about the three pages of the constitution", "deep"),
+    ],
+)
+def test_a_count_in_words_says_as_much_as_one_in_digits(said: str, size: str) -> None:
+    wanted = order(said)
+    assert wanted is not None and wanted.size == size

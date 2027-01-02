@@ -41,6 +41,11 @@ def this_pc() -> Pc:
     return Pc(card, round(size, 1), round(memory_gb(), 1), os.cpu_count() or 1, max(1, many), fast_cores())
 
 
+def quick_first(pc: Pc) -> bool:
+    """On the processor alone, thinking before every reply takes minutes."""
+    return pc.card_gb < MODEL_CARD_GB
+
+
 def country() -> str:
     """The two letters of the country this PC is set to, for licences that leave some out. "" when it is not known."""
     if sys.platform != "win32":

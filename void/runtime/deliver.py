@@ -183,10 +183,19 @@ def order(text: str, *, had_document: bool = False, had_answer: bool = False) ->
     return Order(kinds or ("page",), size_of(said, kinds))
 
 
+_COUNTS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+           "ten": 10, "twelve": 12, "fifteen": 15, "twenty": 20}  # fmt: skip
+_COUNT = rf"(?:\d{{1,2}}|(?<!\bthe )(?:{'|'.join(_COUNTS)}))"
+
+
 def size_of(text: str, kinds: tuple[str, ...]) -> str:
     """How much to write. A page or slide count the owner gives comes first."""
-    if m := re.search(r"\b(\d{1,2})(?:\s*(?:-|to)\s*\d{1,2})?[\s-]*(pages?|slides?)\b", text, re.I):
-        count = int(m[1]) if m[2].lower().startswith("page") else int(m[1]) / 2.2
+    counted = (
+        rf"\b({_COUNT})(?:\s*(?:-|to)\s*{_COUNT})?[\s-]*(pages?|slides?)\b(?!\s+(?:per|each|for each)\b)"
+    )
+    if m := re.search(counted, text, re.I):
+        said = _COUNTS.get(m[1].lower()) or int(m[1])
+        count = said if m[2].lower().startswith("page") else said / 2.2
         return (
             "brief"
             if count < 2.4
