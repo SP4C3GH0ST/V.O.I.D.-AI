@@ -77,6 +77,7 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 
 [UninstallDelete]
 ; Made on this PC by setup.ps1, all of it inside the program's own folder.
+Type: filesandordirs; Name: "{app}\.before-update"
 Type: filesandordirs; Name: "{app}\.venv"
 Type: filesandordirs; Name: "{app}\node_modules"
 Type: filesandordirs; Name: "{app}\apps\desktop\node_modules"

@@ -11,6 +11,7 @@ $script:Project = 'void'
 $script:DbContainer = 'void-postgres-1'
 $script:Python = Join-Path $script:Root '.venv\Scripts\python.exe'
 $script:NodeMin = [version]'24.16.0'
+$script:UpdateMutex = 'Local\VOID-update'
 
 function Write-Step([string]$Text) { Write-Host "== $Text" -ForegroundColor Cyan }
 function Write-Ok([string]$Text) { Write-Host "  ok    $Text" -ForegroundColor Green }
@@ -101,6 +102,20 @@ function Wait-Http([string]$Url, [int]$TimeoutSec = 60) {
 
 function Test-PortListening([int]$Port) {
     [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+}
+
+# True while update.ps1 is at work.
+function Test-Updating {
+    $held = $null
+    if (-not [Threading.Mutex]::TryOpenExisting($script:UpdateMutex, [ref]$held)) { return $false }
+    $held.Dispose()
+    return $true
+}
+
+# True while Windows itself is going down. Then nothing new is begun.
+function Test-WindowsEnding {
+    Add-Type -Namespace Void -Name Session -MemberDefinition '[DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);'
+    return [Void.Session]::GetSystemMetrics(0x2000) -ne 0
 }
 
 function Test-Ollama {

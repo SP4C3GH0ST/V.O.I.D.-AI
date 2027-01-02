@@ -14,13 +14,16 @@
   Where the scratch folder goes. About 3 GB with -Prepare.
 .PARAMETER Prepare
   Also fetch the packages and build the window in the installed copy, as setup.ps1 does. Needs uv and Node.js.
+.PARAMETER Newer
+  Another setup program, made with -PretendedVersion. After -Prepare the installed copy is updated to it as V.O.I.D. does
+  it, once with a fault in the middle, after which the old version has to be back, and once without.
 .PARAMETER Throwaway
   Also put every kind of model and the finished files into folders of their own, and look whether V.O.I.D. uses them. This
   changes the settings of the user, so it is only for a PC that is thrown away afterwards, such as the ones of GitHub.
 #>
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Setup, [string]$Ref = 'HEAD', [string]$Base = [IO.Path]::GetTempPath(), [switch]$Prepare,
-    [switch]$Throwaway)
+    [string]$Newer = '', [switch]$Throwaway)
 . "$PSScriptRoot\lib.ps1"
 Set-Location $script:Root
 if ($Throwaway -and -not $env:GITHUB_ACTIONS) { throw '-Throwaway would change the settings of this user. It is only for the PCs of GitHub.' }
@@ -93,16 +96,61 @@ try {
         Write-Step 'Packages and window'
         Push-Location $app
         try {
-            Invoke-Quietly 'uv' @('sync', '--frozen')
+            Invoke-Quietly 'powershell' @('-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', "$app\scripts\setup.ps1", '-FilesOnly')
             Invoke-Quietly "$app\.venv\Scripts\python.exe" @('-m', 'void.models')
-            Invoke-Quietly 'npm.cmd' @('ci', '--no-audit', '--no-fund')
-            Invoke-Quietly 'npm.cmd' @('ci', '--prefix', 'runtime\openclaw', '--no-audit', '--no-fund')
-            Invoke-Quietly 'npm.cmd' @('run', 'contracts')
-            Invoke-Quietly 'npm.cmd' @('run', 'build', '-w', '@void/desktop')
         } finally { Pop-Location }
-        Assert-That (Test-Path -LiteralPath "$app\apps\desktop\dist\index.html") 'the window is built'
+        $window = "$app\node_modules\electron\dist\electron.exe", "$app\apps\desktop\dist\index.html"
+        Assert-That (-not ($window | Where-Object { -not (Test-Path -LiteralPath $_) })) 'the window is built'
         $size = (Get-ChildItem -LiteralPath $app -Recurse -File -Force | Measure-Object Length -Sum).Sum / 1GB
         Write-Ok ('it takes {0:N1} GB' -f $size)
+    }
+
+    if ($Newer) {
+        $to = [regex]::Match((Split-Path $Newer -Leaf), '^VOID-Setup-([\d.]+)\.exe$').Groups[1].Value
+        $plans = Join-Path $work 'update'
+        function Get-Version { [regex]::Match((Get-Content -LiteralPath "$app\void\version.py" -Raw), 'VERSION = "([\d.]+)"').Groups[1].Value }
+        # Each file of the program with what is in it, without what is made on this PC.
+        function Get-State {
+            (Get-ChildItem -LiteralPath $app -Recurse -File -Force |
+                Where-Object { $_.FullName -notmatch '\\(node_modules|\.venv|dist|dist-electron|__pycache__)\\|\\unins000\.' } | Sort-Object FullName |
+                ForEach-Object { $_.FullName.Substring($app.Length) + ' ' + (Get-FileHash -LiteralPath $_.FullName).Hash }) -join "`n"
+        }
+        function Invoke-Update([string]$Sha) {
+            New-Item -ItemType Directory -Force $plans | Out-Null
+            Copy-Item -LiteralPath $Newer -Destination $plans
+            [IO.File]::WriteAllText("$plans\plan.json", (@{ version = $to; git = $false; sha256 = $Sha; reopen = $false } | ConvertTo-Json))
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            Invoke-Quietly 'powershell' @('-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', "$app\scripts\update.ps1", '-Folder', $plans, '-FilesOnly')
+            $told = Get-Content -LiteralPath "$plans\result.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+            Write-Host ('        {0:N0} seconds. {1}' -f $clock.Elapsed.TotalSeconds, $told.message)
+            return $told
+        }
+        $old, $was, $sha = (Get-Version), (Get-State), (Get-FileHash -LiteralPath $Newer -Algorithm SHA256).Hash
+
+        Write-Step "Update from $old to $to"
+        $told = Invoke-Update ('0' * 64)
+        Assert-That (-not $told.ok -and (Get-State) -eq $was) 'a setup program that was changed on the way is refused'
+
+        $path = $env:Path
+        # Without Node.js the new version cannot be prepared.
+        $env:Path = ($path -split ';' | Where-Object { $_ -and -not (Test-Path -LiteralPath (Join-Path $_ 'node.exe')) }) -join ';'
+        try { $told = Invoke-Update $sha } finally { $env:Path = $path }
+        if ($told.ok) { Get-Content "$plans\update.log" -Tail 30 }
+        Assert-That (-not $told.ok) 'a fault in the middle is told'
+        Assert-That ((Get-Version) -eq $old -and (Get-State) -eq $was) 'and the old version is back, file by file'
+        Assert-That (-not ($window | Where-Object { -not (Test-Path -LiteralPath $_) })) 'with its window'
+        Push-Location $app
+        try { Invoke-Quietly "$app\.venv\Scripts\python.exe" @('-c', 'import services.api.app') } finally { Pop-Location }
+        Assert-That (-not (Test-Path -LiteralPath "$app\.before-update")) 'and nothing of the update is left'
+
+        $told = Invoke-Update $sha
+        if (-not $told.ok) { Get-Content "$plans\update.log" -Tail 40 }
+        Assert-That ($told.ok -and (Get-Version) -eq $to) "then it works: version $to"
+        Assert-That (-not ($window | Where-Object { -not (Test-Path -LiteralPath $_) })) 'with its window'
+        Push-Location $app
+        try { Invoke-Quietly "$app\.venv\Scripts\python.exe" @('-c', "from void.version import VERSION; import services.api.app; assert VERSION == '$to'") } finally { Pop-Location }
+        Assert-That (-not (Test-Path -LiteralPath "$app\.before-update") -and -not (Test-Path "$plans\*.exe")) 'and the old one is gone'
+        Assert-That ((Get-ItemProperty -LiteralPath $entry).DisplayVersion -eq $to) 'Windows lists the new version'
     }
 
     if ($Throwaway) {

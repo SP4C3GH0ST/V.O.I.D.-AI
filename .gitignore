@@ -10,6 +10,7 @@
 *token*.txt
 
 # Runtime state and personal data
+/.before-update/
 /spikes/.openclaw-state/
 /spikes/results/.openclaw/
 /spikes/results/openclaw_sessions_raw.json

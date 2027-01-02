@@ -98,4 +98,9 @@ finally {
     }
     Remove-Item $pidFile -ErrorAction SilentlyContinue
     $token = $null
+    # Chosen in the window: "Update now" or "When I close V.O.I.D."
+    if (-not $Fixture -and (Test-Path -LiteralPath (Join-Path $script:DataDir 'update\plan.json')) -and -not (Test-WindowsEnding)) {
+        Write-Step 'Update'
+        Start-Process -WindowStyle Hidden -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', "`"$PSScriptRoot\update.ps1`""
+    }
 }

@@ -11,11 +11,13 @@
   Where the finished file goes.
 .PARAMETER Ref
   Which commit. The newest one when it is left out.
+.PARAMETER PretendedVersion
+  For tests: the same files under another version number, as something to update to.
 .PARAMETER PretendedPc
   For tests: " -Card 8 -Memory 16" makes a setup program that takes every PC for such a one.
 #>
 [CmdletBinding()]
-param([string]$Iscc = '', [string]$OutDir = '', [string]$Ref = 'HEAD', [string]$PretendedPc = '')
+param([string]$Iscc = '', [string]$OutDir = '', [string]$Ref = 'HEAD', [string]$PretendedVersion = '', [string]$PretendedPc = '')
 . "$PSScriptRoot\lib.ps1"
 Set-Location $script:Root
 if (-not $OutDir) { $OutDir = Join-Path $script:Root 'dist' }
@@ -36,6 +38,15 @@ try {
     git archive --format=zip -o "$work\source.zip" $Ref -- . @($left | ForEach-Object { ":(exclude)$_" })
     if ($LASTEXITCODE -ne 0) { throw 'git archive failed' }
     Expand-Archive -LiteralPath "$work\source.zip" -DestinationPath "$work\source"
+
+    if ($PretendedVersion) {
+        foreach ($file in 'pyproject.toml', 'void\version.py') {
+            $text = [IO.File]::ReadAllText("$work\source\$file")
+            [IO.File]::WriteAllText("$work\source\$file", $text.Replace("`"$version`"", "`"$PretendedVersion`""))
+        }
+        $version = $PretendedVersion
+        Write-Warn2 "called $version, only for a test"
+    }
 
     Write-Step 'What suits which PC'
     & $script:Python -m void.models.table | Set-Content -LiteralPath "$work\models.tsv" -Encoding ASCII

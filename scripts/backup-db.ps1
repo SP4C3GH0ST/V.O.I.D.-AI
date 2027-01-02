@@ -14,10 +14,13 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $outFile = Join-Path $backupDir "void-$stamp.sql"
 
 if (-not (Test-Postgres)) { throw 'PostgreSQL container is not running.' }
-& docker exec void-postgres-1 pg_dump -U void -d void > $outFile
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path $outFile) -or (Get-Item $outFile).Length -eq 0) {
-    throw 'pg_dump failed to produce a backup file.'
-}
+# Written inside the container and copied out. Through a pipe, PowerShell would change every letter outside English.
+$inside = "/tmp/void-$stamp.sql"
+& docker exec $script:DbContainer sh -c "umask 077 && pg_dump -U void -d void -f $inside"
+$made = $LASTEXITCODE -eq 0
+if ($made) { & docker cp --quiet "$($script:DbContainer):$inside" $outFile; $made = $LASTEXITCODE -eq 0 }
+& docker exec $script:DbContainer rm -f $inside
+if (-not $made -or -not (Test-Path $outFile) -or (Get-Item $outFile).Length -eq 0) { throw 'pg_dump failed to produce a backup file.' }
 
 $cutoff = (Get-Date).AddDays(-$KeepDays)
 Get-ChildItem $backupDir -Filter 'void-*.sql' | Where-Object { $_.LastWriteTime -lt $cutoff } | Remove-Item -Force
