@@ -1108,6 +1108,34 @@ async def test_a_refused_video_never_reaches_the_engine(filming: dict[str, Any],
     assert "I do not make that video" in "".join(e.text for e in seen if isinstance(e, Delta))
 
 
+def test_a_character_is_not_painted_because_of_the_actor() -> None:
+    form = FOX | {
+        "prompt": "A photo of a man resembling Andrew Example as the Night Runner, in his blue suit, "
+        "played by Andrew Example",
+        "people": [
+            {"who": "Andrew Example", "kind": "real"},
+            {"who": "the Night Runner", "kind": "character"},
+        ],
+        "actors": ["Andrew Example"],
+    }
+    plan = wish.read_plan(json.dumps(form))
+    assert plan is not None and not plan.real_person
+    wish.without_actors(plan)
+    assert plan.prompt == "A photo of a man as the Night Runner, in his blue suit,"
+    named = wish.read_plan(json.dumps(form | {"people": [{"who": "Somebody Real", "kind": "real"}]}))
+    assert named is not None and named.real_person
+    nobody = wish.read_plan(
+        json.dumps(form | {"people": [{"who": "a fisherman", "kind": "invented"}], "actors": []})
+    )
+    assert nobody is not None and not nobody.real_person
+
+
+def test_a_refusal_needs_no_description() -> None:
+    plan = wish.read_plan(json.dumps({"refuse": True, "why": "minor", "prompt": ""}))
+    assert plan is not None and wish.not_allowed("x", plan) == "minor"
+    assert wish.read_plan(json.dumps({"refuse": False, "prompt": ""})) is None
+
+
 async def test_known_players_on_a_thumbnail_are_painted(filming: dict[str, Any], painter: _StandIn) -> None:
     ask, _ = _asks(FOX | {"real_person": True, "prompt": "A photo of four known players in a stadium"})
     seen = await _all(make("new", "a thumbnail of the best players", ask=ask, history=[], **filming))

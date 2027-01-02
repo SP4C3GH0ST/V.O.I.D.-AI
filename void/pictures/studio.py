@@ -575,10 +575,12 @@ async def from_photos(
     every = list(dict.fromkeys([*(now.photos if now else ()), *photos]))
     used = every[: thumbnail.MOST]
     yield Stage("Choosing the words")
-    order = thumbnail.order(said, used, now, another=how == "again")
-    chosen = thumbnail.read_words(await ask(order, thumbnail.FORM)) or thumbnail.read_words(
-        await ask(order, thumbnail.FORM)
-    )
+    another, form = how == "again", thumbnail.CHANGE_FORM if now and how == "change" else thumbnail.FORM
+    order = thumbnail.order(said, used, now, another=another)
+    chosen = thumbnail.read_words(await ask(order, form)) or thumbnail.read_words(await ask(order, form))
+    if chosen is not None and not chosen.refuse and thumbnail.same_words(chosen, now, another=another):
+        order = thumbnail.order(said, used, now, another=another, not_again=True)
+        chosen = thumbnail.read_words(await ask(order, form)) or chosen
     judged = chosen and Plan(prompt=f"{chosen.title} {chosen.line}", refuse=chosen.refuse, why=chosen.why)
     why = not_allowed(said, judged) if judged else "nothing usable"
     if chosen is None or why:
@@ -587,15 +589,19 @@ async def from_photos(
         yield Completed(answer)
         return
     named = shape_in(said) or (wanted.shape if wanted is not None else "")
-    layout = thumbnail.Layout(
-        photos=thumbnail.arranged(used, chosen.order),
-        title=chosen.title,
-        line=chosen.line,
-        ground=chosen.ground,
-        ink=chosen.ink,
-        shape=thumbnail.shape_of(named, now.shape if now else "wide"),
-        seed=now.seed if now is not None and how == "change" else _seed(),
-    )
+    shape = thumbnail.shape_of(named, now.shape if now else "wide")
+    if now is not None and how == "change":
+        layout = replace(thumbnail.changed(now, chosen, used, said), shape=shape)
+    else:
+        layout = thumbnail.Layout(
+            photos=thumbnail.arranged(used, chosen.order),
+            title=chosen.title,
+            line=chosen.line,
+            ground=chosen.ground,
+            ink=chosen.ink,
+            shape=shape,
+            seed=_seed(),
+        )
     if layout == now:
         answer = f"I can change the words, the colours, the order and the photos of it{sir}. Which of these, and how?"
         yield Delta(answer)

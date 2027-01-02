@@ -309,7 +309,7 @@ Also looked at, without findings: the key on all 126 routes of the API, the chec
 | `npm audit` in the main folder, `runtime/openclaw` and `spikes/openclaw-runtime` | No known faults |
 | `pip-audit` over the locked Python packages | One: Pillow 13.0.0, CVE-2026-137940. No fixed version is released yet; V.O.I.D. does not use the affected part |
 | Search for personal data in everything that is pushed: names, addresses, accounts, device names, folders, keys | Nothing found |
-| Unit, database, interface and window tests | 1,134 unit tests, 91 database tests and 81 interface tests passed on 2 January 2027, one was skipped. The 55 window tests passed on 31 December 2026; the parts of the window that changed since were tried on their own |
+| Unit, database, interface and window tests | 1,134 unit tests, 91 database tests and 81 interface tests passed on 2 January 2027, one was skipped. The 55 window tests passed on the same day |
 | GitHub: Dependabot alerts | One open, the same fault in Pillow. There were 109 before H31 |
 | GitHub: secret scanning | On since 1 January 2027, nothing found. A push that contains a key is refused |
 | GitHub: code scanning (CodeQL) | On since 1 January 2027. 19 hints at first: 8 belonged to the lookalike names above and are fixed. The other 11 were read one by one and are harmless, each with its reason on GitHub |

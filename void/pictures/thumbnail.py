@@ -15,7 +15,7 @@ import os
 import random
 import re
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, ValidationError
 from void.pictures import library
 from void.pictures.catalog import CUTTER
 from void.pictures.library import LibraryError
-from void.pictures.wish import REFUSE_RULE, THUMBNAIL, How, film, today, wish
+from void.pictures.wish import REFUSE_RULE, THUMBNAIL, How, film, shape_in, today, wish
 from void.security.paths import PathPolicyError, resolve_in_workspace
 
 log = logging.getLogger("void.pictures")
@@ -74,6 +74,8 @@ class Words(BaseModel):
     ground: str = "blue"
     ink: str = "yellow"
     order: list[int] = Field(default_factory=list)
+    change: list[str] = Field(default_factory=list)
+    """What of a finished one is to be different. The rest is kept, whatever the model wrote for it."""
     refuse: bool = False
     why: str = ""
 
@@ -90,6 +92,15 @@ FORM: dict[str, Any] = {
         "order": {"type": "array", "items": {"type": "integer"}},
     },
     "required": ["refuse", "why", "title", "line", "ground", "ink", "order"],
+}
+PARTS = ("title", "line", "ground", "ink", "order")
+CHANGE_FORM: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "change": {"type": "array", "items": {"type": "string", "enum": list(PARTS)}},
+        **FORM["properties"],
+    },
+    "required": ["change", *FORM["required"]],
 }
 _ORDER = """You design a thumbnail for a video. The photos are there already: whoever is on them gets cut out and \
 stands in front of a bold background, with big words. You choose the words and the colours.
@@ -111,7 +122,9 @@ Empty when the title says it all.
 - ink: the colour of the words that stand out. It has to differ clearly from the background.
 - order: the numbers of the photos from left to right, each once. The most important stand in the middle."""
 _BEFORE = """This is how it looks now: {now}
-They want it different. Change only what they ask for and keep everything else exactly.
+They want something about it different. First list under change what that is: title for the big words, line for \
+the small ones, ground for the background, ink for the colour of the words, order for who stands where. \
+Only what they asked for. Another title means new words, not the old ones.
 """
 _ANOTHER = """This is how it looks now: {now}
 They want another version: other words that fit as well, and other colours.
@@ -193,12 +206,16 @@ def shape_of(named: str, kept: str = "wide") -> str:
     return {"": kept, "tall": "tall", "portrait": "tall", "square": "square"}.get(named, "wide")
 
 
-def order(said: str, photos: list[str], now: Layout | None = None, *, another: bool = False) -> str:
+def order(
+    said: str, photos: list[str], now: Layout | None = None, *, another: bool = False, not_again: bool = False
+) -> str:
     names = ", ".join(f"{n}: {Path(p).stem.replace('_', ' ')}" for n, p in enumerate(photos, 1))
     before = ""
     if now is not None:
         have = {"title": now.title, "line": now.line, "ground": now.ground, "ink": now.ink}
         before = (_ANOTHER if another else _BEFORE).format(now=json.dumps(have, ensure_ascii=False))
+        if not_again:
+            before += f'The title has to read differently from "{now.title}".\n'
     return _ORDER.format(
         today=today(), said=said.strip()[:3_000], photos=names, before=before, refuse=REFUSE_RULE
     )
@@ -220,6 +237,49 @@ def arranged(photos: list[str], numbers: list[int]) -> tuple[str, ...]:
     """The photos in the order the model named, and none lost when it forgot one."""
     named = [photos[n - 1] for n in dict.fromkeys(numbers) if 1 <= n <= len(photos)]
     return tuple(named + [p for p in photos if p not in named])
+
+
+_COLOUR = re.compile(
+    rf"\b(?:colou?r\w*|dark\w*|bright\w*|light\w*|{'|'.join({*GROUNDS, *INKS})})\b", re.IGNORECASE
+)
+_NAMES: dict[str, re.Pattern[str]] = {
+    "title": re.compile(r"\b(?:titles?|headlines?|words?|texts?|letters?)\b", re.IGNORECASE),
+    "line": re.compile(r"\b(?:small\s+(?:line|words?|text)|lines?|subtitles?|strip|tag)\b", re.IGNORECASE),
+    "ground": re.compile(r"\b(?:backgrounds?|backdrop)\b", re.IGNORECASE),
+    "order": re.compile(r"\b(?:order|left|right|middle|cent(?:er|re)|front|swap|switch)\b", re.IGNORECASE),
+}
+
+
+def wishes(said: str, listed: list[str]) -> set[str]:
+    """What is to be different: what they named. The model's list decides only where their words leave it open."""
+    named = {part for part, words in _NAMES.items() if words.search(said)}
+    if not named:
+        # "Make it vertical" is about the format and nothing else.
+        return set() if shape_in(said) else set(listed)
+    if "title" not in named or not _COLOUR.search(said):
+        return named
+    # "Make the title red" means its colour, and "call it Red Devils" its words.
+    meant = (named | {"ink"}) & set(listed)
+    return meant or (named if "ground" in named else named - {"title"} | {"ink"})
+
+
+def changed(now: Layout, words: Words, photos: list[str], said: str) -> Layout:
+    """`now` with only that changed what they asked for. New photos stand behind the others until an order is named."""
+    wants = wishes(said, words.change)
+    return replace(
+        now,
+        photos=arranged(photos, words.order) if "order" in wants else tuple(photos),
+        title=words.title if "title" in wants else now.title,
+        line=words.line if "line" in wants else now.line,
+        ground=words.ground if "ground" in wants else now.ground,
+        ink=words.ink if "ink" in wants else now.ink,
+    )
+
+
+def same_words(words: Words, now: Layout | None, *, another: bool) -> bool:
+    """They asked for another title and got the old one."""
+    asked = another or "title" in words.change
+    return now is not None and asked and words.title.casefold() == now.title.casefold()
 
 
 # Cutting out
@@ -626,6 +686,6 @@ def compose(people: list[Image.Image], layout: Layout) -> bytes:
 
 
 __all__ = [
-    "FORM", "MOST", "SIZES", "Layout", "Words", "arranged", "compose", "cut_all", "is_cut", "load", "order",
-    "read_note", "read_words", "shape_of", "split", "then", "wanted",
+    "CHANGE_FORM", "FORM", "MOST", "SIZES", "Layout", "Words", "arranged", "changed", "compose", "cut_all", "is_cut",
+    "load", "order", "read_note", "read_words", "same_words", "shape_of", "split", "then", "wanted", "wishes",
 ]  # fmt: skip

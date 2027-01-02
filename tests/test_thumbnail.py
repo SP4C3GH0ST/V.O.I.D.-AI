@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -246,9 +247,19 @@ async def test_from_the_message_to_the_thumbnail_and_on(tmp_path: Path) -> None:
     answers.append(WORDS | {"order": [1, 2, 3]})
     text = _with("add this one too and make it vertical", paths[2])
     await _all(studio.from_photos("change", text, before=kept(), **how))
-    after = thumbnail.read_note(kept().layout)
+    after_made = kept()
+    after = thumbnail.read_note(after_made.layout)
     assert after is not None and after.photos == (*layout.photos, paths[2])
     assert (after.shape, after.seed) == ("tall", layout.seed) and "Who wins it?" in prompts[-1]
+
+    # Only what they asked for changes, whatever else the model writes down.
+    answers.append(
+        WORDS | {"change": ["ground"], "ground": "red", "title": "Other words", "order": [3, 2, 1]}
+    )
+    await _all(studio.from_photos("change", "make the background red", before=after_made, **how))
+    answers[-1] = WORDS
+    red = thumbnail.read_note(kept().layout)
+    assert red == replace(after, ground="red")
 
     # Nothing changed: V.O.I.D. does not pass the same one off as new.
     same = await _all(studio.from_photos("change", "make it an oil painting", before=kept(), **how))
@@ -256,6 +267,45 @@ async def test_from_the_message_to_the_thumbnail_and_on(tmp_path: Path) -> None:
     assert not [e for e in same if isinstance(e, ToolStarted)]
     still = await _all(studio.from_photos("move", "make it move", before=kept(), **how))
     assert isinstance(still[-1], Completed) and "stays still" in still[-1].text
+
+
+@pytest.mark.parametrize(
+    ("said", "listed", "means"),
+    [
+        ("make it vertical", ["title", "ground", "order"], set()),
+        ("the title should be WHO IS THE BEST?", ["title", "ground"], {"title"}),
+        ("Make the background red", ["ground", "title"], {"ground"}),
+        ("make the title red", ["ink", "title"], {"ink", "title"}),
+        ("make the title red", [], {"ink"}),
+        ("change the title to RED DEVILS", ["title"], {"title"}),
+        ("make the background blue and the title yellow", ["ground", "ink"], {"ground", "ink"}),
+        ("put the second one in the middle", ["order", "line"], {"order"}),
+        ("make it more dramatic", ["title", "ground"], {"title", "ground"}),
+        ("make it red", ["ground"], {"ground"}),
+    ],
+)
+def test_only_what_was_named_changes(said: str, listed: list[str], means: set[str]) -> None:
+    assert thumbnail.wishes(said, listed) == means
+
+
+async def test_another_title_is_another_one(tmp_path: Path) -> None:
+    (photo,) = _inbox(tmp_path, one=_person((250, 30, 30)))
+    now = _layout(photos=(photo,), title="Old words", ground="red", ink="white")
+    answers = [WORDS | {"change": ["title"], "title": title} for title in ("OLD WORDS", "New words")]
+    prompts: list[str] = []
+
+    async def ask(prompt: str, form: dict[str, Any]) -> str:
+        assert form is thumbnail.CHANGE_FORM
+        prompts.append(prompt)
+        return json.dumps(answers[len(prompts) - 1])
+
+    before = wish.Made("a.png", "", "Old words", "wide", 1, 1280, 720, layout=now.note())
+    said = "Give it another title"
+    seen = await _all(studio.from_photos("change", said, ask=ask, workspace=tmp_path, key="k", before=before))
+    assert isinstance(seen[-1], Completed) and "**New words**" in seen[-1].text
+    assert len(prompts) == 2 and 'differently from "Old words"' in prompts[1]
+    after = studio.last(tmp_path, "k", [{"role": "assistant", "content": seen[-1].text}])
+    assert after is not None and thumbnail.read_note(after.layout) == replace(now, title="New words")
 
 
 async def test_what_is_refused_and_what_goes_wrong(tmp_path: Path) -> None:

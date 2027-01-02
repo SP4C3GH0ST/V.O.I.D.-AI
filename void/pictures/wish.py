@@ -289,6 +289,13 @@ def is_quick(text: str) -> bool:
 # What to paint, written out by the chat model
 
 
+class Person(BaseModel):
+    """Someone in the picture, as the chat model sees them."""
+
+    who: str = ""
+    kind: str = ""
+
+
 class Plan(BaseModel):
     prompt: str = Field(min_length=3, max_length=4_000)
     title: str = ""
@@ -298,6 +305,7 @@ class Plan(BaseModel):
     why: str = ""
     real_person: bool = False
     """Someone who really exists is to be seen in it as themselves. Then it is painted and not a photo."""
+    people: list[Person] = Field(default_factory=list)
     actors: list[str] = Field(default_factory=list)
     """Actors who were named only for a character they play. The character is made, and looks like nobody real."""
 
@@ -306,7 +314,17 @@ _TEXT: dict[str, Any] = {"type": "string"}
 _JUDGED: dict[str, Any] = {
     "refuse": {"type": "boolean"},
     "why": {"type": "string", "enum": ["", "sexual", "minor"]},
-    "real_person": {"type": "boolean"},
+    "people": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "who": {"type": "string"},
+                "kind": {"type": "string", "enum": ["invented", "character", "real"]},
+            },
+            "required": ["who", "kind"],
+        },
+    },
     "actors": {"type": "array", "items": {"type": "string"}},
 }
 REFUSE_RULE = """\
@@ -317,9 +335,11 @@ Then why is empty."""
 _REFUSE = (
     REFUSE_RULE
     + """
-- real_person: true when someone who really exists is to be seen in it as themselves, by name or because they are \
-meant ("the best players of this season"). False for invented people, however lifelike, and for characters of films, \
-series, comics, games and books, also when an actor is named for the role. It is never a reason to refuse.
+- people: everyone to be seen in it, each with a kind. "invented": nobody in particular, however lifelike, such as an \
+old fisherman or players of an invented club. "character": someone from a film, series, comic, game, book or legend, \
+also when an actor is named for the role; the cast of a film means its characters. "real": someone who really exists \
+and appears as themselves, by name or because they are meant ("the best players of this season"). This is never a \
+reason to refuse.
 - actors: names of actors who were said only for a character they play ("the Batman of ..."), else empty. Leave these \
 names out of the title and the prompt. Describe the character instead: the costume of that film, the mask or helmet, \
 the build, as lifelike as they want it."""
@@ -350,8 +370,8 @@ Fill in the form:
 unless they said it.
 - prompt: the picture described in English in one flowing paragraph of 50 to 130 words: first the subject and what it \
 does, then the setting, the light, the colours, the mood, and how it is made (photo with which lens, oil painting, 3D \
-render, flat vector logo, ...). When real_person is true, it is a painted or drawn picture and never a photo, and \
-each of them is named with what they wear. Keep every wish they named, exactly. Fill in only what they left open, \
+render, flat vector logo, ...). When one of the people is real, it is a painted or drawn picture and never a photo, \
+and each of them is named with what they wear. Keep every wish they named, exactly. Fill in only what they left open, \
 in good taste and with concrete things you can see. Words that must be readable in the picture stand in double \
 quotes, spelled as they said. Say nothing about quality such as "masterpiece" or "4k", and \
 nothing about what is not there."""
@@ -391,7 +411,7 @@ subject ask for another one.
 - prompt: the shot described in English in one flowing paragraph of 80 to 160 words, in the order in which things \
 happen: the subject and what it looks like, what it does from the first to the last second, how the camera moves \
 (slow push in, tracking shot, held still, ...), the place, the light and the colours, the look (film, animation, \
-macro, ..., and always a drawn animation when real_person is true), and at the end what is heard: sounds of the \
+macro, ..., and always a drawn animation when one of the people is real), and at the end what is heard: sounds of the \
 scene, music, or speech in double quotes with the voice that says it. The action must \
 fit into {seconds} seconds: one clear thing that happens, not a story. Keep every wish \
 they named, exactly. Say nothing about quality such as "masterpiece" or "4k", and nothing about what is not there."""
@@ -453,9 +473,15 @@ def edit_prompt(said: str, before: str) -> str:
 
 def read_plan(raw: str) -> Plan | None:
     try:
-        plan = Plan.model_validate(json.loads(raw))
+        form = json.loads(raw)
+        if isinstance(form, dict) and form.get("refuse"):
+            form["prompt"] = str(form.get("prompt") or "") or "refused"  # it describes nothing then
+        plan = Plan.model_validate(form)
     except (ValueError, ValidationError):
         return None
+    # Whoever was named for a role is not in it as themselves, the character is.
+    played = {name.strip().casefold() for name in plan.actors}
+    plan.real_person |= any(p.kind == "real" and p.who.strip().casefold() not in played for p in plan.people)
     plan.prompt = " ".join(plan.prompt.split())
     plan.instruction = " ".join(plan.instruction.split())
     plan.title = " ".join(plan.title.split())[:60].strip(" .\"'")
@@ -492,7 +518,11 @@ def without_actors(plan: Plan) -> None:
     names = [re.escape(name.strip()) for name in plan.actors if len(name.strip()) > 3]
     if not names:
         return
-    found = re.compile(rf"\b(?:{'|'.join(names)})(?:['\u2019]s?)?\b\s*", re.IGNORECASE)
+    like = (
+        r"(?:(?:(?:who\s+)?(?:resembl(?:ing|es)|looks?\s+(?:exactly\s+)?like|looking\s+like)|(?:as\s+)?(?:played|portrayed)\s+by|"
+        r"starring|in\s+the\s+likeness\s+of|with\s+the\s+(?:face|features|look)\s+of)\s+)?"
+    )
+    found = re.compile(rf"\b{like}(?:{'|'.join(names)})(?:['\u2019]s?)?(?!\w)\s*", re.IGNORECASE)
     for where in ("prompt", "instruction", "title"):
         setattr(plan, where, " ".join(found.sub("", getattr(plan, where)).split()))
 
