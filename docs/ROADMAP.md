@@ -6,13 +6,13 @@ Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each ends at a 
 
 | Phase | Scope | Gate tests | Commit | Status |
 |---|---|---|---|---|
-| 0 | Upstream audit, compatibility spike, ADRs | Smoke demo | `180032d` | **Gate passed** 2026-12-23. [Evidence](acceptance/phase0-spike.md) |
-| 1 | FastAPI, Postgres, Electron, runtime adapter, policy broker | T01, T05, T12, T25 | `c61870c` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase1.md) |
-| 2 | 3D brain, main screens, orb | T02, T22 preliminary | `3c6f07b` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase2.md) |
-| 3 | Voice, Windows bridge, web, approvals | T03–T05, T11, T14, T17 | `3057c0e`, `5f25d31` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase3.md). Extended since: conversations, face, research, voice recognition of the owner, low power, notifications |
-| 4 | Memory (pgvector) and model routing | T12–T14, T18, T24 basic | `d768bf1` | **Built, review open.** T18 partial, T24 restore not run. [Evidence](acceptance/phase4.md) |
-| 5 | Agent factory | T06, T07, T11, T18 | `95e58f8` | **Built, review open.** T07 and T18 partial. [Evidence](acceptance/phase5.md) |
-| 6 | Durable projects, scheduler, effect ledger | T08–T10, T19, T21, T24 | `4f94093` and later fixes | **Built, gate not fully passed.** T08, T10 and T21 partial; T19 and T24 not run. [Evidence](acceptance/phase6.md) |
+| 0 | Upstream audit, compatibility spike, ADRs | Smoke demo | `bd1ad54` | **Gate passed** 2026-12-23. [Evidence](acceptance/phase0-spike.md) |
+| 1 | FastAPI, Postgres, Electron, runtime adapter, policy broker | T01, T05, T12, T25 | `190d23f` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase1.md) |
+| 2 | 3D brain, main screens, orb | T02, T22 preliminary | `07b7cc5` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase2.md) |
+| 3 | Voice, Windows bridge, web, approvals | T03–T05, T11, T14, T17 | `57a9979`, `a0e91bb` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase3.md). Extended since: conversations, face, research, voice recognition of the owner, low power, notifications |
+| 4 | Memory (pgvector) and model routing | T12–T14, T18, T24 basic | `d007362` | **Built, review open.** T18 partial, T24 restore not run. [Evidence](acceptance/phase4.md) |
+| 5 | Agent factory | T06, T07, T11, T18 | `73ff1e3` | **Built, review open.** T07 and T18 partial. [Evidence](acceptance/phase5.md) |
+| 6 | Durable projects, scheduler, effect ledger | T08–T10, T19, T21, T24 | `eed5fd5` and later fixes | **Built, gate not fully passed.** T08, T10 and T21 partial; T19 and T24 not run. [Evidence](acceptance/phase6.md) |
 | 7 | Tool factory, sandbox, learned skills, evaluator | T11, T15–T18 | | **Built, review open.** [Evidence](acceptance/phase7.md) |
 | — | Post-7 hardening (voice, browser URLs, research, icons) | Unit suites + notes | 25 Dec 2026 | **Pushed.** [Notes](acceptance/hardening-2026-12-25.md) |
 | — | Post-7 hardening H1–H5 (voice stop, desktop, PC hands, general work, security) | Unit suites + notes | 28 Dec 2026 | **Pushed.** [Notes](acceptance/hardening-2026-12-28.md) |

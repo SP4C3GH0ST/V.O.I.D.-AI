@@ -550,13 +550,13 @@ Honest limits: child runs are started from the API/UI linked to a parent run, no
 
 ## Phase 4: memory and model routing (24 Dec 2026)
 
-**Status:** implemented and gated at commit `d768bf1`; recorded here retrospectively. Evidence: [`acceptance/phase4.md`](acceptance/phase4.md).
+**Status:** implemented and gated at commit `d007362`; recorded here retrospectively. Evidence: [`acceptance/phase4.md`](acceptance/phase4.md).
 
 - **Memory:** canonical PostgreSQL + pgvector store (`memories`, `memory_grants`) with scopes, sharing grants, edit and forget; secret-looking content is rejected; embeddings are local and deterministic. The Memory screen manages it.
 - **Model router:** privacy-aware routing with VRAM and cost constraints; in `local_only` cloud models are blocked with no fallback. Catalog at `GET /v1/models`.
 - **Ollama auto-start:** after a reboot the API degraded because Ollama was never started or waited for. `scripts/lib.ps1` now starts it if needed and waits, and the launcher splash shows "Starting Ollama..." before the API starts.
 - **Backups:** `scripts/backup-db.ps1` dumps the database to `%LOCALAPPDATA%\VOID\backups`, pruning entries older than 14 days.
-- **Gate at `d768bf1`:** pytest 142 passed / 1 skipped, UI harness 23 passed / 9 skipped, vitest 40. Live voice/chat NOT RUN for this phase.
+- **Gate at `d007362`:** pytest 142 passed / 1 skipped, UI harness 23 passed / 9 skipped, vitest 40. Live voice/chat NOT RUN for this phase.
 
 ## Conversation mode and the person (24 Dec 2026)
 
