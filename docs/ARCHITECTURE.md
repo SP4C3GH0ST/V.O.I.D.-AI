@@ -70,7 +70,7 @@ Default policy since 24 Dec 2026: gemma4:12b at 32K context (about 11.9 GiB in u
 | `apps/desktop/` | Electron main + preload, React renderer |
 | `runtime/openclaw/` | Pinned OpenClaw install (lockfile only in Git). `no-npm/` stands in for the copy of npm it would bring along |
 | `infra/` | Docker Compose for Postgres + pgvector, loopback only |
-| `scripts/` | `setup.ps1`, `doctor.ps1`, `dev.ps1`, `test.ps1`, `reset_test_db.py` (UI harness), `make_icons.py` (procedural tray and window icons) |
+| `scripts/` | `setup.ps1`, `doctor.ps1`, `dev.ps1`, `test.ps1`, `reset_test_db.py` (UI harness), `make_brain_icon.py` (the 3D brain of the icons and the start screen) |
 | `spikes/` | Phase 0 compatibility tests, kept as evidence |
 
 ## Phase 1 runtime decisions

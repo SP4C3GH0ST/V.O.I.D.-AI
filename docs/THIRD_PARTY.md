@@ -11,7 +11,7 @@ What is in this repository and was not made for V.O.I.D. These parts keep their 
 | The shape of the face | `apps/desktop/src/core/head.bin` | ICT-FaceKit, USC Institute for Creative Technologies | MIT, [`head.LICENSE.txt`](../apps/desktop/src/core/head.LICENSE.txt) |
 | The model that takes echo out of the microphone sound | `void/voice/models/echo.onnx` | DTLN-aec, Nils L. Westhausen and Bernd T. Meyer | MIT, [`LICENSE.txt`](../void/voice/models/LICENSE.txt) |
 
-The yellow brain in the window (`apps/desktop/assets/icon.png`) was made with an image generator from a description, and the icon in the taskbar and the tray is drawn from it (`scripts/make_taskbar_icon.py`). The 3D brain is drawn by the program from formulas, and the animated icon and the start screen come from it.
+The yellow brain in the window (`apps/desktop/assets/icon.png`) was made with an image generator from a description. The 3D brain is drawn by the program from formulas, and so are the icon in the taskbar, the tray and the browser tab and the brain on the start screen (`scripts/make_brain_icon.py`).
 
 ## Fetched on the owner's PC, and not part of the repository
 

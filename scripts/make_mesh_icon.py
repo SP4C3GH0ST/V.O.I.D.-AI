@@ -1,10 +1,9 @@
 """Build the VOID mesh-brain mark of the window.
 
-- icon.png (+ public favicon): neon yellow mesh for the in-app window brand — full brain, no crop
+- icon.png: neon yellow mesh for the in-app window brand — full brain, no crop
 
-The icon of the taskbar, the tray and the shortcuts comes from make_taskbar_icon.py.
-
-Do not use make_icons.py for the app mark (that rebuilds the old procedural gold brain).
+The icon of the taskbar, the tray, the shortcuts and the browser tab, and the start screen, come from
+make_brain_icon.py.
 
 Usage: uv run python scripts/make_mesh_icon.py
 """
@@ -68,12 +67,6 @@ def yellow_window(arr: np.ndarray) -> Image.Image:
     return _fit_square(mesh, margin=0.20).resize((1024, 1024), Image.Resampling.LANCZOS)
 
 
-def _write_ico(master: Image.Image, path: Path) -> None:
-    sizes = [(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)]
-    icons = [master.resize(s, Image.Resampling.LANCZOS) for s in sizes]
-    icons[0].save(path, format="ICO", sizes=sizes, append_images=icons[1:])
-
-
 def main() -> None:
     src, arr = _load_src()
     OUT.mkdir(parents=True, exist_ok=True)
@@ -88,11 +81,9 @@ def main() -> None:
     window.save(OUT / "icon.png")
 
     shutil.copy(OUT / "icon.png", PUB / "icon.png")
-    _write_ico(window, PUB / "favicon.ico")
 
     if DIST.is_dir():
         shutil.copy(OUT / "icon.png", DIST / "icon.png")
-        shutil.copy(PUB / "favicon.ico", DIST / "favicon.ico")
 
     for name in ("_preview_window.png", "_preview_taskbar.png", "_preview_dark.png", "_preview_light.png"):
         (OUT / name).unlink(missing_ok=True)
