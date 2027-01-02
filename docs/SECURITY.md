@@ -7,6 +7,7 @@ What V.O.I.D. may do on a PC, what holds it back, and what is still a risk. The 
 - [What leaves the PC](#what-leaves-the-pc)
 - [Safeguards by phase](#safeguards-by-phase)
 - [H33: what was checked for the public release](#h33--public-release-1-january-2027)
+- [H34: updates](#h34--updates-2-january-2027)
 - [Checks before each push](#checks-before-each-push)
 - [Known risks](#known-risks)
 - [Report a problem](#report-a-problem)
@@ -56,6 +57,8 @@ The red **Stop** button, or **Ctrl+Shift+S**, ends every running answer, task an
 | A search text | When you ask for something that needs the web, or V.O.I.D. looks up a fact for an answer |
 | The address of a page | When it reads a page for you, or opens one in your browser |
 | A download of a model | Only after you pressed *Get it*, typed its name, or said yes in the chat. Models come from Ollama's library, Hugging Face or GitHub |
+| The question for the newest version | Once a day, and when you press *Look for updates*. It goes to the page of this project on GitHub and names nothing but "VOID" as the program that asks. The daily question can be switched off under **Settings → Updates** |
+| The download of a new version | Only after you chose *Update now* or *When I close V.O.I.D.* |
 
 What you say, your chats, files, pictures, memories and voice profile are not uploaded. V.O.I.D. sends no usage data, and its requests carry neither your name nor an account.
 
@@ -65,9 +68,9 @@ Everything personal is kept in two places: the folder `%LOCALAPPDATA%\VOID`, and
 
 ## Safeguards by phase
 
-The rules behind them: [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §8. Status and gate results of each phase: [`ROADMAP.md`](ROADMAP.md). H1 to H32 are the updates after Phase 7; [`PROGRESS.md`](PROGRESS.md) describes each.
+The rules behind them: [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §8. Status and gate results of each phase: [`ROADMAP.md`](ROADMAP.md). H1 to H34 are the updates after Phase 7; [`PROGRESS.md`](PROGRESS.md) describes each.
 
-Phase 8 (phone access) is not started, so nothing here covers access from other devices.
+Phone access (Phase 8) is not started, so nothing here covers access from other devices.
 
 | Phase | Title | On `main` |
 |---|---|---|
@@ -304,6 +307,22 @@ Also looked at, without findings: the key on all 126 routes of the API, the chec
 
 ---
 
+## H34 — Updates (2 January 2027)
+
+An updater replaces the program, so it is the one part that must never act for anybody but the owner.
+
+| Control | Setting | Verified by |
+|---|---|---|
+| Who can start it | Only the buttons in the window. There is no tool for it, and a command from the chat that names the updater or its folder is refused | `test_no_tool_reaches_the_updates` |
+| Where it asks and fetches | One fixed address on GitHub. A download that leads anywhere else is stopped | `tests/test_updates.py` |
+| What it installs | Only a file with the expected name, size and SHA-256. The SHA-256 is the one GitHub itself worked out when the file was published. It is compared on arrival and once more right before the file is started | `tests/test_updates.py`, `scripts\try-package.ps1 -Newer` |
+| What is kept | The database is saved first. The old version is kept until the new one is ready and is put back after a fault or a power cut | `scripts\try-package.ps1 -Newer`, and one complete run in the real window |
+| Copies from Git | Moved forward to the tag of the release, never over changes that are not committed | `tests/test_updates.py` |
+
+**What is left:** whoever can publish on the account of this project could publish a harmful version, and the SHA-256 would not show it. The file is not signed, so nothing else vouches for it. Read what is new before you update, and switch the daily question off if you would rather fetch versions yourself.
+
+---
+
 ## Checks before each push
 
 | Check | Result on 2 January 2027 |
@@ -311,10 +330,10 @@ Also looked at, without findings: the key on all 126 routes of the API, the chec
 | `npm audit` in the main folder, `runtime/openclaw` and `spikes/openclaw-runtime` | No known faults |
 | `pip-audit` over the locked Python packages | No known faults. Pillow was raised to 13.1.0 on the day it came out; it closes CVE-2026-137940 and several faults in opening pictures |
 | Search for personal data in everything that is pushed: names, addresses, accounts, device names, folders, keys | Nothing found |
-| Unit, database, interface and window tests | 1,256 unit tests, 91 database tests and 81 interface tests passed on 2 January 2027, one was skipped. The 56 window tests passed on the same day |
+| Unit, database, interface and window tests | 1,275 unit tests, 91 database tests and 87 interface tests passed on 2 January 2027, one was skipped. The 59 window tests passed on the same day |
 | GitHub: Dependabot alerts | None left with Pillow 13.1.0. There were 109 before H31 |
 | GitHub: secret scanning | On since 1 January 2027, nothing found. A push that contains a key is refused |
-| GitHub: code scanning (CodeQL) | On since 1 January 2027. 19 hints at first: 8 belonged to the lookalike names above and are fixed. The other 11 were read one by one and are harmless, each with its reason on GitHub |
+| GitHub: code scanning (CodeQL) | On since 1 January 2027. 19 hints at first: 8 belonged to the lookalike names above and are fixed. The other 11 were read one by one and are harmless, each with its reason on GitHub. A later one, in a test, is gone with H34 |
 
 To repeat the first two:
 

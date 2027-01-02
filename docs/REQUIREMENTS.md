@@ -22,5 +22,5 @@ Source: [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §1.1. What is there on 1 
 | F16 | Remote access | 8 | Not started | T20 |
 | F17 | Research and deliverables | 6 | Built: reports, Word, slides, workbooks, PDF and pages | T19 |
 | F18 | Control centre | 2 | Built | T02 |
-| F19 | Installer and maintenance | 8 | Partly: an installer and backups. Not tried on a PC without the programs it needs, and no backup was restored | T23, T24 |
+| F19 | Installer and maintenance | 8 | Partly: an installer, updates and backups. Not tried on a PC without the programs it needs. Backups hold the database, not the files V.O.I.D. made | T23, T24 |
 | F20 | Privacy and security | all | See [`SECURITY.md`](SECURITY.md) | T05, T11–T17, T20 |

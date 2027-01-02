@@ -55,7 +55,7 @@ There are two ways. Both fetch the same things and ask before they do.
 
 ### With the setup program
 
-1. **Get `VOID-Setup-1.0.0.exe`** from the [latest release](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/releases/latest). You can also make it yourself: `scripts\package.ps1`.
+1. **Get `VOID-Setup-0.8.34.exe`** from the [latest release](https://github.com/SP4C3GH0ST/V.O.I.D.-AI/releases/latest). You can also make it yourself: `scripts\package.ps1`.
 2. **Start it.** Windows says "unknown publisher", because the program is not signed: a certificate costs money every year. Press **More info → Run anyway** if you got the file from this page. Its SHA-256 is beside it, to compare.
 3. **Answer the pages.** The setup looks at your PC and says whether it is strong enough. You choose where everything goes: V.O.I.D. itself, the language models, the models for pictures and videos, the ones for hearing and speaking, and the files V.O.I.D. makes for you. Each can be on a drive of its own. Then it suggests models for your graphics card, with size and licence, and counts what each drive has to take. Nothing is changed before the last page.
 4. **Wait for the downloads.** A window shows how far they are. If Docker asks for a restart, restart, then open **V.O.I.D. setup and repair** in the Start menu: it goes on where it stopped.
@@ -228,6 +228,7 @@ Each model has a licence, which is between you and its maker. Two have condition
 
 - **Only on this PC.** The program answers on `127.0.0.1` and needs a key that is new at every start.
 - **Nothing is uploaded:** no chats, files, pictures, recordings or usage data.
+- **Once a day it asks its page on GitHub** whether there is a new version, and sends nothing about you or your PC. You can switch that off under **Settings → Updates**.
 - **Apps need your grant,** and write actions from the tool list wait for your approval.
 - **Specialist agents and tasks** can read the web and write their own files. They cannot run commands or use your apps.
 - **Your own chat can do more:** it can run commands with your Windows rights. A web page or something on the screen can try to mislead a model, so do not leave it alone with something important.
@@ -238,7 +239,17 @@ Each model has a licence, which is between you and its maker. Two have condition
 
 ## Update, back up, remove
 
-**Update:** close V.O.I.D. Run `git pull` in its folder, or unpack a new ZIP over it. Then double-click `Install VOID.cmd` again. Chats, memories and settings stay, because they are kept elsewhere.
+**Update:** when there is a new version, a line at the top of the window says so, and what is new. You choose:
+
+- **Update now:** V.O.I.D. fetches it, closes, updates itself and opens again. That takes a few minutes.
+- **When I close V.O.I.D.:** go on working. It updates itself the next time you close the window.
+- **Later:** it asks again the next day.
+
+To look right away: **File → Look for updates**, or **Settings → Updates**. Chats, settings, models and files stay. The chats are saved first, and if the new version cannot be put in place, the old one comes back by itself. Docker Desktop has to run, and 4 GB have to be free on the drive of V.O.I.D.
+
+![Settings with the part about updates, and above it the line about a new version with the buttons Update now, When I close V.O.I.D. and Later](docs/images/update.png)
+
+This works with a copy from the setup program and with one from Git. If you unpacked a ZIP, or your version is older than 0.8.34, do it by hand: close V.O.I.D., unpack the new ZIP over the old folder, and double-click `Install VOID.cmd` again.
 
 **Back up** chats, memories and tasks:
 
@@ -246,7 +257,7 @@ Each model has a licence, which is between you and its maker. Two have condition
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\backup-db.ps1
 ```
 
-The copy goes to `%LOCALAPPDATA%\VOID\backups`. Restoring one has not been tested yet.
+The copy goes to `%LOCALAPPDATA%\VOID\backups`. An update makes one by itself. How to bring one back: [`docs/OPERATIONS.md`](docs/OPERATIONS.md#backups). Files that V.O.I.D. made are not in it.
 
 **Remove:** close V.O.I.D. and delete its folder and its icon. These hold your personal data, and **deleting them cannot be undone**:
 
@@ -272,7 +283,9 @@ The copy goes to `%LOCALAPPDATA%\VOID\backups`. Restoring one has not been teste
 
 ## Where the project stands
 
-Phases 0 to 7 and the updates H1 to H33 are on `main`. Phase 8 is next. Last updated 2 January 2027.
+Phases 0 to 7 and the updates H1 to H34 are on `main`. Phase 8 is being built. Last updated 2 January 2027.
+
+**The version number says the same.** In 0.8.34 the 0 means that not every planned phase is finished, 8 is the phase being built, and 34 the update. It becomes 1.0.0 when all planned phases have passed their tests.
 
 | Phase | What it adds | Status |
 |---|---|---|
@@ -284,7 +297,7 @@ Phases 0 to 7 and the updates H1 to H33 are on `main`. Phase 8 is next. Last upd
 | 5 | Specialist agents | Built; review open |
 | 6 | Background tasks and schedules | Built; **gate not fully passed**, review open |
 | 7 | Tool factory, Docker sandbox, learned skills | Built; review open |
-| 8 | Phone access, installer, hardening | Installer started; phone access not started |
+| 8 | Phone access, installer, hardening | Installer and updates work; phone access not started |
 | 9 | Polished avatar (optional) | An early talking face exists |
 
 The updates after Phase 7. The commits on `main` begin with these numbers:
@@ -315,6 +328,7 @@ The updates after Phase 7. The commits on `main` begin with these numbers:
 | **H31** | 1 | Packages with known faults replaced |
 | **H32** | 3, 4 | Picture and Video buttons, models by name, calmer loading |
 | **H33** | 3, 7, 8 | Public release: security review, licences, the film, quicker start without a graphics card, thumbnails from your photos |
+| **H34** | 8 | Looks for new versions and updates itself when you say so |
 
 [`docs/ROADMAP.md`](docs/ROADMAP.md) says what each phase has to prove, and which tests passed, are partial or were not run. [`docs/PROGRESS.md`](docs/PROGRESS.md) describes every update.
 

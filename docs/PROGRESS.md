@@ -1,8 +1,19 @@
 # Progress log
 
-**Current state:** Phases 0 to 7 pushed; hardening of 25, 28, 29, 30 and 31 Dec 2026 on top, and the public release (H33) on 1 and 2 Jan 2027. Phase 8 next. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
+**Current state:** version 0.8.34. Phases 0 to 7 pushed; hardening of 25, 28, 29, 30 and 31 Dec 2026 on top, the public release (H33) on 1 and 2 Jan 2027, and updates from the window (H34). Phase 8 is being built. Status and test results per phase: [`ROADMAP.md`](ROADMAP.md).
 
-## H33 Public release, version 1.0.0 (1 and 2 Jan 2027, Phases 3, 7 and 8)
+## H34 Updates, version 0.8.34 (2 Jan 2027, Phase 8)
+
+- **V.O.I.D. looks for new versions** once a day on its page on GitHub, and when the owner asks for it. A line at the top of the window says what is new, with three choices: **Update now**, **When I close V.O.I.D.** and **Later**. The same is in Settings, where the daily look can be turned off.
+- **Nothing is installed without a choice,** and no model can make that choice: it exists only as a button. If V.O.I.D. is busy with a task, it says so before it stops that.
+- **The file is checked twice** against the SHA-256 that GitHub names, when it arrives and again right before it is used.
+- **The chats are saved first, and the old version is kept** until the new one is ready. After a fault it is put back, also when the PC was switched off in the middle. The turning brain is on the screen meanwhile and says what is being done.
+- **How it was tried:** the setup program of this version was installed into a scratch folder and updated to one that only carries a higher number. A file that had been changed on the way was refused. A fault in the middle brought the old version back, each file as it was, in 19 seconds. Then the update worked, in 87 seconds. In a second copy, fetched with Git, the whole way was gone through with the real window and the real database: start, close, save, update, open again. From closing to the open window it took 111 seconds. Not tried: switching the PC off in the middle for real, and an update between two versions that differ in more than their number, because this is the first release.
+- **A backup keeps all letters, and was brought back for the first time.** The script that saves the database went through a place where Windows changes every letter outside English. It no longer does. A backup of 14 MB was restored into a separate database, and all 19 tables had the same content. How to do it is in [`OPERATIONS.md`](OPERATIONS.md#backups).
+- **The version number follows the plan:** 0 until every planned phase has passed, then the phase that is being built, then the number of the update. A test compares all places that name it.
+- GitHub tries the same on a clean Windows PC after each change to the setup program: install, compare, build the window, update, uninstall.
+
+## H33 Public release (1 and 2 Jan 2027, Phases 3, 7 and 8)
 
 - **A film of the program at work**, recorded in the real window with the real models: [`docs/video`](video/). Waiting times in it are shortened, and each one says by how much.
 - **Three weak spots closed.** A personal script could reach Python's own file functions by a detour; it now runs alone, without V.O.I.D.'s secrets and with a time limit. Text from a web page can no longer get a script started or kept that the owner did not ask for. And a website whose name only looks like a known one no longer passes for it. Details: [`SECURITY.md`](SECURITY.md#h33--public-release-1-january-2027).

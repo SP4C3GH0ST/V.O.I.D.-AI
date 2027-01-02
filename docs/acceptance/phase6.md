@@ -1,6 +1,6 @@
 # Phase 6 acceptance: background projects
 
-**Status: built and pushed; the gate has not fully passed.** T19 and T24 were not run, and T08, T10 and T21 are partial.
+**Status: built and pushed; the gate has not fully passed.** T19 was not run, and T08, T10, T21 and, since January 2027, T24 are partial.
 
 **Correction, 24 December 2026:** the first version of this page gave several tests the wrong numbers: crash recovery was listed as T19, uncertain effects as T21 and the scheduler as T24. That made the phase look complete. The numbers below follow `VOID_BUILD_SPEC.md` §8.2.
 
@@ -13,7 +13,7 @@ Test run: ruff, mypy, pytest 216 passed / 1 skipped, desktop build, TypeScript, 
 | T10 uncertain effect | `test_uncertain_effect_never_auto_retries`: the run stops and nothing is repeated. The owner cannot yet resolve it in the app | PARTIAL |
 | T19 cited report | Only with the labelled test model | NOT RUN |
 | T21 schedules | `test_next_weekly_run_handles_dst_and_invalid_timezone`, `test_scheduler_prevents_overlapping_runs`, `test_a_schedule_can_be_listed_and_turned_off`; UI harness `projects.spec.ts`. A restart at the moment a run starts is not tested | PARTIAL |
-| T24 backup restore | `scripts/backup-db.ps1` writes backups; no restore was tried | NOT RUN |
+| T24 backup restore | `scripts/backup-db.ps1` writes backups; no restore was tried. Added on 2 January 2027: one was restored into a separate database, and all 19 tables had the same content. Files that V.O.I.D. made are not in a backup | NOT RUN then, PARTIAL since |
 
 ## Faults fixed after the first version
 

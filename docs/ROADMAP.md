@@ -2,7 +2,7 @@
 
 Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each ends at a gate that needs evidence in [`acceptance/`](acceptance/) and the owner's approval.
 
-**Phases 0 to 7 are pushed; hardening through 1 Jan 2027 is pushed; Phase 8 is next.** "Pushed" means the code is on `main`; test results for each push are in [`PROGRESS.md`](PROGRESS.md). It does not by itself mean that the gate passed.
+**Phases 0 to 7 are pushed; hardening through 2 Jan 2027 is pushed; Phase 8 is being built.** "Pushed" means the code is on `main`; test results for each push are in [`PROGRESS.md`](PROGRESS.md). It does not by itself mean that the gate passed.
 
 | Phase | Scope | Gate tests | Commit | Status |
 |---|---|---|---|---|
@@ -10,16 +10,17 @@ Phases follow [`VOID_BUILD_SPEC.md`](../VOID_BUILD_SPEC.md) §9. Each ends at a 
 | 1 | FastAPI, Postgres, Electron, runtime adapter, policy broker | T01, T05, T12, T25 | `190d23f` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase1.md) |
 | 2 | 3D brain, main screens, orb | T02, T22 preliminary | `07b7cc5` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase2.md) |
 | 3 | Voice, Windows bridge, web, approvals | T03–T05, T11, T14, T17 | `57a9979`, `a0e91bb` | **Gate passed** 2026-12-24. [Evidence](acceptance/phase3.md). Extended since: conversations, face, research, voice recognition of the owner, low power, notifications |
-| 4 | Memory (pgvector) and model routing | T12–T14, T18, T24 basic | `d007362` | **Built, review open.** T18 partial, T24 restore not run. [Evidence](acceptance/phase4.md) |
+| 4 | Memory (pgvector) and model routing | T12–T14, T18, T24 basic | `d007362` | **Built, review open.** T18 and T24 partial. [Evidence](acceptance/phase4.md) |
 | 5 | Agent factory | T06, T07, T11, T18 | `73ff1e3` | **Built, review open.** T07 and T18 partial. [Evidence](acceptance/phase5.md) |
-| 6 | Durable projects, scheduler, effect ledger | T08–T10, T19, T21, T24 | `eed5fd5` and later fixes | **Built, gate not fully passed.** T08, T10 and T21 partial; T19 and T24 not run. [Evidence](acceptance/phase6.md) |
+| 6 | Durable projects, scheduler, effect ledger | T08–T10, T19, T21, T24 | `eed5fd5` and later fixes | **Built, gate not fully passed.** T08, T10, T21 and T24 partial; T19 not run. [Evidence](acceptance/phase6.md) |
 | 7 | Tool factory, sandbox, learned skills, evaluator | T11, T15–T18 | | **Built, review open.** [Evidence](acceptance/phase7.md) |
 | — | Post-7 hardening (voice, browser URLs, research, icons) | Unit suites + notes | 25 Dec 2026 | **Pushed.** [Notes](acceptance/hardening-2026-12-25.md) |
 | — | Post-7 hardening H1–H5 (voice stop, desktop, PC hands, general work, security) | Unit suites + notes | 28 Dec 2026 | **Pushed.** [Notes](acceptance/hardening-2026-12-28.md) |
 | — | Post-7 hardening H8–H13 (personal split, projects, desktop, code checks) | Unit, database and desktop suites | 29 Dec 2026 | **Pushed.** [Notes](PROGRESS.md) |
 | — | Post-7 hardening H14–H32 (conversation, tasks, PC control, install, voices, documents, Code, learning, any open model, pictures and videos, one list of models, quick answers first, fixed packages below OpenClaw) | Unit, database, desktop and live suites | 30 and 31 Dec 2026 | **Pushed.** [Notes](PROGRESS.md) |
 | — | H33 Public release: review, three weak spots closed, licences of others and its own, film of the program, faster videos from a slow drive, thumbnails from the owner's photos, its own icon, a Windows setup program, the smallest PC measured | Unit, database, desktop | 1 and 2 Jan 2027 | **Pushed.** [Notes](PROGRESS.md) |
-| 8 | Phone access, installer, hardening | T20, T22–T25 | | **Next.** A first installer came with H18, a Windows setup program with H33; phone access is not started |
+| 8 | H34 Updates from the window: now, on closing, or later, with the way back | Unit, interface, desktop, trial of the setup program | 2 Jan 2027 | **Pushed.** [Notes](PROGRESS.md) |
+| 8 | Phone access, installer, hardening | T20, T22–T25 | | **Being built.** A first installer came with H18, a Windows setup program with H33, updates with H34; phone access is not started |
 | 9 | Polished avatar (optional) | | | Not started as a phase; an early talking face came with Phase 3 |
 
 ## Acceptance tests
@@ -50,14 +51,14 @@ Passed: an automated test or recorded check covers the whole requirement. Partia
 | T20 | Phone access | Not started | Phase 8 |
 | T21 | Schedules | Partial | No overlap and correct clock changes. A restart at the moment a run starts is not tested |
 | T22 | Performance | Preliminary | Final measurement in Phase 8 |
-| T23 | Installer | Partial | `Install VOID.cmd` and the Windows setup program were tried on a PC with the programs in place. Not tried on a PC without them |
-| T24 | Backup restored elsewhere | Not run | `scripts/backup-db.ps1` makes backups; none has been restored |
+| T23 | Installer | Partial | `Install VOID.cmd`, the Windows setup program and an update were tried on a PC with the programs in place. Not tried on a PC without them |
+| T24 | Backup restored elsewhere | Partial | On 2 January 2027 a backup was restored into a separate database: all 19 tables had the same content. The files V.O.I.D. made are not part of a backup |
 | T25 | A missing service is reported, not hidden | Passed | |
 
 ## What has to happen before Phase 6 can be called done
 
 1. A real cited report by the local model, opened and checked (T19).
-2. A backup restored into a separate database, with checked contents (T24).
+2. A backup that also holds the files V.O.I.D. made, and brings them back (T24). For the database this was shown on 2 January 2027.
 3. Steps that run in parallel and join (T08), and a way to resolve an uncertain effect (T10).
 4. The owner's review of Phases 4, 5 and 6.
 

@@ -15,10 +15,37 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\install.ps1 
 ```powershell
 winget install JRSoftware.InnoSetup
 .\scripts\package.ps1                                            # dist\VOID-Setup-<version>.exe, from the last commit
-.\scripts\try-package.ps1 -Setup .\dist\VOID-Setup-1.0.0.exe     # installs it unseen, compares, uninstalls
+.\scripts\try-package.ps1 -Setup .\dist\VOID-Setup-0.8.34.exe     # installs it unseen, compares, uninstalls
 ```
 
-GitHub does the same on a clean Windows PC after each change to it, and also builds the window there (`.github/workflows/package.yml`). That PC has no graphics card and no Docker Desktop, so V.O.I.D. is not started on it.
+GitHub does the same on a clean Windows PC after each change to it, builds the window there, and tries an update (`.github/workflows/package.yml`). That PC has no graphics card and no Docker Desktop, so V.O.I.D. is not started on it.
+
+### How an update works
+
+1. `void/updates.py` asks GitHub for the latest release of this repository: once a day, 60 seconds after the start at the earliest, or when the owner presses "Look for updates". It counts when its number is higher and it holds `VOID-Setup-<version>.exe` with a SHA-256 from GitHub.
+2. On "Update now" or "When I close V.O.I.D." the file is fetched into `%LOCALAPPDATA%\VOID\update` and checked. What is planned is in `plan.json` there.
+3. When the window is closed, `dev.ps1` starts `update.ps1`. It checks the file again, saves the database (`backup-db.ps1`), moves the old version to `.before-update` in the folder of V.O.I.D., runs the setup program without its pages, and then `setup.ps1`.
+4. Only when all of it worked is the old version deleted. Otherwise it is put back. After a power cut the next start does that.
+5. The window says how it went. Details are in `update.log` in the same folder.
+
+A copy that was fetched with Git is updated with Git, to the tag of the release. If it holds changes that are not committed, V.O.I.D. says so and leaves it alone. Nothing is begun while Windows is shutting down; the update then waits for the next time V.O.I.D. is closed.
+
+### Publishing a release
+
+The version is `0.<phase>.<number of the update>`, see `void/version.py`.
+
+1. Raise it in `void/version.py`, `pyproject.toml`, the `package.json` files of `apps/desktop` and `packages/contracts`, and the file names in `README.md` and in this document. Then run `uv lock`, `npm install --package-lock-only` and `npm run contracts`. `tests/test_updates.py` names any place that was forgotten.
+2. Describe the update in `docs/PROGRESS.md`, commit, push, and wait until `ci` and `package` are green.
+3. Build and try the file, then publish both files with a tag of that name:
+
+```powershell
+.\scripts\package.ps1
+.\scripts\package.ps1 -OutDir "$env:TEMP\newer" -PretendedVersion 99.0.0
+.\scripts\try-package.ps1 -Setup .\dist\VOID-Setup-0.8.34.exe -Prepare -Newer "$env:TEMP\newer\VOID-Setup-99.0.0.exe"
+gh release create v0.8.34 .\dist\VOID-Setup-0.8.34.exe .\dist\VOID-Setup-0.8.34.exe.sha256 --title "V.O.I.D. 0.8.34" --notes-file notes.md
+```
+
+Every V.O.I.D. that looks sees the release from then on, and its notes as "What is new". A release that is marked as a draft or as a pre-release is not offered to anybody.
 
 Nothing personal is installed. Each owner's name, voice, app names, habits and scripts are learned on their own PC and stay in `%LOCALAPPDATA%\VOID`.
 
@@ -185,7 +212,20 @@ Say or type "schedule a task" and answer the questions one at a time, or fill in
 
 ## Backups
 
-`powershell -NoProfile -ExecutionPolicy RemoteSigned -File scripts\backup-db.ps1` writes a dump to `%LOCALAPPDATA%\VOID\backups` and removes those older than 14 days. It is not automatic. Restoring one has not been tested.
+`powershell -NoProfile -ExecutionPolicy RemoteSigned -File scripts\backup-db.ps1` writes a dump to `%LOCALAPPDATA%\VOID\backups` and removes those older than 14 days. An update does this by itself; otherwise it is not automatic. It holds chats, memories, tasks and permissions, and not the files V.O.I.D. made, nor its settings.
+
+**Bringing one back.** Close V.O.I.D. and leave Docker Desktop running. The present chats are kept under another name, so nothing is lost when it was the wrong file:
+
+```powershell
+$file = "$env:LOCALAPPDATA\VOID\backups\void-20270102-190429.sql"   # the one you want
+docker cp $file void-postgres-1:/tmp/void.sql
+docker exec void-postgres-1 psql -q -U void -d postgres -c "CREATE DATABASE void_restored"
+docker exec void-postgres-1 psql -q -v ON_ERROR_STOP=1 -U void -d void_restored -o /dev/null -f /tmp/void.sql
+docker exec void-postgres-1 psql -q -U void -d postgres -c "ALTER DATABASE void RENAME TO void_before" -c "ALTER DATABASE void_restored RENAME TO void"
+docker exec void-postgres-1 rm /tmp/void.sql
+```
+
+Go on to the last but one step only when the one before it reported no fault. Then start V.O.I.D. Tried on 2 January 2027 with a database of 14 MB in a container of its own: all 19 tables came back with the same content.
 
 ## Troubleshooting
 
@@ -197,6 +237,7 @@ Say or type "schedule a task" and answer the questions one at a time, or fill in
 | `dev.ps1` says port 8765 or 18789 is in use | Another VOID or OpenClaw instance | Close it; `dev.ps1` only kills processes it recorded |
 | Database unreachable | Docker Desktop not running | Start Docker Desktop, rerun `dev.ps1` |
 | Database port is taken | Another program uses 25432 | The start script takes the next free port by itself. It was 55432 before; Windows can reserve such high ports at a restart |
+| An update did not work | The window says why; the old version is back | Read `%LOCALAPPDATA%\VOID\update\update.log`, then press "Update now" again |
 | An app records silence | It listens to another device, often a virtual one | V.O.I.D. names the device and offers to switch. By hand in Audacity: Audio Setup → Recording Device |
 | Blank or broken window | Renderer error | Read `%LOCALAPPDATA%\VOID\logs\desktop.log` |
 | Model claims abilities it does not have | Persona files replaced by hand | Restart; VOID rewrites them at every start |
@@ -211,6 +252,7 @@ Say or type "schedule a task" and answer the questions one at a time, or fill in
 | API log | `%LOCALAPPDATA%\VOID\logs\api.log` | No |
 | Gateway log | `%LOCALAPPDATA%\VOID\logs\openclaw-gateway.log` | No |
 | Desktop main-process log | `%LOCALAPPDATA%\VOID\logs\desktop.log` | No |
+| Updates: what was chosen, the fetched file, the log | `%LOCALAPPDATA%\VOID\update\` | No |
 | OpenClaw config, state, persona workspace | `%LOCALAPPDATA%\VOID\openclaw\` | No |
 | Picture engine and its log | `%LOCALAPPDATA%\VOID\engines\pictures`, `%LOCALAPPDATA%\VOID\logs\pictures.log` | No |
 | Conversations, runs, events, audit | Postgres volume `void-pgdata` | No |

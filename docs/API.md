@@ -94,6 +94,9 @@ Every route except `/healthz` needs `Authorization: Bearer <per-launch token>` a
 | `GET /v1/events?since=&conversation_id=&limit=` | Event replay page | `limit` 1–1000 |
 | `GET /v1/events/head` | Latest event `seq` | Desktop starts its stream here |
 | `WS /v1/events?since=` | Replay then live events | Frames `{"type":"event","event":{...}}` and one `{"type":"replay.complete","seq":n}`; unauthorized → HTTP 403 before accept; a subscriber that falls 2,000 events behind is closed with code 1013 and should reconnect with its last `seq` |
+| `GET /v1/updates`, `POST /v1/updates/look` | This version, the newest one, and what was chosen | H34; *look* asks GitHub |
+| `POST /v1/updates/choose` | `{"when": "now"|"close"|"later"}` | H34; owner only, audited. Fetches and checks the new version, installs nothing |
+| `PUT /v1/updates/daily`, `POST /v1/updates/seen` | The daily look on or off; the note about the last update was read | H34 |
 | `POST /v1/system/shutdown` | Graceful stop (used by `dev.ps1`) | Owner only, audited |
 
 Event types: `conversation.user_submitted`, `model.stream.delta` (coalesced every 0.1 s or 400 characters), `model.stream.completed`, `run.state.changed`, `system.degraded`, `system.stopped` (payload `{"cancelled_runs": [...]}`). Phase 3 adds `approval.requested`, `approval.decided`, `tool.executed`, `tool.denied` and `voice.state_changed` (state only — never a transcript). Phase 4 adds `memory.updated`. Phase 5 adds `agent.proposed`, `agent.updated`, `agent.run.started` and `agent.run.finished`; agent events carry the agent run id in the payload because `events.run_id` belongs to chat runs. Phase 6 adds `project.*` events. `system.power` reports low power on or off, and `notice.arrived` names an app and a count, never the text. Events have a global, gap-free `seq`.
