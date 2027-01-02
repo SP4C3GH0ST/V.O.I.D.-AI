@@ -14,11 +14,16 @@
   Where the scratch folder goes. About 3 GB with -Prepare.
 .PARAMETER Prepare
   Also fetch the packages and build the window in the installed copy, as setup.ps1 does. Needs uv and Node.js.
+.PARAMETER Throwaway
+  Also put every kind of model and the finished files into folders of their own, and look whether V.O.I.D. uses them. This
+  changes the settings of the user, so it is only for a PC that is thrown away afterwards, such as the ones of GitHub.
 #>
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Setup, [string]$Ref = 'HEAD', [string]$Base = [IO.Path]::GetTempPath(), [switch]$Prepare)
+param([Parameter(Mandatory)][string]$Setup, [string]$Ref = 'HEAD', [string]$Base = [IO.Path]::GetTempPath(), [switch]$Prepare,
+    [switch]$Throwaway)
 . "$PSScriptRoot\lib.ps1"
 Set-Location $script:Root
+if ($Throwaway -and -not $env:GITHUB_ACTIONS) { throw '-Throwaway would change the settings of this user. It is only for the PCs of GitHub.' }
 $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7C0B6E1F-3E0D-4B3A-9C57-0D1F5A7E2B64}_is1'
 $icon = Join-Path ([Environment]::GetFolderPath('Programs')) 'V.O.I.D. setup and repair.lnk'
 if (Test-Path -LiteralPath $entry) { throw 'V.O.I.D. was installed on this PC with its setup program. This test would disturb it.' }
@@ -98,6 +103,23 @@ try {
         Assert-That (Test-Path -LiteralPath "$app\apps\desktop\dist\index.html") 'the window is built'
         $size = (Get-ChildItem -LiteralPath $app -Recurse -File -Force | Measure-Object Length -Sum).Sum / 1GB
         Write-Ok ('it takes {0:N1} GB' -f $size)
+    }
+
+    if ($Throwaway) {
+        Write-Step 'Every kind in a folder of its own'
+        $at = @{ language = "$work\1 language"; pictures = "$work\2 pictures"; voice = "$work\3 voice"; files = "$work\4 files" }
+        $file = Join-Path $answers 'own.json'
+        [IO.File]::WriteAllText($file, ($at + @{ programs = $true; fetch = @() } | ConvertTo-Json))
+        Invoke-Quietly 'powershell' @('-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', "$app\scripts\install.ps1", '-Yes', '-OnlyFolders', '-Choices', $file)
+        Assert-That ([Environment]::GetEnvironmentVariable('OLLAMA_MODELS', 'User') -eq $at.language) "Ollama keeps its models in $($at.language)"
+        # As JSON, with every letter outside English written as a number, so that no code page can spoil it.
+        $ask = 'import json; from void.settings import Settings; from void.personal.models import load_models; ' +
+            'print(json.dumps(dict(load_models(), files=str(Settings().workspace_dir))))'
+        Push-Location $app
+        try { $uses = & "$app\.venv\Scripts\python.exe" -c $ask | ConvertFrom-Json } finally { Pop-Location }
+        foreach ($kind in 'whisper', 'kokoro', 'speaker') { Assert-That ($uses.$kind -eq (Join-Path $at.voice $kind)) "$kind is in $($uses.$kind)" }
+        foreach ($kind in 'image', 'video') { Assert-That ($uses.$kind -eq (Join-Path $at.pictures $kind)) "$kind is in $($uses.$kind)" }
+        Assert-That ($uses.files -eq $at.files) "finished files go to $($uses.files)"
     }
 
     Write-Step 'Uninstall'

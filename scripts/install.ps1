@@ -12,9 +12,11 @@
   Only show what is there and what is missing. Changes nothing.
 .PARAMETER Yes
   Answer yes to every question except the optional models.
+.PARAMETER OnlyFolders
+  Put the chosen folders in place and stop. For try-package.ps1, on a PC that is thrown away afterwards.
 #>
 [CmdletBinding()]
-param([switch]$Check, [switch]$Yes, [string]$Choices = '')
+param([switch]$Check, [switch]$Yes, [string]$Choices = '', [switch]$OnlyFolders)
 . "$PSScriptRoot\lib.ps1"
 Set-Location $script:Root
 if (-not $Choices) { $Choices = Join-Path $script:DataDir 'setup.json' }
@@ -61,6 +63,14 @@ function Set-OllamaFolder([string]$Folder) {
     }
     $env:OLLAMA_MODELS = $Folder
     Write-Ok "language models: $Folder"
+}
+
+# Where hearing, speaking, pictures and videos look for their models. Needs the Python environment.
+function Set-ModelFolders {
+    $places = @(foreach ($kind in 'voice', 'pictures') { if ($chosen.$kind) { "--$kind"; $chosen.$kind } })
+    if (-not $places) { return }
+    & $script:Python -m void.personal @places | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "These folders could not be used for the models: $($places -join ' ')" }
 }
 
 function Test-Program($Program) {
@@ -117,6 +127,7 @@ if ($chosen.language -or $chosen.files) {
         Write-Ok "what V.O.I.D. makes for you: $($chosen.files)"
     }
 }
+if ($OnlyFolders) { Set-ModelFolders; exit 0 }
 
 if ($missing) {
     if (-not (Test-Command 'winget')) {
@@ -151,11 +162,7 @@ Write-Ok 'running'
 
 & "$PSScriptRoot\setup.ps1"
 
-$places = @(foreach ($kind in 'voice', 'pictures') { if ($chosen.$kind) { "--$kind"; $chosen.$kind } })
-if ($places) {
-    & $script:Python -m void.personal.models @places | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "These folders could not be used for the models: $($places -join ' ')" }
-}
+Set-ModelFolders
 
 Write-Step 'Language models for this PC'
 $advice = @(Get-ModelAdvice | Where-Object { -not $_.installed })
