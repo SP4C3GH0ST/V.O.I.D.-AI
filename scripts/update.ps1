@@ -143,7 +143,9 @@ try {
     $start.Text = "Installing version $($plan.version)..."
     if ($plan.git) {
         Invoke-Logged 'git' @('fetch', '--quiet', 'origin', "refs/tags/v$($plan.version):refs/tags/v$($plan.version)") 'The new version could not be fetched with Git.'
-        Invoke-Logged 'git' @('merge', '--quiet', '--ff-only', "v$($plan.version)") 'This copy has versions of its own, so Git cannot put the new one on top.'
+        $is = "$(git rev-parse --verify --quiet "v$($plan.version)^{commit}")".Trim()
+        if ($plan.commit -notmatch '^[0-9a-f]{40}$' -or $is -ne $plan.commit) { throw 'The new version on GitHub is not the one that was signed.' }
+        Invoke-Logged 'git' @('merge', '--quiet', '--ff-only', $plan.commit) 'This copy has versions of its own, so Git cannot put the new one on top.'
     } else {
         Write-Log $setup
         $ran = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NoChoices=1',

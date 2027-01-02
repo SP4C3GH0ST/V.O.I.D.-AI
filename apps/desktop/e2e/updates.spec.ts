@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey, sign } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { launchDesktop, shot, TestApi, type Desktop } from "./harness";
@@ -9,6 +9,14 @@ import { launchDesktop, shot, TestApi, type Desktop } from "./harness";
 test.describe.configure({ mode: "serial" });
 
 const PROGRAM = Buffer.alloc(3_000_000);
+const SHA256 = createHash("sha256").update(PROGRAM).digest("hex");
+// The key of this test, 00 01 02 ... 1f, in the wrapping that Node wants. tests/updates_api.py knows its public half.
+const KEY = createPrivateKey({
+  key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(Array.from({ length: 32 }, (_, i) => i))]),
+  format: "der",
+  type: "pkcs8",
+});
+const COMMIT = "c0".repeat(20);
 let version = "0.99.1";
 let announced = true;
 const page_ = http.createServer((ask, answer) => {
@@ -23,9 +31,16 @@ const page_ = http.createServer((ask, answer) => {
         name: `V.O.I.D. ${version}`,
         body: "- Pictures are made faster\n- A new voice",
         html_url: `https://github.com/SP4C3GH0ST/V.O.I.D.-AI/releases/tag/v${version}`,
-        assets: [{ name, size: PROGRAM.length, digest: `sha256:${createHash("sha256").update(PROGRAM).digest("hex")}`, browser_download_url: `${at}/${name}` }],
+        assets: [
+          { name, size: PROGRAM.length, digest: `sha256:${SHA256}`, browser_download_url: `${at}/${name}` },
+          { name: `${name}.sig`, size: 300, browser_download_url: `${at}/${name}.sig` },
+        ],
       }),
     );
+  }
+  if (ask.url?.endsWith(".sig")) {
+    const text = `V.O.I.D. release\nversion ${version}\nsha256 ${SHA256}\ncommit ${COMMIT}\n`;
+    return answer.end(JSON.stringify({ commit: COMMIT, signature: sign(null, Buffer.from(text), KEY).toString("hex") }));
   }
   // In pieces, so that there is time to see how far it is.
   answer.writeHead(200, { "Content-Length": PROGRAM.length });

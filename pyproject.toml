@@ -1,6 +1,6 @@
 [project]
 name = "void"
-version = "0.8.34"
+version = "0.8.35"
 description = "V.O.I.D. - Virtual Orchestration Intelligence Daemon (backend)"
 readme = "README.md"
 license = "PolyForm-Noncommercial-1.0.0"
@@ -50,7 +50,7 @@ packages = ["void", "services"]
 [tool.ruff]
 line-length = 110
 target-version = "py312"
-extend-exclude = ["references", "spikes", "node_modules"]
+extend-exclude = ["references", "node_modules"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]

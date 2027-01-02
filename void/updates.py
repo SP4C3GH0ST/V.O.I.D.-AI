@@ -1,7 +1,8 @@
 """New versions of V.O.I.D.: looks for them on its page on GitHub, tells the owner, and fetches one when asked.
 
-Nothing is installed from here, and no tool of a model reaches this. Only the buttons in the window do. What the owner
-chose is written to plan.json, and scripts/update.ps1 acts on it once V.O.I.D. is closed. It leaves result.json behind.
+Only what was signed with the key of V.O.I.D. is offered. Nothing is installed from here, and no tool of a model reaches
+this. Only the buttons in the window do. What the owner chose is written to plan.json, and scripts/update.ps1 acts on it
+once V.O.I.D. is closed. It leaves result.json behind.
 """
 
 from __future__ import annotations
@@ -16,20 +17,23 @@ import re
 import shutil
 import subprocess
 import time
-from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from collections.abc import AsyncIterator, Callable
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from void.signing import statement, verify
 from void.version import VERSION
 
 log = logging.getLogger("void.updates")
 
 REPO = "SP4C3GH0ST/V.O.I.D.-AI"
 PAGE = f"https://api.github.com/repos/{REPO}/releases/latest"
+KEY = bytes.fromhex("668caa37be943035571dd56c93beac485c312f1bae9d3a81b4dbb32565db37eb")
+"""The public half of the key that signs every release (scripts/sign_release.py)."""
 ROOT = Path(__file__).resolve().parent.parent
 FIRST_LOOK_S = 60.0
 """The start of V.O.I.D. comes first."""
@@ -40,10 +44,13 @@ ROOM = 4 * 1024**3
 """The old version stays beside the new one until the new one is ready."""
 LARGEST = 500 * 1024**2
 NOTES = 4_000
+SEAL = 4_000
 
 When = Literal["now", "close", "later"]
 _VERSION = re.compile(r"v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})")
 _DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
+_COMMIT = re.compile(r"[0-9a-f]{40}")
+_SIGNATURE = re.compile(r"[0-9a-f]{128}")
 
 
 class UpdateError(Exception):
@@ -70,6 +77,10 @@ class Release:
     """Where the setup program is. Empty when the release has none."""
     size: int
     sha256: str
+    seal: str = ""
+    """Where its signature is."""
+    commit: str = ""
+    """What it was made from. Known once the signature was checked."""
 
 
 def read_release(data: object, downloads: str) -> Release | None:
@@ -80,13 +91,17 @@ def read_release(data: object, downloads: str) -> Release | None:
     if numbers is None:
         return None
     version = ".".join(map(str, numbers))
-    file, size, sha256 = "", 0, ""
+    file, size, sha256, seal = "", 0, "", ""
     for asset in data.get("assets") or []:
-        if not isinstance(asset, dict) or asset.get("name") != f"VOID-Setup-{version}.exe":
+        if not isinstance(asset, dict):
+            continue
+        address, length = str(asset.get("browser_download_url", "")), asset.get("size")
+        if not address.startswith(downloads) or not isinstance(length, int):
             continue
         digest = _DIGEST.fullmatch(str(asset.get("digest", "")))
-        address, length = str(asset.get("browser_download_url", "")), asset.get("size")
-        if digest and address.startswith(downloads) and isinstance(length, int) and 0 < length <= LARGEST:
+        if asset.get("name") == f"VOID-Setup-{version}.exe.sig":
+            seal = address
+        elif asset.get("name") == f"VOID-Setup-{version}.exe" and digest and 0 < length <= LARGEST:
             file, size, sha256 = address, length, digest[1]
     page = str(data.get("html_url", ""))
     return Release(
@@ -99,7 +114,21 @@ def read_release(data: object, downloads: str) -> Release | None:
         file=file,
         size=size,
         sha256=sha256,
+        seal=seal,
     )
+
+
+def unseal(release: Release, seal: str, key: bytes) -> Release | None:
+    """The release with its commit, or None when the signature is not for exactly this setup program."""
+    try:
+        said = json.loads(seal)
+        commit, signature = str(said["commit"]), str(said["signature"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    if not _COMMIT.fullmatch(commit) or not _SIGNATURE.fullmatch(signature):
+        return None
+    text = statement(release.version, release.sha256, commit)
+    return replace(release, commit=commit) if verify(key, text, bytes.fromhex(signature)) else None
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -140,9 +169,11 @@ class Updates:
         root: Path = ROOT,
         version: str = VERSION,
         page: str = PAGE,
+        key: bytes | None = None,
         now: Callable[[], float] = time.time,
     ) -> None:
         self.folder, self.root, self.version, self.page = folder, root, version, page
+        self._key = key or KEY
         self._now = now
         here = urlsplit(page)
         self._home = f"{here.scheme}://{here.netloc}"
@@ -249,13 +280,15 @@ class Updates:
             else:
                 answer.raise_for_status()
                 release = read_release(answer.json(), self._downloads)
+            if release and not (newer(release.version, self.version) and release.file):
+                release = None
+            if release:
+                release = await self._signed(release)
         except (httpx.HTTPError, ValueError) as e:
             log.info("looking for updates: %r", e)
             raise UpdateError("GitHub could not be reached. Is this PC online?") from e
         finally:
             self.looking = False
-        if release and not (newer(release.version, self.version) and (release.file or self.from_git)):
-            release = None
         before, self.looked_at = self.found, self._now()
         if release != before:
             # Something else than what was decided about.
@@ -264,6 +297,24 @@ class Updates:
             self.found, self.when, self.later_until = release, "", 0.0
             self._forget_plan()
         self._keep()
+
+    async def _signed(self, release: Release) -> Release | None:
+        seal = b""
+        if release.seal:
+            async with httpx.AsyncClient(timeout=20.0, headers={"User-Agent": "VOID"}) as client:
+                async with self._open(client, release.seal) as answer:
+                    async for piece in answer.aiter_bytes():
+                        seal += piece
+                        if len(seal) > SEAL:
+                            break
+        signed = unseal(release, seal.decode("utf-8", "replace"), self._key)
+        if signed is None:
+            log.warning("release %s is not signed with the key of V.O.I.D.", release.version)
+            self.problem = (
+                f"GitHub names a version {release.version}, but it is not signed with the key of V.O.I.D., "
+                "so it is not offered."
+            )
+        return signed
 
     async def choose(self, when: When) -> None:
         if self.found is None:
@@ -299,6 +350,7 @@ class Updates:
                 "git": self.from_git,
                 "file": "" if self.from_git else self._setup(release).name,
                 "sha256": release.sha256,
+                "commit": release.commit,
                 "reopen": self.when == "now",
             },
         )
@@ -323,32 +375,36 @@ class Updates:
         host = to.hostname or ""
         return to.scheme == "https" and (host == "github.com" or host.endswith(".githubusercontent.com"))
 
+    @contextlib.asynccontextmanager
+    async def _open(self, client: httpx.AsyncClient, url: str) -> AsyncIterator[httpx.Response]:
+        for _ in range(5):
+            if not self._trusted(url):
+                raise UpdateError("The download led away from GitHub, so it was stopped.")
+            async with client.stream("GET", url) as answer:
+                if answer.is_redirect:
+                    url = urljoin(url, answer.headers["location"])
+                    continue
+                answer.raise_for_status()
+                yield answer
+                return
+        raise UpdateError("The download led in circles.")
+
     async def _download(self, release: Release) -> None:
         target = self._setup(release)
         part = target.with_suffix(".part")
         self.folder.mkdir(parents=True, exist_ok=True)
-        url, check = release.file, hashlib.sha256()
+        check = hashlib.sha256()
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(30.0, read=60.0), headers={"User-Agent": "VOID"}
         ) as client:
-            for _ in range(5):
-                if not self._trusted(url):
-                    raise UpdateError("The download led away from GitHub, so it was stopped.")
-                async with client.stream("GET", url) as answer:
-                    if answer.is_redirect:
-                        url = urljoin(url, answer.headers["location"])
-                        continue
-                    answer.raise_for_status()
-                    with part.open("wb") as out:
-                        async for piece in answer.aiter_bytes(1 << 18):
-                            self.done += len(piece)
-                            if self.done > release.size:
-                                raise UpdateError("The file is not the one that was announced.")
-                            check.update(piece)
-                            out.write(piece)
-                    break
-            else:
-                raise UpdateError("The download led in circles.")
+            async with self._open(client, release.file) as answer:
+                with part.open("wb") as out:
+                    async for piece in answer.aiter_bytes(1 << 18):
+                        self.done += len(piece)
+                        if self.done > release.size:
+                            raise UpdateError("The file is not the one that was announced.")
+                        check.update(piece)
+                        out.write(piece)
         if self.done != release.size or check.hexdigest() != release.sha256:
             part.unlink(missing_ok=True)
             raise UpdateError("The file did not arrive intact. Try it again.")

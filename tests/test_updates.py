@@ -16,11 +16,19 @@ import pytest
 from void import updates
 from void.control.guard import refuse_if_unsafe
 from void.settings import Settings
+from void.signing import public_key, sign, statement
 from void.updates import PAGE, REPO, UpdateError, Updates, newer, read_release
 from void.version import VERSION
 
 ROOT = Path(__file__).resolve().parent.parent
 PROGRAM = b"a setup program " * 5_000
+SHA256 = hashlib.sha256(PROGRAM).hexdigest()
+SECRET, COMMIT = bytes(range(32)), "c0" * 20
+
+
+def seal(version: str, secret: bytes = SECRET, sha256: str = SHA256) -> bytes:
+    signature = sign(secret, statement(version, sha256, COMMIT)).hex()
+    return json.dumps({"commit": COMMIT, "signature": signature}).encode()
 
 
 class Page:
@@ -29,6 +37,7 @@ class Page:
     def __init__(self) -> None:
         self.release: dict[str, Any] | None = None
         self.file = PROGRAM
+        self.seal = b""
         self.to = ""
         self.asked: list[dict[str, str]] = []
         page = self
@@ -39,6 +48,9 @@ class Page:
                 if self.path == "/latest":
                     body = json.dumps(page.release).encode()
                     self.send_response(200 if page.release else 404)
+                elif self.path.endswith(".sig"):
+                    body = page.seal
+                    self.send_response(200)
                 elif page.to and self.path != "/second":
                     body = b""
                     self.send_response(302)
@@ -62,15 +74,17 @@ class Page:
         asset = {
             "name": name,
             "size": len(PROGRAM),
-            "digest": "sha256:" + hashlib.sha256(PROGRAM).hexdigest(),
+            "digest": f"sha256:{SHA256}",
             "browser_download_url": f"{self.url}/{name}",
         }
+        self.seal = seal(version)
+        sealed = {"name": f"{name}.sig", "size": 300, "browser_download_url": f"{self.url}/{name}.sig"}
         self.release = {
             "tag_name": f"v{version}",
             "name": f"V.O.I.D. {version}",
             "body": "- New: one thing",
             "html_url": f"https://github.com/{REPO}/releases/tag/v{version}",
-            "assets": [{**asset, **more}],
+            "assets": [{**asset, **more}, sealed],
         }
 
 
@@ -93,6 +107,7 @@ def at(tmp_path: Path, page: Page, now: float = 1_000_000.0, version: str = "0.8
         root=tmp_path / "program",
         version=version,
         page=f"{page.url}/latest",
+        key=public_key(SECRET),
         now=lambda: now,
     )
 
@@ -170,6 +185,25 @@ def test_only_a_finished_release_with_a_sound_setup_program_counts(page: Page) -
         page.offer("0.8.35", **wrong)
         bad = read_release(page.release, page.url)
         assert bad is not None and not bad.file, wrong
+
+
+@pytest.mark.parametrize("fault", ["another key", "another file", "another version", "nothing", "no text"])
+async def test_only_what_is_signed_with_the_key_is_offered(void: Updates, page: Page, fault: str) -> None:
+    page.offer("0.8.36")
+    page.seal = {
+        "another key": seal("0.8.36", secret=bytes(32)),
+        "another file": seal("0.8.36", sha256="ab" * 32),
+        "another version": seal("0.8.35"),
+        "nothing": b"",
+        "no text": bytes(range(256)) * 40,
+    }[fault]
+    await void.look()
+    assert void.found is None and "not signed" in void.status()["problem"]
+    with pytest.raises(UpdateError, match="no newer version"):
+        await void.choose("now")
+    page.offer("0.8.36")
+    await void.look()
+    assert void.found is not None and void.found.commit == COMMIT and not void.status()["problem"]
 
 
 async def test_update_now_fetches_checks_and_plans(void: Updates, page: Page) -> None:
@@ -269,7 +303,7 @@ async def test_a_copy_from_git_is_updated_with_git(
     void: Updates, page: Page, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (void.root / ".git").mkdir()
-    page.offer("0.8.35", digest=None)
+    page.offer("0.8.35")
     await void.look()
     assert void.status()["state"] == "available" and void.status()["size"] == 0
     monkeypatch.setattr(updates, "_changed_files", lambda _root: True)
@@ -278,7 +312,9 @@ async def test_a_copy_from_git_is_updated_with_git(
     monkeypatch.setattr(updates, "_changed_files", lambda _root: False)
     await void.choose("close")
     await _settled(void)
-    assert _plan(void) == {"version": "0.8.35", "git": True, "file": "", "sha256": "", "reopen": False}
+    plan = _plan(void)
+    assert plan["git"] and plan["version"] == "0.8.35" and not plan["file"] and not plan["reopen"]
+    assert plan["commit"] == COMMIT
 
 
 async def test_after_a_fault_the_owner_decides_again(void: Updates, page: Page, tmp_path: Path) -> None:
